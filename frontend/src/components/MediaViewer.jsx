@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { X, CaretLeft, CaretRight, DownloadSimple, Copy, MagnifyingGlassPlus, MagnifyingGlassMinus, Play, ImageBroken } from "@phosphor-icons/react";
 import { loadUrl, downloadName, saveAs } from "./MessageMedia";
 import { Spinner } from "./ui/primitives";
+import RereadButton from "./RereadButton";
 
 const isViewable = (m) => m.media_id && ["image", "sticker", "video"].includes(m.kind);
 export { isViewable };
@@ -159,6 +160,7 @@ export default function MediaViewer({ items, startId, contactName, namePrefix = 
             <button type="button" className="rounded-full p-2 hover:bg-white/10" onClick={() => setZoom((z) => Math.max(1, z - 0.5))} title="Zoom out (−)" aria-label="Zoom out"><MagnifyingGlassMinus size={21} /></button>
             <button type="button" className="rounded-full p-2 hover:bg-white/10" onClick={() => setZoom((z) => Math.min(4, z + 0.5))} title="Zoom in (+)" aria-label="Zoom in"><MagnifyingGlassPlus size={21} /></button>
             <button type="button" className="rounded-full p-2 hover:bg-white/10" onClick={copy} disabled={!url} title="Copy picture" aria-label="Copy picture" data-testid="viewer-copy"><Copy size={21} /></button>
+            <RereadButton m={m} dark />
           </>
         )}
         <button type="button" className="rounded-full p-2 hover:bg-white/10" onClick={download} title="Download" aria-label="Download" data-testid="viewer-download"><DownloadSimple size={21} /></button>

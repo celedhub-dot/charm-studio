@@ -55,6 +55,7 @@ import { cn, timeAgo } from "../lib/utils";
 import TemplateDialog from "../components/TemplateDialog";
 import MessageMedia, { fmtSize } from "../components/MessageMedia";
 import MediaViewer, { isViewable } from "../components/MediaViewer";
+import RereadButton from "../components/RereadButton";
 import ContactInfo, { Avatar, fmtPhone } from "../components/ContactInfo";
 import ChatMenu from "../components/ChatMenu";
 import TeamComposer from "../components/TeamComposer";
@@ -309,6 +310,7 @@ function MessageList({ messages, namePrefix, contactName }) {
                 {m.media_id ? (
                   <div className={m.body && m.body !== m.media_name ? "mb-1" : ""}>
                     <MessageMedia m={m} namePrefix={namePrefix} onOpen={isViewable(m) ? (x) => setViewing(x.id) : undefined} />
+                    {!m.customer_phone?.startsWith("g-") && <RereadButton m={m} />}
                   </div>
                 ) : (
                   !["text", "template"].includes(m.kind) && <div className="mb-0.5 text-[11px] font-medium uppercase text-muted">[{m.kind}]</div>

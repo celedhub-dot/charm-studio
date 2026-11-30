@@ -239,6 +239,8 @@ END $$;
 
 -- Team chat inside group chats: posts stay in Custom Label (never sent on WhatsApp)
 ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS team_user text NOT NULL DEFAULT '';
+-- Arrival order: several messages often share the same second (screenshots sent together)
+ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS seq bigserial;
 CREATE TABLE IF NOT EXISTS team_files (
     id         text PRIMARY KEY,
     data       bytea NOT NULL,

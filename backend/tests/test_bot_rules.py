@@ -436,6 +436,48 @@ try:
         o = orders(S2)
         check(o and o[0]["source"] == "whatsapp" and not o[0]["charm"] and "saved" in r[-1].lower() and "charm" not in r[-1].lower(),
               "'Kangan' names the product (a kada): saved even though the AI stayed quiet, no charm", (o, r[-1:]))
+        print("Another order's screenshot after one is saved: a new order, not a change")
+        OCR_TEXT["MP2"] = "Order #357900000000003333\nCustomised Glitered Pen with Name\nmeesho"
+        BOT_TURNS[M2] = [{"product_name": "Naima Test", "action": "collect"}]
+        n2 = len(replies(M2))
+        msg("m23", M2, image="MP2")
+        msg("m24", M2, "Naima Test")
+        r = wait_n(M2, n2 + 1)
+        by_id = {o["order_id"]: o for o in orders(M2)}
+        check(by_id.get("357900000000002222", {}).get("product_name") == "Test Khan"
+              and by_id.get("357900000000003333", {}).get("product_name") == "Naima Test"
+              and by_id["357900000000003333"]["source"] == "whatsapp",
+              "the new screenshot's Order ID starts a second order; the first keeps its name", (by_id, r[-1:]))
+
+        print("Three order screenshots at once with three names: three orders")
+        T3 = "919000000322"
+        BOT_TURNS[T3] = [{"product_name": "Dr. Alpha | Dr. Beta | Dr. Gamma", "action": "collect"}, {"action": "collect"}]
+        msg("t31", T3, "Dr. Alpha / Dr. Beta / Dr. Gamma")
+        wait_n(T3, 1)
+        shots = []
+        for k, oid in enumerate(("357900000000004441", "357900000000004442", "357900000000004443")):
+            OCR_TEXT[f"MT{k}"] = f"Order #{oid}\nSpecial Customised Doctor keychain with name\nmeesho"
+            shots.append({"id": f"t3{k + 2}", "from": T3, "timestamp": str(int(time.time())), "type": "image",
+                          "image": {"id": f"MT{k}", "mime_type": "image/jpeg"}})
+        current_phone[0] = T3  # the three screenshots arrive together (one webhook), as WhatsApp often sends them
+        server.BOT_WAIT_S = 15  # the real wait is 20 s; saving each photo here takes ~2 s over the slow test link
+        assert c.post(hook, json={"object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages", "value": {
+            "contacts": [{"wa_id": T3, "profile": {"name": "Cust"}}], "messages": shots}}]}]}).status_code == 200
+        r = wait_n(T3, 2)
+        server.BOT_WAIT_S = 1
+        time.sleep(3)
+        by_id = {o["order_id"]: o["product_name"] for o in orders(T3)}
+        check(by_id == {"357900000000004441": "Dr. Alpha", "357900000000004442": "Dr. Beta", "357900000000004443": "Dr. Gamma"},
+              "each screenshot's Order ID is its own order, with the names in the order given", (by_id, r[-1:]))
+
+        print("Read a chat photo again")
+        img = c.portal.call(server.db().fetchrow, "SELECT id FROM wa_messages WHERE customer_phone=$1 AND kind='image' "
+                            "ORDER BY created_at, seq LIMIT 1", M2)
+        rr = c.post(f"/api/inbox/messages/{img['id']}/reread", headers=H(tok))
+        check(rr.status_code == 200 and rr.json()["order_id"] == "357900000000002222" and "Glitered Pen" in rr.json()["product"],
+              "'Read again' reads the photo with the OCR and returns the Order ID and product", rr.text[:300])
+        txt = c.portal.call(server.db().fetchrow, "SELECT id FROM wa_messages WHERE customer_phone=$1 AND kind='text' LIMIT 1", M2)
+        check(c.post(f"/api/inbox/messages/{txt['id']}/reread", headers=H(tok)).status_code == 400, "only photos can be read")
         print("Bot pause in one chat")
         Z = "919000000318"
         BOT_TURNS[Z] = [{"action": "collect"}]

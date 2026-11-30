@@ -3011,6 +3011,19 @@ async def read_screenshot(cfg: Dict[str, Any], media_id: str) -> Optional[Dict[s
             "quantity": qty if re.fullmatch(r"\d{1,3}", qty) else ""}
 
 
+def screenshot_note(got: Optional[Dict[str, str]]) -> str:
+    """What the chat shows under a photo after reading it."""
+    if got is None:
+        return "not read"
+    if not got.get("order_page"):
+        return "not an order screenshot"
+    if got.get("order_id"):
+        return (f"{SCREENSHOT_NOTE}: Order ID {got['order_id']}" + (f" | Product: {got['product']}" if got.get("product") else "")
+                + (f" | Quantity: {got['quantity']}" if got.get("quantity") else "")
+                + (" | read by free OCR" if got.get("via") == "ocr" else ""))
+    return f"{SCREENSHOT_NOTE}: order page, but the Order ID isn't readable" + (f" | Product: {got['product']}" if got.get("product") else "")
+
+
 async def chat_needs_order_id(label: str, customer: str) -> bool:
     """True until this chat has an order ID (saved or being collected): only then are photos read."""
     if await db().fetchval("SELECT 1 FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' LIMIT 1",
@@ -3030,33 +3043,21 @@ async def chat_needs_product(label: str, customer: str) -> bool:
 
 
 async def read_new_screenshots(cfg: Dict[str, Any], label: str, customer: str, since: datetime) -> None:
-    """Read the chat's unread photos since `since` while it has no order ID yet, or the product isn't known yet
-    (the bot asked for the order screenshot); stop at the first order screenshot."""
-    if not await chat_needs_order_id(label, customer) and not await chat_needs_product(label, customer):
-        return
+    """Read the chat's unread photos since `since`; stop at the first order screenshot. Every photo is read, also
+    after an order is saved: a screenshot of ANOTHER order (a customer ordering 8 pens one by one) has a new Order ID,
+    which starts a new order instead of changing the saved one. (Free OCR first, so most photos cost nothing.)"""
     rows = await db().fetch(
         "SELECT id, media_id FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='in' "
-        "AND kind='image' AND media_id<>'' AND ai_note='' AND created_at >= $3 ORDER BY created_at LIMIT 4",
+        "AND kind='image' AND media_id<>'' AND ai_note='' AND created_at >= $3 ORDER BY created_at, seq LIMIT 10",
         label, customer, since)
-    for r in rows:
+    for r in rows:  # every photo: several screenshots at once can be several orders
         got = await read_screenshot(cfg, r["media_id"])
-        if got is None:
-            note = "not read"
-        elif not got.get("order_page"):
-            note = "not an order screenshot"
-        elif got.get("order_id"):
-            note = f"{SCREENSHOT_NOTE}: Order ID {got['order_id']}" + (f" | Product: {got['product']}" if got.get("product") else "") \
-                + (f" | Quantity: {got['quantity']}" if got.get("quantity") else "")                 + (" | read by free OCR" if got.get("via") == "ocr" else "")
-        else:
-            note = f"{SCREENSHOT_NOTE}: order page, but the Order ID isn't readable" + (f" | Product: {got['product']}" if got.get("product") else "")
+        note = screenshot_note(got)
         await db().execute("UPDATE wa_messages SET ai_note=$2 WHERE id=$1", r["id"], note[:400])
-        if got and got.get("order_id"):
-            if not await bot_stays_out(customer):  # saved now (ID only); the name/charm are filled in when they arrive
-                await save_extracted_order(label, customer, {"order_id": got["order_id"], "quantity": got.get("quantity", ""),
-                                                            "source": "screenshot"})
-            break
-        if got and got.get("order_page") and got.get("product"):
-            break  # the product is known now (the Order ID was typed earlier)
+        if got and got.get("order_id") and not await bot_stays_out(customer):
+            # saved now (ID only); the name/charm are filled in when they arrive
+            await save_extracted_order(label, customer, {"order_id": got["order_id"], "quantity": got.get("quantity", ""),
+                                                        "source": "screenshot"})
 
 
 async def bot_input(cfg: Dict[str, Any], label: str, customer: str, since: datetime) -> str:
@@ -3064,7 +3065,7 @@ async def bot_input(cfg: Dict[str, Any], label: str, customer: str, since: datet
     await read_new_screenshots(cfg, label, customer, since)
     rows = await db().fetch(
         "SELECT kind, body, ai_note FROM wa_messages WHERE number_label = $1 AND customer_phone = $2 AND direction = 'in' "
-        "AND kind IN ('text','image','video','document') AND created_at >= $3 ORDER BY created_at",
+        "AND kind IN ('text','image','video','document') AND created_at >= $3 ORDER BY created_at, seq",
         label, customer, since)
     parts = []
     for r in rows:
@@ -4041,7 +4042,32 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
 
         names = combo_names(fields) if fields.get("_items") else {}
         waiting: List[str] = []  # extra charms that need the Rs 20 payment first
-        if names:  # a combo: one row per item, same order ID, so each item's name (and charm) prints on the label
+        # Several order screenshots in one go (3 keychains ordered separately): one order per Order ID. When the
+        # customer sent as many names as orders, each order gets its own name in that order; otherwise the names are
+        # noted on each order for staff to assign.
+        shot_ids = list(dict.fromkeys(
+            norm_id(i) for ln in cleaned.splitlines() if ln.startswith(SCREENSHOT_NOTE) for i in detect_ids(ln)))
+        if len(shot_ids) > 1 and not names:
+            name_list = [x.strip() for x in re.split(r"\s*(?:\||\n|/|,|;)\s*", fields.get("product_name", "")) if x.strip()]
+            paired = len(name_list) == len(shot_ids)
+            lines, first = [], None
+            for k, oid in enumerate(shot_ids):
+                one = {**base, "order_id": oid, "product_name": name_list[k] if paired else "",
+                       "notes": base["notes"] if paired else "; ".join(filter(None, (
+                           f"Names given for {len(shot_ids)} orders: {fields.get('product_name', '')}", base["notes"])))}
+                pid = await db().fetchval(
+                    "SELECT id FROM orders WHERE channel=$1 AND customer_phone=$2 AND source IN ('screenshot','pending') "
+                    "AND upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g'))=$3 LIMIT 1", biz, customer, oid)
+                if pid:
+                    row = row_dict(await db().fetchrow(
+                        f"UPDATE orders SET product_name=$2, charm=$3, notes=$4, source='whatsapp' WHERE id=$1 RETURNING {ORDER_SELECT}",
+                        pid, one["product_name"], one["charm"], one["notes"]))
+                else:
+                    row = await insert_order(one)
+                first = first or row
+                lines.append(f"{row['order_id']}: {row['product_name'] or '(name to be confirmed)'}")
+            order = {**first, "order_id": ", ".join(o.split(":")[0] for o in lines), "product_name": "\n" + "\n".join(lines)}
+        elif names:  # a combo: one row per item, same order ID, so each item's name (and charm) prints on the label
             item_charms = combo_charms(fields)
             saved_rows = []
             for item in fields["_items"].split(","):
@@ -4493,11 +4519,9 @@ async def process_value(cfg: Dict[str, Any], value: Dict[str, Any]) -> None:
         mode = cfg.get("bot_mode") or "ask"
         if msg.get("group_id") or await bot_stays_out(customer):
             continue  # group message or saved contact: stored in Chats only; the bot never replies or reads
-        if kind == "image" and not text.strip() and (
-                await chat_needs_order_id(label, customer) or await chat_needs_product(label, customer) or await db().fetchval(
-                    "SELECT 1 FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2 "
-                    "AND fields ? '_logo_ok'", label, customer)):
-            text = "[photo]"  # wakes the bot; the photo itself is read later, after the customer pauses
+        if kind == "image" and not text.strip():
+            # every photo wakes the bot: it may be the screenshot of another order (read after the customer pauses)
+            text = "[photo]"
         if mode == "read" and kind in ("image", "video", "document") and text.strip():
             await schedule_read(label, customer)  # a photo's caption can carry the order details
             continue
@@ -5454,6 +5478,29 @@ async def inbox_bot_pause(label: str, phone: str, payload: BotPauseIn):
         raise HTTPException(404, "No chat with this customer on that number.")
     return {"bot_paused_at": row["bot_paused_at"].isoformat() if row["bot_paused_at"] else None,
             "bot_paused_by": row["bot_paused_by"]}
+
+
+@api.post("/inbox/messages/{mid}/reread")
+async def reread_image(mid: str):
+    """Read one chat photo again (free OCR first, then Haiku), e.g. after the customer sent a clearer screenshot or
+    the first reading missed. An Order ID found is saved for the chat like a fresh screenshot (never overwriting)."""
+    row = await db().fetchrow("SELECT id, number_label, customer_phone, kind, media_id, direction FROM wa_messages WHERE id=$1", mid)
+    if not row:
+        raise HTTPException(404, "Message not found")
+    if row["kind"] != "image" or not row["media_id"]:
+        raise HTTPException(400, "Only photos can be read.")
+    cfg = next((c for c in WA_ALL if c["logical_id"] == row["number_label"]), None)
+    if not cfg:
+        raise HTTPException(400, "This WhatsApp number isn't in Settings any more.")
+    got = await read_screenshot(cfg, row["media_id"])
+    note = screenshot_note(got)
+    await db().execute("UPDATE wa_messages SET ai_note=$2 WHERE id=$1", row["id"], note[:400])
+    saved = False
+    if got and got.get("order_id") and row["direction"] == "in" and not await bot_stays_out(row["customer_phone"]):
+        await save_extracted_order(row["number_label"], row["customer_phone"],
+                                   {"order_id": got["order_id"], "quantity": got.get("quantity", ""), "source": "screenshot"})
+        saved = True
+    return {"ai_note": note, "order_id": (got or {}).get("order_id", ""), "product": (got or {}).get("product", ""), "saved": saved}
 
 
 @api.post("/inbox/conversations/{label}/{phone}/clear")
