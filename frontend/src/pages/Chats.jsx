@@ -528,7 +528,9 @@ function OrdersPanel({ thread, onChanged, onConfirm, onClose }) {
     try {
       const res = await readOrdersAgain(contact.number_label, contact.customer_phone);
       if (res.saved_contact) toast.info("This is a saved contact: the bot doesn't read their chats.");
-      else if (res.orders.length) toast.success(`Found ${res.orders.length} order${res.orders.length > 1 ? "s" : ""}`);
+      else if (res.orders.length)
+        toast.success(`Found ${res.orders.length} order${res.orders.length > 1 ? "s" : ""} in the last ${res.days || 14} days of messages` +
+          (res.saved_total ? ` · ${res.saved_total} saved for this customer` : ""));
       else toast.info(res.ai_ready ? "No order details found in the recent messages" : "No order ID found. (AI isn't set up, so only order IDs are detected.)");
       onChanged();
     } catch (e) {

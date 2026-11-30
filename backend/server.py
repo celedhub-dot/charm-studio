@@ -4344,7 +4344,7 @@ async def save_extracted_order(label: str, customer: str, row: Dict[str, str]) -
     return row_dict(updated)
 
 
-async def read_order_details(label: str, customer: str) -> Dict[str, Any]:
+async def read_order_details(label: str, customer: str, days: int = 3, limit: int = 20) -> Dict[str, Any]:
     if is_group_chat(customer):
         return {"orders": [], "used_ai": False, "group": True}  # group chats are never read
     if await is_saved_contact(customer):
@@ -4353,23 +4353,23 @@ async def read_order_details(label: str, customer: str) -> Dict[str, Any]:
     cfg = next((c for c in active_numbers() if c["logical_id"] == label), None)
     if cfg:
         try:
-            await read_new_screenshots(cfg, label, customer, now_utc() - timedelta(days=3))
+            await read_new_screenshots(cfg, label, customer, now_utc() - timedelta(days=days))
         except Exception:  # noqa: BLE001
             log.exception("Screenshot reading failed for %s", customer)
     # Include every new inbound message plus recent context for corrections.
     rows = await db().fetch(
         """WITH recent AS (
              SELECT id FROM wa_messages WHERE number_label=$1 AND customer_phone=$2
-               AND direction='in' AND (body<>'' OR ai_note LIKE '\U0001F4F7%') AND created_at > now() - interval '3 days'
-             ORDER BY created_at DESC LIMIT 20
+               AND direction='in' AND (body<>'' OR ai_note LIKE '\U0001F4F7%') AND created_at > now() - make_interval(days => $3)
+             ORDER BY created_at DESC LIMIT $4
            )
            SELECT concat_ws(chr(10), NULLIF(m.body,''), CASE WHEN m.ai_note LIKE '\U0001F4F7%' THEN m.ai_note END) AS body,
                   m.created_at,c.pending_details FROM wa_messages m JOIN wa_contacts c
              ON (c.number_label,c.customer_phone)=(m.number_label,m.customer_phone)
            WHERE m.number_label=$1 AND m.customer_phone=$2 AND m.direction='in' AND (m.body<>'' OR m.ai_note LIKE '\U0001F4F7%')
              AND (m.id IN (SELECT id FROM recent) OR m.created_at >=
-                  coalesce(c.details_read_at,now() - interval '3 days'))
-           ORDER BY m.created_at,m.id""", label, customer)
+                  coalesce(c.details_read_at,now() - make_interval(days => $3)))
+           ORDER BY m.created_at,m.id""", label, customer, days, limit)
     transcript = "\n".join(r["body"] for r in rows)
     if rows and rows[0]["pending_details"]:
         transcript = "Previously collected incomplete orders: " + json.dumps(rows[0]["pending_details"]) + "\n" + transcript
@@ -5315,8 +5315,11 @@ async def inbox_thread(label: str, phone: str):
 async def inbox_read_orders(label: str, phone: str):
     """Read the customer's recent messages again and save any order details found."""
     await _thread(label, phone)  # 404 if unknown
-    result = await read_order_details(label, phone)
-    return {**result, "ai_ready": ai_ready()}
+    # the button reads further back than the automatic read: the last 14 days, up to 80 messages
+    result = await read_order_details(label, phone, days=14, limit=80)
+    saved = await db().fetchval("SELECT count(*) FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%'",
+                                label, phone)
+    return {**result, "ai_ready": ai_ready(), "days": 14, "saved_total": saved}
 
 
 class ChatStateIn(BaseModel):
@@ -5495,12 +5498,17 @@ async def reread_image(mid: str):
     got = await read_screenshot(cfg, row["media_id"])
     note = screenshot_note(got)
     await db().execute("UPDATE wa_messages SET ai_note=$2 WHERE id=$1", row["id"], note[:400])
-    saved = False
+    saved = already = False
     if got and got.get("order_id") and row["direction"] == "in" and not await bot_stays_out(row["customer_phone"]):
-        await save_extracted_order(row["number_label"], row["customer_phone"],
-                                   {"order_id": got["order_id"], "quantity": got.get("quantity", ""), "source": "screenshot"})
-        saved = True
-    return {"ai_note": note, "order_id": (got or {}).get("order_id", ""), "product": (got or {}).get("product", ""), "saved": saved}
+        already = bool(await db().fetchval(
+            "SELECT 1 FROM orders WHERE customer_phone=$1 AND upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g'))=$2 LIMIT 1",
+            row["customer_phone"], norm_id(got["order_id"])))
+        if not already:
+            await save_extracted_order(row["number_label"], row["customer_phone"],
+                                       {"order_id": got["order_id"], "quantity": got.get("quantity", ""), "source": "screenshot"})
+            saved = True
+    return {"ai_note": note, "order_id": (got or {}).get("order_id", ""), "product": (got or {}).get("product", ""),
+            "saved": saved, "already_saved": already}
 
 
 @api.post("/inbox/conversations/{label}/{phone}/clear")

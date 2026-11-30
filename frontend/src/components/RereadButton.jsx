@@ -13,7 +13,7 @@ export default function RereadButton({ m, onDone, dark = false }) {
     setBusy(true);
     try {
       const r = await rereadImage(m.id);
-      if (r.order_id) toast.success(`Read: Order ID ${r.order_id}${r.product ? ` · ${r.product}` : ""}${r.saved ? " (saved for this chat)" : ""}`);
+      if (r.order_id) toast.success(`Read: Order ID ${r.order_id}${r.product ? ` · ${r.product}` : ""}${r.saved ? " (saved for this chat)" : r.already_saved ? " (already saved)" : ""}`);
       else if (r.ai_note === "not an order screenshot") toast.info("This picture isn't an order screenshot");
       else if (r.ai_note === "not read") toast.error("The picture couldn't be read (it may have expired on WhatsApp)");
       else toast.info(r.ai_note.replace(/^\S+\s/, ""));
