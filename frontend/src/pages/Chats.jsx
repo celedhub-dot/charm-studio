@@ -44,6 +44,7 @@ import {
   createOrder,
   waNumbers,
   setBotPaused,
+  updateStaffInquiry,
   confirmExtraCharms,
   errorMessage,
 } from "../lib/api";
@@ -748,6 +749,20 @@ function Thread({ sel, onBack, onSent, onDeleted }) {
               {contact.bot_paused_at ? "Bot paused · Resume" : "Pause bot"}
             </button>
           )}
+          {!group && <button
+            type="button"
+            className="rounded-full p-2 text-[#54656F] hover:bg-black/5"
+            title="Flag for staff"
+            aria-label="Flag for staff"
+            onClick={async () => {
+              try {
+                await updateStaffInquiry(contact.number_label, contact.customer_phone, "open");
+                toast.success("Chat flagged for staff");
+              } catch (error) {
+                toast.error(errorMessage(error, "Couldn't flag the chat"));
+              }
+            }}
+          ><WarningCircle size={18} /></button>}
           {!group && <button
             type="button"
             className={cn("relative rounded-full p-2 text-[#54656F] hover:bg-black/5", panel === "orders" && "bg-black/5")}

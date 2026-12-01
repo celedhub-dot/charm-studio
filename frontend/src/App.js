@@ -10,6 +10,7 @@ import LabelStudio from "./pages/LabelStudio";
 import WhatsAppBot from "./pages/WhatsAppBot";
 import Settings from "./pages/Settings";
 import Chats from "./pages/Chats";
+import StaffInquiries from "./pages/StaffInquiries";
 import Login from "./pages/Login";
 import AccountSetup from "./pages/AccountSetup";
 import ResetPassword from "./pages/ResetPassword";
@@ -102,6 +103,7 @@ function AppRoutes() {
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
           <Route path="chats" element={<Chats />} />
+          <Route path="staff-inquiries" element={<StaffInquiries />} />
           <Route path="customer-data" element={<CustomerData />} />
           <Route path="orders" element={<Orders />} />
           <Route path="extract" element={<WhatsAppExtract />} />

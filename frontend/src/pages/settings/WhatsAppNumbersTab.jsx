@@ -53,6 +53,7 @@ function NumberDialog({ open, number, onClose, onSaved }) {
             display: number.display,
             verify_token: "",
             bot_mode: number.bot_mode || "ask",
+            staff_inquiries: Boolean(number.staff_inquiries),
             waba_id: number.waba_id || "",
           }
         : EMPTY
@@ -81,6 +82,7 @@ function NumberDialog({ open, number, onClose, onSaved }) {
       const botMode = form.bot_mode || (d360 ? "read" : "ask");
       if (editing) {
         const patch = { label: form.label, phone_id: form.phone_id, display: form.display, bot_mode: botMode, skip_check: skipCheck };
+          patch.staff_inquiries = form.staff_inquiries;
         if (form.token.trim()) patch.token = form.token.trim();
         if (!d360) {
           patch.waba_id = form.waba_id.trim();
@@ -219,7 +221,15 @@ function NumberDialog({ open, number, onClose, onSaved }) {
               Use <b>Read only</b> when your team also chats on this number, so the bot never talks over them.
             </p>
           </div>
-          {!d360 && (
+            {editing && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={form.staff_inquiries ?? false}
+                  disabled={form.bot_mode !== "ask"}
+                  onChange={(event) => setForm({ ...form, staff_inquiries: event.target.checked })} />
+                Route staff inquiries automatically
+              </label>
+            )}
+            {!d360 && (
             <div className="space-y-1.5">
               <Label htmlFor="wa-verify">Webhook verify token (optional)</Label>
               <PasswordInput

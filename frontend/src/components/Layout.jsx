@@ -9,6 +9,7 @@ import { getUnread } from "../lib/api";
 export const NAV = [
   { to: "/", label: "Dashboard", icon: SquaresFour, id: "dashboard" },
   { to: "/chats", label: "Chats", icon: ChatCenteredText, id: "chats", badge: "unread" },
+  { to: "/staff-inquiries", label: "Staff inquiry chats", icon: ChatsCircle, id: "staff-inquiries" },
   { to: "/customer-data", label: "Customer Data", icon: ChatsCircle, id: "customer-data" },
   { to: "/orders", label: "Orders", icon: Package, id: "orders" },
   { to: "/extract", label: "WhatsApp Extract", icon: ChatsCircle, id: "extract" },
@@ -18,7 +19,7 @@ export const NAV = [
 // Pages with wide tables use the whole screen width (no horizontal scrolling)
 const WIDE_PAGES = ["/orders", "/customer-data"];
 const SETTINGS_NAV ={ to: "/settings", label: "Settings", icon: GearSix, id: "settings" };
-const pagePermissions = { "/": "dashboard", "/chats": "chats", "/customer-data": "customers",
+const pagePermissions = { "/": "dashboard", "/chats": "chats", "/staff-inquiries": "chats", "/customer-data": "customers",
   "/orders": "orders", "/extract": "extract", "/labels": "labels" };
 function allowed(me, path) {
   return me?.role !== "employee" || me.permissions.includes(pagePermissions[path]);

@@ -5,6 +5,11 @@ export const BASE = (process.env.REACT_APP_BACKEND_URL || "").replace(/\/+$/, ""
 
 export const api = axios.create({ baseURL: `${BASE}/api` });
 
+export const getStaffInquiries = (status, offset) =>
+  api.get("/inbox/staff-inquiries", { params: { status, offset } }).then((res) => res.data);
+export const updateStaffInquiry = (label, phone, status) =>
+  api.patch(`/inbox/staff-inquiries/${encodeURIComponent(label)}/${encodeURIComponent(phone)}`, { status });
+
 // Attach the login token to every request.
 api.interceptors.request.use((config) => {
   const token = getToken();

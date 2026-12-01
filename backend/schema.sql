@@ -267,3 +267,13 @@ ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS charm_chart_sent_at timestamptz
 -- Bot paused in this chat by staff (until someone resumes it); screenshots are still read quietly
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS bot_paused_at timestamptz;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS bot_paused_by text NOT NULL DEFAULT '';
+
+ALTER TABLE wa_numbers ADD COLUMN IF NOT EXISTS staff_inquiries boolean;
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_status text;
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_reason text NOT NULL DEFAULT '';
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_message text NOT NULL DEFAULT '';
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_order_id text NOT NULL DEFAULT '';
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_updated_at timestamptz;
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_clarified boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS wa_contacts_inquiry_idx ON wa_contacts (inquiry_status, inquiry_updated_at DESC)
+    WHERE inquiry_status IS NOT NULL;

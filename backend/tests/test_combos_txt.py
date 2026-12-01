@@ -116,10 +116,12 @@ try:
           "combo: one line per item with its own name and charm, caption under the passport cover", cs[1])
 
     print(".txt engraving file")
-    blocks = engraving.txt_blocks_for_page(
-        [{"product_name": "Aarav", "notes": "Item: Wallet"}, {"product_name": "Riya", "notes": "Item: Passport cover", "caption": "Happy journey"},
-         {"product_name": "Dev", "notes": "Item: Keychain"}, {"product_name": "Ira", "notes": "Item: Bottle"}],
-        "Wallet passport cover keychain bottle combo", 1, "")
+    blocks = engraving.txt_blocks_for_page([{"product_name": "Aarav"}], "Wallet", 1, "")
+    blocks += engraving.txt_blocks_for_page([{"product_name": "Riya", "caption": "Happy journey"}], "Passport cover", 1, "")
+    blocks += engraving.txt_blocks_for_page([{"product_name": "Dev"}], "Metal keychain", 1, "")
+    blocks += engraving.txt_blocks_for_page([{"product_name": "Ira"}], "Bottle", 1, "")
+    blocks += engraving.txt_blocks_for_page([{"product_name": "Noor"}], "Personalised diaries", 1, "")
+    blocks += engraving.txt_blocks_for_page([{"product_name": "Tara"}], "Diary & Glitered Pen Combo", 1, "")
     blocks += engraving.txt_blocks_for_page([{"product_name": "Dr. Test", "quantity": "2"}], "Special Customised Doctor keychain with name", 1, "")
     blocks += engraving.txt_blocks_for_page([{"product_name": "Adv. Demo"}], "Trendy Customised name keychain for advocate | Metal Keychain", 1, "")
     blocks += engraving.txt_blocks_for_page([{"product_name": "Vinay"}], "Customised Stylist Kada/Braclet for Men Silver", 1, "")
@@ -128,6 +130,8 @@ try:
     txt = engraving.build_txt(blocks).replace("\r\n", "\n")
     check(txt.startswith("LEATHER (STRAP) (2)\nAarav\nRiya\nHappy journey\n"), "leather names first, caption under its name", txt[:80])
     check("METAL KEYCHAIN (1)\nDev" in txt and "BOTTLE (1)\nIra" in txt, "metal items under their own headings")
+    check("DIARY (1)\nNoor" in txt and "COMBOS (2)\n[GLITTER PEN]\nTara\n\n[DIARY]\nTara" in txt,
+          "diaries and labelled combo engravings have their own headings", txt)
     check("DOCTOR KEYCHAIN (2)\nDr. Test\nDr. Test" in txt and "ADVOCATE KEYCHAIN (1)\nAdv. Demo" in txt, "doctor/advocate keychains, repeated for quantity")
     check("KADA (1)\nVinay" in txt and "BRACELET (1)\nNeha" in txt and txt.index("BRACELET") < txt.index("KADA"),
           "kada listed in its own section, apart from bracelets")

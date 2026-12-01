@@ -84,11 +84,11 @@ def sides(order: Dict[str, Any]) -> str:
     return f"{name}     {back}" if back and name else name
 
 
-def item_of(order: Dict[str, Any]) -> str:
+def item_of(order: Dict[str, Any], classify=cat.items_in) -> str:
     m = re.search(r"Item:\s*([^;]+)", order.get("notes") or "")
     if not m:
         return ""
-    found = cat.items_in(m.group(1))
+    found = classify(m.group(1))
     return found[0] if found else ""
 
 
@@ -185,11 +185,22 @@ TXT_SECTIONS = [
     ("kada", "KADA"),
     ("chain", "NECK CHAIN"),
     ("rakhi", "RAKHI"),
+    ("diary", "DIARY"),
+    ("combo", "COMBOS"),
     ("unknown", "OTHER / NOT CLEAR"),
     ("missing", "NAME MISSING"),
 ]
 LEATHER_ITEMS = {"wallet", "purse", "clutch", "passport cover", "leather keychain", "luggage tag", "sunglasses cover"}
-TXT_ITEM = {"pen": "pen", "bottle": "bottle", "bracelet": "bracelet", "chain": "chain", "rakhi": "rakhi"}
+TXT_ITEM = {"pen": "pen", "bottle": "bottle", "bracelet": "bracelet", "chain": "chain", "rakhi": "rakhi",
+            "diary": "diary"}
+TXT_HEADINGS = dict(TXT_SECTIONS)
+
+
+def txt_items(title: str) -> List[str]:
+    items = cat.items_in(title)
+    if re.search(r"\b(?:diary|diaries)\b", title, re.I):
+        items.append("diary")
+    return items
 
 
 def metal_kind(title: str) -> str:
@@ -224,12 +235,15 @@ def txt_section(item: str, title: str) -> str:
 
 def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, detected: str) -> List[Tuple[str, List[str]]]:
     """(section, lines) blocks for one label: each item's name, repeated for the quantity; a passport cover's
-    caption lines follow its name. A single name for a combo is listed under every item."""
+    caption lines follow its name. Combo entries keep their item labels in a single section."""
     if not orders:
         return [("missing", [detected or "no order ID"])]
     out: List[Tuple[str, List[str]]] = []
-    items_from_title = cat.items_in(title) if title else []
-    for o in orders:
+    items_from_title = txt_items(title)
+    order_items = [item_of(o, txt_items) for o in orders]
+    has_combo = (len(items_from_title) > 1 or len(set(filter(None, order_items))) > 1
+                 or bool(re.search(r"\bcombos?\b", title, re.I)))
+    for o, own in zip(orders, order_items):
         name = (o.get("product_name") or "").strip()
         if not name:
             out.append(("missing", [o.get("order_id") or detected or "no order ID"]))
@@ -238,18 +252,19 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
             n = max(1, min(int(str(o.get("quantity") or "").strip() or qty), 50))
         except ValueError:
             n = qty
-        own = item_of(o)
-        items = [own] if own else (items_from_title or [])
-        sections = [txt_section(i, title) for i in items] if items else ["unknown"]
-        sections = [s for s in dict.fromkeys(sections) if s] or ([] if items else ["unknown"])
-        if items and not sections:
-            continue  # belt / card holder: nothing to engrave
+        items = [own] if own else items_from_title
+        targets = [(item, txt_section(item, title)) for item in items] if items else [("", "unknown")]
         caption = [ln.strip() for ln in (o.get("caption") or "").splitlines() if ln.strip()]
-        for sec in sections:
+        for item, sec in targets:
+            if not sec:
+                continue  # belt / card holder: nothing to engrave
             line = sides(o) if sec in ("metal", "doctor", "advocate", "ca", "home") else name
-            lines = [line] + (caption if sec == "leather" and caption else [])
+            lines = [line] + (caption if item == "passport cover" or (sec == "leather" and not has_combo) else [])
+            if has_combo:
+                heading = item.upper() if sec == "leather" else TXT_HEADINGS[sec]
+                lines.insert(0, f"[{heading}]")
             for _ in range(n):
-                out.append((sec, lines + ([""] if len(lines) > 1 else [])))
+                out.append(("combo" if has_combo else sec, lines + ([""] if len(lines) > 1 else [])))
     return out
 
 
