@@ -5244,6 +5244,7 @@ async def _thread(label: str, phone: str) -> Dict[str, Any]:
         "contact": conversation_public(contact),
         "messages": out_messages,
         "orders": [row_dict(o) for o in orders] if permitted("orders") and not is_group_chat(phone) else [],
+        "pending_orders": contact["pending_details"] if permitted("orders") and not is_group_chat(phone) else [],
         "number": {
             "label": label,
             "exists": bool(cfg),

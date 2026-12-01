@@ -42,6 +42,7 @@ import {
   updateOrder,
   deleteOrder,
   createOrder,
+  bulkOrders,
   waNumbers,
   setBotPaused,
   updateStaffInquiry,
@@ -359,8 +360,9 @@ function MessageList({ messages, namePrefix, contactName }) {
 
 /* ---------- Orders panel ---------- */
 const isBlankOrder = (o) => ORDER_FIELDS.every((k) => !(o[k] || "").trim());
+const comboItemName = (order) => order.notes?.match(/(?:^|;\s*)Item:\s*([^;]+)/i)?.[1].trim() || "";
 
-function OrderEditor({ order, onSaved, onConfirm, onRemove }) {
+function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
   const [askRemove, setAskRemove] = useState(false);
   const [form, setForm] = useState(order);
   const [saving, setSaving] = useState(false);
@@ -403,6 +405,7 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove }) {
 
   return (
     <div className="space-y-2 rounded-xl border border-line bg-white p-3" data-testid={`order-card-${order.id}`}>
+      {comboItem && <div className="text-sm font-semibold text-ink">{comboItem}</div>}
       <div className="flex items-center justify-between gap-2">
         <SourceBadge source={order.source} />
         <button
@@ -502,13 +505,105 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove }) {
   );
 }
 
+const COMBO_TYPES = ["Wallet", "Purse", "Clutch", "Passport cover", "Leather keychain", "Metal keychain",
+  "Luggage tag", "Sunglasses cover", "Pen", "Metal pen", "Glitter pen", "Diary", "Bottle", "Bracelet", "Kada",
+  "Neck chain", "Rakhi", "Other"];
+const EMPTY_COMBO_ITEM = { item: "", product_name: "", charm: "", colour: "", quantity: "", caption: "", notes: "" };
+
+function ComboOrderForm({ contact, orders, onSaved, onClose }) {
+  const [orderId, setOrderId] = useState("");
+  const [items, setItems] = useState([EMPTY_COMBO_ITEM, EMPTY_COMBO_ITEM]);
+  const [saving, setSaving] = useState(false);
+  const patchItem = (index, field, value) => setItems((rows) =>
+    rows.map((row, i) => i === index ? { ...row, [field]: value } : row));
+
+  const save = async () => {
+    const id = orderId.trim();
+    if (!id || items.some((item) => !item.item)) {
+      toast.error("Enter an order ID and select every item type.");
+      return;
+    }
+    if (orders.some((order) => order.channel === contact.number_label &&
+        order.order_id?.trim().toUpperCase() === id.toUpperCase())) {
+      toast.error("This order ID is already saved in this chat.");
+      return;
+    }
+    setSaving(true);
+    try {
+      await bulkOrders(items.map(({ item, notes, ...fields }) => ({
+        ...fields, order_id: id, source: "manual", customer_phone: contact.customer_phone,
+        channel: contact.number_label, notes: [`Item: ${item}`, notes.trim()].filter(Boolean).join("; "),
+      })));
+      toast.success("Combo order saved");
+      onSaved();
+      onClose();
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't save the combo order"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-3 rounded-xl border border-line bg-white p-3">
+      <h3 className="text-sm font-semibold">New combo order</h3>
+      <label className="block space-y-1 text-xs">
+        <span>Order ID</span>
+        <Input value={orderId} onChange={(event) => setOrderId(event.target.value)} disabled={saving} />
+      </label>
+      {items.map((item, index) => (
+        <fieldset key={index} disabled={saving} className="space-y-2 rounded-md border border-line p-2">
+          <legend className="px-1 text-xs font-medium">Item {index + 1}</legend>
+          <label className="block space-y-1 text-xs">
+            <span>Product type</span>
+            <select value={item.item} onChange={(event) => patchItem(index, "item", event.target.value)}
+              className="w-full rounded-md border border-line bg-white p-2 text-sm">
+              <option value="">Select product type</option>
+              {COMBO_TYPES.map((type) => <option key={type}>{type}</option>)}
+            </select>
+          </label>
+          {[["product_name", "Name on product"], ["charm", "Charm"], ["colour", "Colour"],
+            ["quantity", "Quantity"], ...(item.item === "Passport cover" ? [["caption", "Caption"]] : []),
+            ["notes", "Notes"]].map(([field, label]) => (
+            <label key={field} className="block space-y-1 text-xs">
+              <span>{label}</span>
+              {field === "caption"
+                ? <textarea className="w-full rounded-md border border-line p-2" value={item[field]}
+                  onChange={(event) => patchItem(index, field, event.target.value)} />
+                : <Input value={item[field]} onChange={(event) => patchItem(index, field, event.target.value)} />}
+            </label>
+          ))}
+          {items.length > 2 && <Button size="sm" variant="ghost"
+            onClick={() => setItems((rows) => rows.filter((_, i) => i !== index))}>Remove item</Button>}
+        </fieldset>
+      ))}
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={saving}
+          onClick={() => setItems((rows) => [...rows, EMPTY_COMBO_ITEM])}>Add item</Button>
+        <Button size="sm" disabled={saving} onClick={save}>{saving ? "Saving…" : "Save combo"}</Button>
+        <Button size="sm" variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
 function OrdersPanel({ thread, onChanged, onConfirm, onClose }) {
   const [reading, setReading] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [creatingCombo, setCreatingCombo] = useState(false);
   const { contact, orders } = thread;
+  const pendingOrders = Array.isArray(thread.pending_orders) ? thread.pending_orders : [];
   const { me } = useSession();
   const owner = me?.role !== "employee"; // removing orders is for the owner
+  const canCreate = owner || me.permissions?.includes("create");
   const blanks = orders.filter(isBlankOrder);
+  const grouped = new Map();
+  for (const order of orders) {
+    const id = order.order_id?.trim();
+    const key = id && comboItemName(order) ? JSON.stringify([order.channel, id.toUpperCase()]) : order.id;
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key).push(order);
+  }
 
   const remove = async (o, quiet = false) => {
     try {
@@ -579,13 +674,44 @@ function OrdersPanel({ thread, onChanged, onConfirm, onClose }) {
         </div>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+        {canCreate && (creatingCombo
+          ? <ComboOrderForm contact={contact} orders={orders} onSaved={onChanged} onClose={() => setCreatingCombo(false)} />
+          : <Button size="sm" variant="outline" onClick={() => setCreatingCombo(true)}><Plus size={14} /> Add combo order</Button>)}
+        {!!pendingOrders.length && (
+          <section className="space-y-2 rounded-xl border border-line bg-white p-3">
+            <h3 className="text-sm font-semibold">Pending order ID</h3>
+            {pendingOrders.map((order, index) => (
+              <dl key={index} className="border-t border-line pt-2 text-xs">
+                {[["product_name", "Name on product"], ["charm", "Charm"], ["colour", "Colour"],
+                  ["quantity", "Quantity"], ["notes", "Notes"], ["order_date", "Order date"]]
+                  .filter(([field]) => order[field]).map(([field, label]) => (
+                    <div key={field} className="flex flex-wrap gap-x-2">
+                      <dt className="text-muted">{label}</dt><dd className="break-words">{order[field]}</dd>
+                    </div>
+                  ))}
+              </dl>
+            ))}
+          </section>
+        )}
         {orders.length === 0 ? (
           <p className="text-xs text-muted">
             No order saved for this customer yet. The bot saves one automatically when the customer sends an order ID. You can also click{" "}
             <b>Read chat</b> or <b>+</b>.
           </p>
         ) : (
-          orders.map((o) => <OrderEditor key={o.id} order={o} onSaved={onChanged} onConfirm={thread.number.can_send ? onConfirm : null} onRemove={owner ? remove : null} />)
+          [...grouped].map(([key, rows]) => {
+            const editors = rows.map((order) => <OrderEditor key={order.id} order={order}
+              comboItem={comboItemName(order)} onSaved={onChanged}
+              onConfirm={thread.number.can_send ? onConfirm : null} onRemove={owner ? remove : null} />);
+            if (rows.length === 1) return editors[0];
+            return <section key={key} className="space-y-2 rounded-xl border border-line bg-[#F0F2F5] p-2">
+              <div className="px-1">
+                <h3 className="text-sm font-semibold">Combo order</h3>
+                <p className="text-xs text-muted">{rows[0].order_id} · {rows.length} items</p>
+              </div>
+              {editors}
+            </section>;
+          })
         )}
         <Link to="/labels" className="block text-center text-xs font-medium text-forest hover:underline">
           Stamp these on labels in Label Studio →
