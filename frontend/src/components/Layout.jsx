@@ -9,7 +9,7 @@ import { getUnread } from "../lib/api";
 export const NAV = [
   { to: "/", label: "Dashboard", icon: SquaresFour, id: "dashboard" },
   { to: "/chats", label: "Chats", icon: ChatCenteredText, id: "chats", badge: "unread" },
-  { to: "/staff-inquiries", label: "Staff inquiry chats", icon: ChatsCircle, id: "staff-inquiries" },
+  { to: "/staff-inquiries", label: "Staff inquiry chats", icon: ChatsCircle, id: "staff-inquiries", badge: "staff_unread" },
   { to: "/customer-data", label: "Customer Data", icon: ChatsCircle, id: "customer-data" },
   { to: "/orders", label: "Orders", icon: Package, id: "orders" },
   { to: "/extract", label: "WhatsApp Extract", icon: ChatsCircle, id: "extract" },
@@ -75,15 +75,18 @@ function NavItem({ to, label, icon: Icon, id, onNavigate, count = 0 }) {
   );
 }
 
-// Unread customer messages, for the Chats badge.
-function useUnread(enabled) {
-  const [unread, setUnread] = useState(0);
+// Both inbox badges use the same unread counts and refresh interval.
+function useUnreadCounts(enabled) {
+  const [counts, setCounts] = useState({});
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
     const load = () =>
       getUnread()
-        .then((d) => alive && setUnread((d.unread || 0) + (d.team_unread || 0)))
+        .then((d) => alive && setCounts({
+          unread: (d.unread || 0) + (d.team_unread || 0),
+          staff_unread: d.staff_unread || 0,
+        }))
         .catch(() => {});
     load();
     const t = setInterval(load, 15000);
@@ -92,16 +95,16 @@ function useUnread(enabled) {
       clearInterval(t);
     };
   }, [enabled]);
-  return unread;
+  return counts;
 }
 
 function NavItems({ onNavigate }) {
   const { me } = useSession();
-  const unread = useUnread(allowed(me, "/chats"));
+  const counts = useUnreadCounts(allowed(me, "/chats"));
   return (
     <nav className="flex flex-col gap-1">
       {NAV.filter(item => allowed(me, item.to)).map(({ badge, ...item }) => (
-        <NavItem key={item.to} {...item} count={badge === "unread" ? unread : 0} onNavigate={onNavigate} />
+        <NavItem key={item.to} {...item} count={counts[badge]} onNavigate={onNavigate} />
       ))}
     </nav>
   );

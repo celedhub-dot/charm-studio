@@ -5250,10 +5250,11 @@ async def inbox_unread():
     row = await db().fetchrow(
         "SELECT COALESCE(sum(unread) FILTER (WHERE NOT muted), 0) AS unread, "  # muted chats don't add to the count
         "count(*) FILTER (WHERE archived) AS archived, "
+        "COALESCE(sum(unread) FILTER (WHERE NOT muted AND inquiry_status IN ('open','in_progress')), 0) AS staff_unread, "
         "COALESCE(sum(unread) FILTER (WHERE archived AND NOT muted), 0) AS archived_unread FROM wa_contacts"
     )
     return {"unread": int(row["unread"]), "archived": int(row["archived"]), "archived_unread": int(row["archived_unread"]),
-            "team_unread": int(team or 0)}
+            "team_unread": int(team or 0), "staff_unread": int(row["staff_unread"])}
 
 
 async def _thread(label: str, phone: str) -> Dict[str, Any]:
