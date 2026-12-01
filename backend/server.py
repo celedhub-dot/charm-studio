@@ -911,6 +911,13 @@ def clean_order_id(value: Any) -> str:
     v = re.sub(r"\s+", "", str(value or ""))
     if v.lower().startswith("wa-"):
         return v  # a placeholder for an order whose ID isn't known yet
+    unlabelled = re.sub(r"^(?:sub)?order(?:id|no\.?|number)?[#:.\-]*", "", v, flags=re.I)
+    grouped = re.fullmatch(r"(OD)?(\d{1,8}(?:[-.]\d{1,8})+)(_\d{1,2})?", unlabelled.lstrip("#:-"), re.I)
+    if grouped:
+        prefix, body, suffix = grouped.groups()
+        digits = re.sub(r"[-.]", "", body)
+        if (prefix and not suffix and 10 <= len(digits) <= 21) or (not prefix and 9 <= len(digits) <= 20):
+            return (prefix or "").upper() + digits + (suffix or "")
     # Rule: keep only the marketplace ID itself ("1-#3560...", "-3476...", "Order#3476...", "OD 4392 ..." -> the ID)
     m = re.search(r"OD\d{10,21}|(?<!\d)\d{9,20}(?:_\d{1,2})?(?!\d)", v, re.I)
     if m:
@@ -928,8 +935,9 @@ async def clean_saved_order_ids() -> int:
     for r in rows:
         clean = clean_order_id(r["order_id"])
         if clean and clean != r["order_id"] and re.fullmatch(r"(OD)?\d+(_\d+)?", clean):
-            await db().execute("UPDATE orders SET order_id = $2 WHERE id = $1", r["id"], clean)
-            fixed += 1
+            result = await db().execute("UPDATE orders SET order_id = $2 WHERE id = $1 AND order_id = $3",
+                                        r["id"], clean, r["order_id"])
+            fixed += result == "UPDATE 1"
     if fixed:
         log.info("Order ID cleaner: cleaned %d saved order ID(s).", fixed)
     return fixed
