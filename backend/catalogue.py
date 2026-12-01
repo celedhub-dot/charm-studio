@@ -10,7 +10,8 @@ import re
 from typing import Dict, Iterable, List, Optional, Tuple
 
 ITEM_ORDER = ["wallet", "purse", "clutch", "passport cover", "leather keychain", "luggage tag", "sunglasses cover",
-              "metal keychain", "keychain", "pen", "bottle", "bracelet", "rakhi", "chain", "card holder", "belt"]
+              "metal keychain", "keychain", "metal pen", "glitter pen", "pen", "diary",
+              "bottle", "bracelet", "kada", "rakhi", "chain", "card holder", "belt"]
 
 # what each item type needs (wallet/purse/clutch/passport/leather keychain take a charm number;
 # a metal keychain takes a name and/or a logo image; pens, bracelets, rakhis and chains only a name;
@@ -19,7 +20,8 @@ NEEDS: Dict[str, Tuple[bool, bool]] = {  # item -> (name, charm)
     "wallet": (True, True), "purse": (True, True), "clutch": (True, True), "passport cover": (True, True),
     "leather keychain": (True, True), "metal keychain": (True, False), "keychain": (True, False),
     "luggage tag": (True, True), "sunglasses cover": (True, True), "bottle": (True, False),
-    "pen": (True, False), "bracelet": (True, False), "rakhi": (True, False), "chain": (True, False),
+    "pen": (True, False), "metal pen": (True, False), "glitter pen": (True, False), "diary": (True, False),
+    "bracelet": (True, False), "kada": (True, False), "rakhi": (True, False), "chain": (True, False),
     "card holder": (False, False), "belt": (False, False),
 }
 LOGO_OK = {"metal keychain", "keychain", "leather keychain"}
@@ -28,17 +30,21 @@ COLOUR_CHANGE_OK = {"wallet", "purse", "clutch", "passport cover"}
 _RX = [
     ("passport cover", r"passport"),
     ("clutch", r"clutch"),
-    ("purse", r"(?:ladies|women'?s?|womens)\b[^|]{0,30}\b(?:purse|wallet)|(?:purse|wallet) for (?:ladies|women)"),
+    ("purse", r"\bpurse\b|(?:ladies|women'?s?|womens)\b[^|]{0,30}\bwallet|wallet for (?:ladies|women)"),
     ("wallet", r"wallet"),
-    ("leather keychain", r"leather\s+key\s*-?\s*(?:chain|ring)"),
-    ("luggage tag", r"luggage|bag\s*tag|baggage"),
-    ("sunglasses cover", r"(?:sun\s*glass(?:es)?|goggles?|spectacles?|specs|eye\s*wear)\s*(?:cover|case|pouch|holder)"),
+    ("leather keychain", r"lea?ther\s+key\s*-?\s*(?:chain|ring)"),
+    ("luggage tag", r"luggage|laggauge|bag\s*tag|baggage"),
+    ("sunglasses cover", r"(?:sun\s*glass(?:es)?|(?:eye\s*)?glasses|eye\s*glass|goggles?|spectacles?|specs|eye\s*wear)\s*(?:cover|case|pouch|holder)"),
     ("metal keychain", r"(?:metal|steel|metallic|engraved|laser)\b[^|]{0,40}key\s*-?\s*(?:chain|ring)|key\s*-?\s*(?:chain|ring)[^|]{0,40}\b(?:metal|steel|metallic)"),
     ("keychain", r"key\s*-?\s*(?:chain|ring)|keytchain|keyring"),
+    ("glitter pen", r"\bglit{1,2}er(?:ed|y)?[\s-]+pens?\b"),
+    ("metal pen", r"\bmetal[\s-]+pens?\b"),
     ("pen", r"\bpens?\b"),
+    ("diary", r"\b(?:diary|diaries|note\s*books?|journal)\b"),
     ("bottle", r"\bbottles?\b|sipper|flask|tumbler"),
-    ("bracelet", r"bracelet|braclet|bracellet|\bkad(?:a|aa|e)\b|\bkangan\b|\bkangna\b|\bbangles?\b"),
     ("rakhi", r"rakhi"),
+    ("kada", r"\b(?:kad(?:a|aa|e)|kara|kangan|kangna)\b"),
+    ("bracelet", r"bracelet|braclet|bracellet|\bbangles?\b"),
     ("chain", r"neck\s*chain|\bchain\b(?!\s*&)|pendant|locket|necklace"),
     ("card holder", r"card\s*holder"),
     ("belt", r"\bbelt\b"),
@@ -57,8 +63,14 @@ def items_in(title: str) -> List[str]:
             continue
         if item in ("chain", "card holder") and any(k in found for k in ("clutch", "purse")):
             continue  # a clutch's chain strap / card slots, not a separate item
-        if item == "purse" and "clutch" in found:
+        if item == "purse" and ("clutch" in found or re.search(
+            r"\bwallet\s*/\s*purse\b|\bpurse\s+wallet\s+for\s+men\b|\bmen'?s?\s+purse\s+wallet\b", t
+        )):
             continue  # "ladies clutch purse" is one item
+        if item in ("pen", "metal pen") and ("glitter pen" in found or "metal pen" in found):
+            continue
+        if item == "bracelet" and ("kada" in found or "rakhi" in found):
+            continue
         if item == "wallet" and ("purse" in found or "clutch" in found) and not re.search(
                 r"wallet\s*(?:&|and|,|\+)\s*(?:ladies\s*|women'?s?\s*|\d-fold\s*)*(?:clutch|purse)"
                 r"|(?:clutch|purse)\s*(?:&|and|,|\+)\s*(?:men'?s?\s*)?wallet|\bcombo\b", t):
@@ -82,11 +94,17 @@ def needs_for(title: str) -> Dict[str, object]:
     return {
         "items": personal if len(personal) > 1 else [],
         "name": bool(personal),
-        "charm": any(NEEDS[i][1] for i in items),
+        "charm": any(takes_charm(i, title) for i in items),
         "logo": any(i in LOGO_OK for i in items),
         "colour_change": any(i in COLOUR_CHANGE_OK for i in items),
         "known": True,
     }
+
+
+def takes_charm(item: str, title: str = "") -> bool:
+    return NEEDS.get(item, (True, True))[1] or (
+        item == "diary" and bool(re.search(r"\bcharms?\b", title, re.I))
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -159,8 +177,27 @@ def _tokens(s: str) -> set:
     return {w for w in re.findall(r"[a-z0-9]+", (s or "").lower()) if w not in _STOP and len(w) > 1}
 
 
+def sku_match(sku: str, products: Iterable[Dict[str, str]], marketplace: str) -> Optional[Dict[str, str]]:
+    key = _norm(sku).casefold()
+    hits = [p for p in products if key and _norm(p.get("sku")).casefold() == key
+            and p.get("marketplace", marketplace) == marketplace]
+    signatures = {tuple(items_in(p["title"])) for p in hits}
+    return hits[0] if len(signatures) == 1 else None
+
+
+def _title_key(title: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", (title or "").casefold()))
+
+
 def best_match(title: str, products: Iterable[Dict[str, str]]) -> Optional[Dict[str, str]]:
     """The catalogue product a (possibly cut-off) screenshot title refers to, if one fits well."""
+    products = list(products)
+    title_key = _title_key(title)
+    if not title_key:
+        return None
+    exact = next((p for p in products if _title_key(p["title"]) == title_key), None)
+    if exact:
+        return exact
     want = _tokens(title)
     if len(want) < 2:
         return None
@@ -172,7 +209,7 @@ def best_match(title: str, products: Iterable[Dict[str, str]]) -> Optional[Dict[
     else:
         start = " ".join(words[:-1])  # the last word may be cut ("Na")
     want_items = set(items_in(title))
-    best, score = None, 0.0
+    best, score = [], 0.0
     for p in products:
         have = _tokens(p["title"])
         if not have:
@@ -186,5 +223,37 @@ def best_match(title: str, products: Iterable[Dict[str, str]]) -> Optional[Dict[
         if want_items and set(items_in(p["title"])) - want_items:
             s -= 0.25  # the listing adds items the screenshot doesn't show
         if s > score:
-            best, score = p, s
-    return best if score >= 0.6 else None
+            best, score = [p], s
+        elif s == score:
+            best.append(p)
+    signatures = {tuple(items_in(p["title"])) for p in best}
+    return best[0] if score >= 0.6 and len(signatures) == 1 else None
+
+
+def answer_facts(text: str, products: Iterable[Dict[str, str]]) -> Dict[str, object]:
+    """Find facts relevant to a question without treating a broad type as an exact product."""
+    key = _title_key(text)
+    items = set(items_in(text))
+    if not key:
+        return {}
+    candidates = []
+    listed_items = set()
+    for row in products:
+        title = row["title"]
+        sku = _title_key(row.get("sku", ""))
+        title_key = _title_key(title)
+        types = set(items_in(title))
+        listed_items.update(items & types)
+        # Multiple variants with the same exact title describe the same product.
+        if (len(title_key) >= 20 and f" {title_key} " in f" {key} ") or (
+            len(sku) >= 5 and not sku.isdecimal() and f" {sku} " in f" {key} "
+        ):
+            candidates.append(title)
+    distinct = list(dict.fromkeys(candidates))
+    facts: Dict[str, object] = {}
+    if listed_items:
+        facts["catalogue_item_types"] = sorted(listed_items)
+    if len(distinct) == 1:
+        facts["exact_listing_title"] = distinct[0][:250]
+        facts["exact_listing_items"] = items_in(distinct[0])
+    return facts

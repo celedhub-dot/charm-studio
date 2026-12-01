@@ -22,13 +22,16 @@ SECTIONS = [
     ("bracelet", "BRACELET", ""),
     ("chain", "NECK CHAIN", ""),
     ("rakhi", "RAKHI", ""),
+    ("glitter pen", "GLITTER PEN", ""),
+    ("diary", "DIARY", ""),
     ("unknown", "PRODUCT NOT CLEAR", "check the label to see which item it is"),
     ("missing", "NAME MISSING", "no order or no name saved for these labels"),
 ]
 ITEM_SECTION = {
     "wallet": "golden", "purse": "golden", "clutch": "golden", "passport cover": "golden", "leather keychain": "golden",
-    "pen": "pen", "metal keychain": "metal", "keychain": "metal",
-    "bracelet": "bracelet", "chain": "chain", "rakhi": "rakhi",
+    "pen": "pen", "metal pen": "pen", "glitter pen": "glitter pen", "diary": "diary",
+    "metal keychain": "metal", "keychain": "metal",
+    "bracelet": "bracelet", "kada": "bracelet", "chain": "chain", "rakhi": "rakhi",
 }  # belts and card holders aren't engraved
 _SIDE_RE = re.compile(r"(?:other|back|second|another|2nd|dusri|doosri|peeche|piche|reverse)\s*side[^:\-]*[:\-]\s*(.+)", re.I)
 
@@ -36,6 +39,7 @@ _SIDE_RE = re.compile(r"(?:other|back|second|another|2nd|dusri|doosri|peeche|pic
 def label_product(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[str, int]:
     """(product title, quantity) printed on a Meesho / Flipkart label page ('' / 1 when unclear)."""
     lines = [ln.strip() for ln in (text or "").splitlines()]
+    products = list(catalogue)
     title, qty = "", 1
     # Meesho: "Product Details" then SKU / Size / Qty / Color / Order No. headers, then their values
     try:
@@ -46,7 +50,7 @@ def label_product(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[str, 
             sku = vals[0] if vals else ""
             if len(vals) > 2 and vals[2].isdigit():
                 qty = max(1, min(int(vals[2]), 50))
-            hit = next((p for p in catalogue if p.get("sku") and p["sku"].strip().lower() == sku.lower()), None)
+            hit = cat.sku_match(sku, products, "meesho")
             if hit:
                 title = hit["title"]
     except ValueError:
@@ -70,9 +74,11 @@ def label_product(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[str, 
             m = re.match(r"^(\d{1,2})\s+(.+?\|\s*.+)$", ln)
             if m:
                 qty = max(1, min(int(m.group(1)), 50))
-                title = m.group(2)
+                sku, printed = m.group(2).split("|", 1)
+                hit = cat.sku_match(sku, products, "flipkart")
+                title = hit["title"] if hit else printed.strip()
                 break
-    return title[:200], qty
+    return title[:300], qty
 
 
 def sides(order: Dict[str, Any]) -> str:
@@ -84,11 +90,11 @@ def sides(order: Dict[str, Any]) -> str:
     return f"{name}     {back}" if back and name else name
 
 
-def item_of(order: Dict[str, Any], classify=cat.items_in) -> str:
+def item_of(order: Dict[str, Any]) -> str:
     m = re.search(r"Item:\s*([^;]+)", order.get("notes") or "")
     if not m:
         return ""
-    found = classify(m.group(1))
+    found = cat.items_in(m.group(1))
     return found[0] if found else ""
 
 
@@ -191,16 +197,8 @@ TXT_SECTIONS = [
     ("missing", "NAME MISSING"),
 ]
 LEATHER_ITEMS = {"wallet", "purse", "clutch", "passport cover", "leather keychain", "luggage tag", "sunglasses cover"}
-TXT_ITEM = {"pen": "pen", "bottle": "bottle", "bracelet": "bracelet", "chain": "chain", "rakhi": "rakhi",
-            "diary": "diary"}
+TXT_ITEM = {item: item for item in ("pen", "metal pen", "glitter pen", "bottle", "bracelet", "kada", "chain", "rakhi", "diary")}
 TXT_HEADINGS = dict(TXT_SECTIONS)
-
-
-def txt_items(title: str) -> List[str]:
-    items = cat.items_in(title)
-    if re.search(r"\b(?:diary|diaries)\b", title, re.I):
-        items.append("diary")
-    return items
 
 
 def metal_kind(title: str) -> str:
@@ -223,13 +221,9 @@ def txt_section(item: str, title: str) -> str:
     if item in ("metal keychain", "keychain"):
         return metal_kind(title)
     if item == "pen":
-        if re.search(r"\bglit{1,2}er(?:ed|y)?[\s-]+pens?\b", title, re.I):
-            return "glitter pen"
-        if re.search(r"\bmetal[\s-]+pens?\b", title, re.I):
-            return "metal pen"
-        return "pen"
-    if item == "bracelet" and re.search(r"\bkad(?:a|aa|e)\b|\bkara\b|\bkangan\b|\bkangna\b", (title or "").lower()):
-        return "kada"  # a kada is engraved separately from bracelets
+        return next((i for i in cat.items_in(title) if i in ("glitter pen", "metal pen")), "pen")
+    if item == "bracelet" and "kada" in cat.items_in(title):
+        return "kada"
     return TXT_ITEM.get(item, "")
 
 
@@ -239,10 +233,9 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
     if not orders:
         return [("missing", [detected or "no order ID"])]
     out: List[Tuple[str, List[str]]] = []
-    items_from_title = txt_items(title)
-    order_items = [item_of(o, txt_items) for o in orders]
-    has_combo = (len(items_from_title) > 1 or len(set(filter(None, order_items))) > 1
-                 or bool(re.search(r"\bcombos?\b", title, re.I)))
+    items_from_title = cat.items_in(title)
+    order_items = [item_of(o) for o in orders]
+    has_combo = len(items_from_title) > 1 or len(set(filter(None, order_items))) > 1
     for o, own in zip(orders, order_items):
         name = (o.get("product_name") or "").strip()
         if not name:

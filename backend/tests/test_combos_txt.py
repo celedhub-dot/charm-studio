@@ -82,6 +82,11 @@ try:
     check(cat.best_match("Customised Glitered Pen with Na...", listings)["sku"] == "C", "a pen screenshot matches the pen, not a wallet + pen pack")
     check(cat.best_match("Latest Gift Pack of Customised wallet & Glite...", listings)["sku"] == "A", "a wallet + pen pack still matches the pack")
     check(cat.best_match("Newly Customised Combo Pack of Wallet, Metal K...", listings)["sku"] == "B", "a 3-item combo still matches the combo")
+    check(cat.items_in("CELED Customized Lether Keyring. Key Chain") == ["leather keychain"],
+          "the Flipkart Lether spelling still identifies a leather keychain")
+    check(cat.items_in("Personalized Name Leather Diary with Premium Metal Pen | Customized Notebook Gift Set")
+          == ["metal pen", "diary"], "a diary with a metal pen keeps both item types")
+    check(cat.items_in("Rakhi braclet pack of 4") == ["rakhi"], "rakhi bracelet wording is one item")
 
     print("Combos: one name for all, or a name per item")
     items = "wallet,passport cover,metal keychain"
@@ -122,6 +127,7 @@ try:
     blocks += engraving.txt_blocks_for_page([{"product_name": "Ira"}], "Bottle", 1, "")
     blocks += engraving.txt_blocks_for_page([{"product_name": "Noor"}], "Personalised diaries", 1, "")
     blocks += engraving.txt_blocks_for_page([{"product_name": "Tara"}], "Diary & Glitered Pen Combo", 1, "")
+    blocks += engraving.txt_blocks_for_page([{"product_name": "Mira"}], "Customised metal pen combo pack of 4", 1, "")
     blocks += engraving.txt_blocks_for_page([{"product_name": "Dr. Test", "quantity": "2"}], "Special Customised Doctor keychain with name", 1, "")
     blocks += engraving.txt_blocks_for_page([{"product_name": "Adv. Demo"}], "Trendy Customised name keychain for advocate | Metal Keychain", 1, "")
     blocks += engraving.txt_blocks_for_page([{"product_name": "Vinay"}], "Customised Stylist Kada/Braclet for Men Silver", 1, "")
@@ -132,6 +138,7 @@ try:
     check("METAL KEYCHAIN (1)\nDev" in txt and "BOTTLE (1)\nIra" in txt, "metal items under their own headings")
     check("DIARY (1)\nNoor" in txt and "COMBOS (2)\n[GLITTER PEN]\nTara\n\n[DIARY]\nTara" in txt,
           "diaries and labelled combo engravings have their own headings", txt)
+    check("METAL PEN (1)\nMira" in txt, "a pack of one product type keeps its engraving category", txt)
     check("DOCTOR KEYCHAIN (2)\nDr. Test\nDr. Test" in txt and "ADVOCATE KEYCHAIN (1)\nAdv. Demo" in txt, "doctor/advocate keychains, repeated for quantity")
     check("KADA (1)\nVinay" in txt and "BRACELET (1)\nNeha" in txt and txt.index("BRACELET") < txt.index("KADA"),
           "kada listed in its own section, apart from bracelets")
