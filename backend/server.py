@@ -940,14 +940,25 @@ def clean_caption(value: Any) -> str:
     return "\n".join(ln[:60] for ln in lines[:4])
 
 
+def capitalize_engraving_name(name: str) -> str:
+    """Uppercase the first cased letter while preserving engravable text around it."""
+    for index, char in enumerate(name):
+        if char.islower():
+            return name[:index] + char.upper() + name[index + 1:]
+        if char.isupper() or char.istitle():
+            break
+    return name
+
+
 def build_order(data: Dict[str, Any]) -> Dict[str, Any]:
     source = str(data.get("source") or "manual")
     if source not in SOURCES:
         source = "manual"
+    name = str(data.get("product_name") or "").strip()
     return {
         "id": str(uuid.uuid4()),
         "order_id": clean_order_id(data.get("order_id")),  # "#3571 2345..." / "Order#3571..." -> "35712345..."
-        "product_name": str(data.get("product_name") or "").strip(),
+        "product_name": capitalize_engraving_name(name) if source in ("whatsapp", "pending", "screenshot") else name,
         "charm": str(data.get("charm") or "").strip(),
         "notes": str(data.get("notes") or "").strip(),
         "colour": str(data.get("colour") or "").strip()[:60],
@@ -3725,6 +3736,8 @@ async def fill_late_details(label, customer, fields, *, corrections=()):
     oid = (fields.get("order_id") or "").strip()
     columns = ("product_name", "charm", "colour", "quantity", "notes", "order_date")
     supplied = {k: fields[k] for k in columns if fields.get(k)}
+    if "product_name" in supplied:
+        supplied["product_name"] = capitalize_engraving_name(supplied["product_name"])
     if not supplied:
         return None
     if "order_date" in supplied:
@@ -4122,6 +4135,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
 
         async def save_row(data):
             nonlocal pre_id
+            data = {**data, "product_name": capitalize_engraving_name(data["product_name"])}
             if pre_id:  # the order saved from the screenshot: fill it in
                 oid, pre_id = pre_id, None
                 row = await db().fetchrow(
@@ -4146,7 +4160,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             paired = len(name_list) == len(shot_ids)
             lines, first = [], None
             for k, oid in enumerate(shot_ids):
-                one = {**base, "order_id": oid, "product_name": name_list[k] if paired else "",
+                one = {**base, "order_id": oid, "product_name": capitalize_engraving_name(name_list[k]) if paired else "",
                        "notes": base["notes"] if paired else "; ".join(filter(None, (
                            f"Names given for {len(shot_ids)} orders: {fields.get('product_name', '')}", base["notes"])))}
                 pid = await db().fetchval(
@@ -4176,7 +4190,9 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
                     "notes": "; ".join(filter(None, (f"Item: {item_label(item)}", base["notes"]))),
                 }))
             order = dict(saved_rows[0])
-            order["product_name"] = " | ".join(f"{item_label(i)}: {names.get(i, '')}" for i in fields["_items"].split(","))
+            order["product_name"] = " | ".join(
+                f"{item_label(i)}: {r['product_name']}" for i, r in zip(fields["_items"].split(","), saved_rows)
+            )
             order["charm"] = " | ".join(f"{item_label(i)}: {r['charm']}" for i, r in zip(fields["_items"].split(","), saved_rows)
                                         if r.get("charm"))
             order["notes"] = base["notes"]
@@ -4343,7 +4359,9 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
             return
     for k in ("product_name", "charm", "colour", "quantity", "caption"):
         v = (understood.get(k) or "").strip()
-        if k == "caption":
+        if k == "product_name":
+            v = capitalize_engraving_name(v)
+        elif k == "caption":
             v = clean_caption(v)
         if v and v != current[k]:
             changes[k] = v[:300]
@@ -4410,6 +4428,8 @@ async def save_extracted_order(label: str, customer: str, row: Dict[str, str]) -
     """Create the order, or fill blank fields of an existing one with the same order ID (never overwrite)."""
     if not row.get("order_id"):
         return None
+    if row.get("product_name"):
+        row = {**row, "product_name": capitalize_engraving_name(row["product_name"])}
     existing = await db().fetchrow(
         f"SELECT {ORDER_SELECT} FROM orders "
         "WHERE upper(regexp_replace(order_id, '[^A-Za-z0-9]', '', 'g')) = $1 AND customer_phone IN ($2, '') "
@@ -4485,6 +4505,9 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
         updated = await fill_late_details(label, customer, found[0])
         if updated:
             found[0]["order_id"] = updated["order_id"]
+    for row in found:
+        if row.get("product_name"):
+            row["product_name"] = capitalize_engraving_name(row["product_name"])
     saved = [o for o in [await save_extracted_order(label, customer, r) for r in found] if o]
     if used_ai and rows:
         await db().execute(
