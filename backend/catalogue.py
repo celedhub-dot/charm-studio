@@ -20,7 +20,7 @@ NEEDS: Dict[str, Tuple[bool, bool]] = {  # item -> (name, charm)
     "wallet": (True, True), "purse": (True, True), "clutch": (True, True), "passport cover": (True, True),
     "leather keychain": (True, True), "metal keychain": (True, False), "keychain": (True, False),
     "luggage tag": (True, True), "sunglasses cover": (True, True), "bottle": (True, False),
-    "pen": (True, False), "metal pen": (True, False), "glitter pen": (True, False), "diary": (True, False),
+    "pen": (True, False), "metal pen": (True, False), "glitter pen": (True, False), "diary": (True, True),
     "bracelet": (True, False), "kada": (True, False), "rakhi": (True, False), "chain": (True, False),
     "card holder": (False, False), "belt": (False, False),
 }
@@ -94,17 +94,15 @@ def needs_for(title: str) -> Dict[str, object]:
     return {
         "items": personal if len(personal) > 1 else [],
         "name": bool(personal),
-        "charm": any(takes_charm(i, title) for i in items),
+        "charm": any(takes_charm(i) for i in items),
         "logo": any(i in LOGO_OK for i in items),
         "colour_change": any(i in COLOUR_CHANGE_OK for i in items),
         "known": True,
     }
 
 
-def takes_charm(item: str, title: str = "") -> bool:
-    return NEEDS.get(item, (True, True))[1] or (
-        item == "diary" and bool(re.search(r"\bcharms?\b", title, re.I))
-    )
+def takes_charm(item: str) -> bool:
+    return NEEDS.get(item, (True, True))[1]
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +218,10 @@ def best_match(title: str, products: Iterable[Dict[str, str]]) -> Optional[Dict[
         flat = " ".join(re.findall(r"[a-z0-9]+", p["title"].lower()))
         if len(start) >= 8 and flat.startswith(start):
             s += 1.0
-        if want_items and set(items_in(p["title"])) - want_items:
+        have_items = set(items_in(p["title"]))
+        if "diary" in want_items and "diary" not in have_items:
+            continue
+        if want_items and have_items - want_items:
             s -= 0.25  # the listing adds items the screenshot doesn't show
         if s > score:
             best, score = [p], s

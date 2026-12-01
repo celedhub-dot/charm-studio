@@ -2766,12 +2766,12 @@ def combo_charms(fields: Dict[str, str]) -> Dict[str, str]:
     value = fields.get("charm") or ""
     logo = "logo" in value.lower()  # a metal keychain takes a logo, never a charm number
     items = [i for i in (fields.get("_items") or "").split(",")
-             if i and (cat.takes_charm(i, fields.get("_product", "")) or (logo and i in cat.LOGO_OK))]
+             if i and (cat.takes_charm(i) or (logo and i in cat.LOGO_OK))]
     return per_item(value, items)
 
 
-def item_takes_charm(item: str, title: str = "") -> bool:
-    return cat.takes_charm(item, title) or item in cat.LOGO_OK
+def item_takes_charm(item: str) -> bool:
+    return cat.takes_charm(item) or item in cat.LOGO_OK
 
 
 def free_charms(item: str, has_caption: bool) -> int:
@@ -4202,7 +4202,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             item_charms = combo_charms(fields)
             saved_rows = []
             for item in fields["_items"].split(","):
-                charm, extra_c = limit_charms(item_charms.get(item, "") if item_takes_charm(item, fields.get("_product", "")) else "",
+                charm, extra_c = limit_charms(item_charms.get(item, "") if item_takes_charm(item) else "",
                                               item, bool(base["caption"]) and item == "passport cover")
                 if extra_c:
                     waiting.append(f"{item_label(item)}: {extra_c}")
