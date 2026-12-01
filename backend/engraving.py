@@ -177,7 +177,9 @@ TXT_SECTIONS = [
     ("advocate", "ADVOCATE KEYCHAIN"),
     ("ca", "CA KEYCHAIN"),
     ("home", "HOME KEYCHAIN"),
-    ("pen", "PEN"),
+    ("metal pen", "METAL PEN"),
+    ("glitter pen", "GLITTER PEN"),
+    ("pen", "PEN (TYPE NOT CLEAR)"),
     ("bottle", "BOTTLE"),
     ("bracelet", "BRACELET"),
     ("kada", "KADA"),
@@ -209,6 +211,12 @@ def txt_section(item: str, title: str) -> str:
         return "leather"
     if item in ("metal keychain", "keychain"):
         return metal_kind(title)
+    if item == "pen":
+        if re.search(r"\bglit{1,2}er(?:ed|y)?[\s-]+pens?\b", title, re.I):
+            return "glitter pen"
+        if re.search(r"\bmetal[\s-]+pens?\b", title, re.I):
+            return "metal pen"
+        return "pen"
     if item == "bracelet" and re.search(r"\bkad(?:a|aa|e)\b|\bkara\b|\bkangan\b|\bkangna\b", (title or "").lower()):
         return "kada"  # a kada is engraved separately from bracelets
     return TXT_ITEM.get(item, "")
@@ -238,7 +246,7 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
             continue  # belt / card holder: nothing to engrave
         caption = [ln.strip() for ln in (o.get("caption") or "").splitlines() if ln.strip()]
         for sec in sections:
-            line = name if sec in ("leather", "pen", "bottle", "bracelet", "kada", "chain", "rakhi", "unknown") else sides(o)
+            line = sides(o) if sec in ("metal", "doctor", "advocate", "ca", "home") else name
             lines = [line] + (caption if sec == "leather" and caption else [])
             for _ in range(n):
                 out.append((sec, lines + ([""] if len(lines) > 1 else [])))
