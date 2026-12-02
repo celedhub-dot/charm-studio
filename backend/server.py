@@ -5972,7 +5972,7 @@ async def reread_image(mid: str):
     if row["kind"] != "image" or not row["media_id"]:
         raise HTTPException(400, "Only photos can be read.")
     cfg = next((c for c in WA_ALL if c["logical_id"] == row["number_label"]), None)
-    if not cfg:
+    if not cfg and not row["media_id"].startswith("team:"):  # a photo kept in the app needs no connected number
         raise HTTPException(400, "This WhatsApp number isn't in Settings any more.")
     got = await read_screenshot(cfg, row["media_id"])
     note = screenshot_note(got)

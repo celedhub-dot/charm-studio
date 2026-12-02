@@ -149,6 +149,11 @@ try:
         asyncio.run(sql("INSERT INTO wa_contacts (number_label, customer_phone, name) VALUES ('Old Shop','919000000009','')"))
         check(c.get("/api/inbox/history-labels", headers=H(tok)).json() == ["Old Shop"], "its name is in the number filter")
         th = c.get("/api/inbox/conversations/Old Shop/919000000009", headers=H(tok)).json()
+        asyncio.run(sql("INSERT INTO team_files (id, data, mime, name, size) VALUES ('f1', 'mOld'::bytea, 'image/jpeg', 'p.jpg', 4)"))
+        asyncio.run(sql("INSERT INTO wa_messages (id, number_label, customer_phone, direction, kind, body, media_id, created_at) VALUES ('old1','Old Shop','919000000009','in','image','','team:f1',now())"))
+        READS["mOld"] = page("357000000000000110", "Old Customer")
+        rr = c.post("/api/inbox/messages/old1/reread", headers=H(tok)).json()
+        check(rr["order_id"] == "357000000000000110" and rr["saved"], "Read again works on its photos", rr)
         check(not th["number"]["exists"] and not th["number"]["can_send"], "readable, but nobody can reply from it")
 
         print("Labels")
