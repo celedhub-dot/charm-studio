@@ -187,6 +187,7 @@ DEFAULT_SETTINGS: Dict[str, Dict[str, Any]] = {
         "ask_order_id": "Hi! Please send a screenshot of your {platform} order details page. It shows your Order ID and product.",
         "ask_product_name": "What name should we print on the product?",
         "ask_charm": "Which charm would you like?",
+        "charms_out": "9, 20",  # charm numbers that are out of stock: the bot asks for another one
         "ask_notes": "Any notes? Reply 'none' to skip.",
         "thank_you": (
             "Thank you! Your order details are saved.\n\n"
@@ -2848,6 +2849,9 @@ def missing_questions(fields: Dict[str, str]) -> str:
             if not step_filled(fields, "order_id"):
                 continue
             lines.append(screenshot_again() if not fields.get("_shot_asked") else PRODUCT_QUESTION)
+        elif key == "charm" and fields.get("_charm_out"):
+            lines.append(charm_out_note([int(n) for n in fields["_charm_out"].split(",")],
+                                        [n for n in (fields.get("_charm_out_for") or "").split(" | ") if n]))
         elif key == "charm" and fields.get("_charm_pick"):
             nums = fields["_charm_pick"].split(",")
             lines.append(f"Which one? Please send the charm number: {', '.join(nums[:-1])} or {nums[-1]} (see the charm chart).")
@@ -2921,7 +2925,71 @@ def resolve_charm_text(value: str):
     return " | ".join(segments), []
 
 
+def charms_out() -> List[int]:
+    """Charm numbers that are out of stock (Settings > Bot messages)."""
+    value = (SETTINGS.get("bot") or DEFAULT_SETTINGS["bot"]).get("charms_out", "")
+    return [n for n in dict.fromkeys(int(x) for x in re.findall(r"\d+", value)) if n in charms.CHARMS]
+
+
+def out_in(charm: str) -> List[int]:
+    """The out-of-stock numbers in a charm as it's saved, e.g. "9 (Doctor symbol) | 44 (Bow)" -> [9]."""
+    used = [int(x) for x in re.findall(r"(?<!\d)(\d{1,2}) \(", charm or "")]
+    return [n for n in dict.fromkeys(used) if n in charms_out()]
+
+
+def charm_out_note(nums: List[int], names: List[str]) -> str:
+    which = ", ".join(charms.label(n) for n in nums)
+    return (f"Charm {which} {'is' if len(nums) == 1 else 'are'} not available right now. Please send another charm number"
+            + (f" for: {', '.join(names)}." if names else " from the chart."))
+
+
+def without_out(charm: str, before: str = "") -> Tuple[str, List[int]]:
+    """A bulk order's charms without the out-of-stock ones (that piece keeps its charm from `before`, else "-"), and
+    the places that need another charm."""
+    parts, kept, places = charm.split(" | "), before.split(" | "), []
+    for i, part in enumerate(parts):
+        if out_in(part):
+            places.append(i)
+            parts[i] = kept[i] if len(kept) == len(parts) and not out_in(kept[i]) else "-"
+    return " | ".join(parts), places
+
+
 def apply_charm(fields: Dict[str, str]) -> None:
+    """Make the charm the chart's "52 (Om)", and ask again for charms that are out of stock."""
+    people = [] if fields.get("_items") else name_parts(fields.get("product_name") or "")
+    keep, value = (fields.get("_charm_keep") or "").split(" | "), (fields.get("charm") or "").strip()
+    if value and len(people) > 1 and len(keep) == len(people):  # the new charm is for the pieces still without one
+        places, given = [i for i, p in enumerate(keep) if p == "-"], split_charms(value)
+        if "|" in value or ":" in value:
+            fields["charm"] = piece_charms(fields["product_name"], value, " | ".join(keep))
+        elif len(given) in (1, len(places)):
+            for k, i in enumerate(places):
+                keep[i] = given[k] if len(given) > 1 else given[0]
+            fields["charm"] = " | ".join(keep)
+    _resolve_charm(fields)
+    if fields.get("_charm_pick"):  # "crown" = 2, 3 or 4: offer only those in stock
+        left = [n for n in fields["_charm_pick"].split(",") if int(n) not in charms_out()]
+        if len(left) == 1:
+            fields["charm"] = fields["_charm_ok"] = charms.label(int(left[0]))
+            fields.pop("_charm_pick")
+        elif left:
+            fields["_charm_pick"] = ",".join(left)
+    if not fields.get("charm"):
+        return
+    for k in ("_charm_out", "_charm_out_for", "_charm_keep"):
+        fields.pop(k, None)
+    nums = out_in(fields["charm"])
+    if not nums:
+        return
+    fields["_charm_out"] = ",".join(map(str, nums))
+    if len(people) > 1 and len(fields["charm"].split(" | ")) == len(people):
+        fields["_charm_keep"], places = without_out(fields["charm"])
+        fields["_charm_out_for"] = " | ".join(people[i] for i in places)
+    fields.pop("charm")
+    fields.pop("_charm_ok", None)
+
+
+def _resolve_charm(fields: Dict[str, str]) -> None:
     """A charm name/number from the chart becomes '52 (Om)'; a name that fits several charms asks which number."""
     value = (fields.get("charm") or "").strip()
     if value and not fields.get("_items"):
@@ -2956,8 +3024,14 @@ def apply_charm(fields: Dict[str, str]) -> None:
         fields["_charm_ok"] = value  # a custom request ("aiims logo", a name): kept as written
 
 
+def chart_for_ai() -> str:
+    out = charms_out()
+    return charms.chart_text() + (f" (out of stock now, never offer these: {', '.join(map(str, out))})" if out else "")
+
+
 async def send_charm_chart(cfg: Dict[str, Any], customer: str, caption: str) -> bool:
-    caption = f"{CHARM_CHART_NOTE}\n\n{caption}" if caption else CHARM_CHART_NOTE
+    head = CHARM_CHART_NOTE + (f"\nNot available right now: {', '.join(map(charms.label, charms_out()))}." if charms_out() else "")
+    caption = f"{head}\n\n{caption}" if caption else head
     if len(caption) > 1024 or not CHARM_CHART.is_file():
         return False
     try:
@@ -4472,14 +4546,23 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
 
     if (ids or not re.search(r"\b(?:new|another|second)\s+order\b", cleaned, re.I)) and (
             not conv or fields.get("order_id") or not any((conv["fields"] or {}).get(k) for k in DETAIL_KEYS)):
-        updated = await fill_late_details(biz, customer, fields, corrections=(understood or labelled) if ids else ())
+        late, out_note = dict(fields), ""
+        apply_charm(late)
+        if late.get("_charm_out"):  # an out-of-stock charm is never saved: the other details are, and we ask for another
+            out_note = await localize_reply(charm_out_note([int(n) for n in late["_charm_out"].split(",")],
+                                                           [n for n in (late.get("_charm_out_for") or "").split(" | ") if n]), language)
+            if set((late.get("_charm_keep") or "-").split(" | ")) != {"-"}:
+                late["charm"] = late["_charm_keep"]
+        else:
+            late = fields
+        updated = await fill_late_details(biz, customer, late, corrections=(understood or labelled) if ids else ())
         if updated:
             if conv:
                 await db().execute("DELETE FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2",
                                    biz, customer)
             template = await localize_reply(_updated_order_reply, language)
             confirmation = fill_template(template, {"order_id": updated["order_id"]})
-            await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, confirmation))))
+            await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, confirmation, out_note))))
             return
 
     if fields.get("_charm_pick") and not fields.get("charm") and said:
@@ -4742,10 +4825,23 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         picked, options = charms.resolve(understood["charm"])
         if picked:
             understood["charm"] = picked
+        elif options and len([n for n in options if n not in charms_out()]) == 1:
+            understood["charm"] = charms.label(next(n for n in options if n not in charms_out()))
         elif options:  # "change to crown": ask which number
+            options = [n for n in options if n not in charms_out()] or options
             understood.pop("charm")
             await send_wa(cfg, customer, f"Which one? Please send the charm number: {', '.join(map(str, options[:-1]))} or {options[-1]}.")
             return
+    out_note = ""
+    if out_in(understood.get("charm") or ""):  # Rule: an out-of-stock charm is never saved; ask for another
+        nums, people, places = out_in(understood["charm"]), name_parts(names_now), []
+        if len(people) > 1 and len(understood["charm"].split(" | ")) == len(people):
+            understood["charm"], places = without_out(understood["charm"], current["charm"])
+            if set(understood["charm"].split(" | ")) == {"-"}:
+                understood.pop("charm")
+        else:
+            understood.pop("charm")
+        out_note = await localize_reply(charm_out_note(nums, [people[i] for i in places]), language)
     for k in ("product_name", "charm", "colour", "quantity", "caption"):
         v = (understood.get(k) or "").strip()
         if k == "product_name":
@@ -4763,7 +4859,10 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
                            order["id"], *[changes[c] for c in cols])
         head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
         lines = "\n".join(f"{_FIELD_TITLES[c]}: {charms_by_name(names_now, changes[c]) if c == 'charm' else changes[c]}" for c in cols)
-        await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, f"{head}\n{lines}"))))
+        await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, f"{head}\n{lines}", out_note))))
+        return
+    if out_note:
+        await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, out_note))))
         return
     if action == "answer" and answer:
         await send_wa(cfg, customer, answer)
@@ -4776,14 +4875,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
 def product_context(fields: Dict[str, str]) -> str:
     """One line for the AI about the ordered product: only which details it needs (never prices)."""
     if not fields.get("_product"):  # product unknown: the charm chart still helps turn names into numbers
-        return "" if fields.get("_no_charm") else ("Charm chart (number name): " + charms.chart_text()
+        return "" if fields.get("_no_charm") else ("Charm chart (number name): " + chart_for_ai()
                                                    + ". Return the charm as its number when exactly one fits; if several fit, return the word")
     bits = [f"Product ordered: {fields['_product'][:120]}"]
     if fields.get("_items"):
         bits.append("Items needing a name: " + ", ".join(item_label(i) for i in fields["_items"].split(",")))
     bits.append("Charm needed: " + ("no" if fields.get("_no_charm") else "yes"))
     if not fields.get("_no_charm"):
-        bits.append("Charm chart (number name): " + charms.chart_text() + ". Return the charm the customer chose as its number "
+        bits.append("Charm chart (number name): " + chart_for_ai() + ". Return the charm the customer chose as its number "
                     "when exactly one fits; if several fit (e.g. crown = 2, 3, 4) return the word")
     if fields.get("_no_name"):
         bits.append("No name needed")
@@ -6773,6 +6872,7 @@ class BotSettingsIn(BaseModel):
     ask_notes: str = Field(..., min_length=1, max_length=1000)
     thank_you: str = Field(..., min_length=1, max_length=1500)
     knowledge: str = Field("", max_length=3000)  # shop facts the bot may use to answer questions
+    charms_out: Optional[str] = Field(None, max_length=200)  # None: an older page that doesn't know this setting, keep it
 
 
 class LabelSettingsIn(BaseModel):
@@ -6801,7 +6901,16 @@ async def save_shop_settings(payload: ShopSettingsIn):
 
 @api.put("/settings/bot")
 async def save_bot_settings(payload: BotSettingsIn):
-    return await _save_section("bot", {k: v.strip() for k, v in payload.model_dump().items()})
+    value = {k: v.strip() for k, v in payload.model_dump().items() if v is not None}
+    if "charms_out" in value:
+        nums = [int(x) for x in re.findall(r"\d+", value["charms_out"])]
+        wrong = [n for n in nums if n not in charms.CHARMS]
+        if wrong:
+            raise HTTPException(400, f"Charm {wrong[0]} isn't on the chart (1 to {len(charms.CHARMS)}).")
+        value["charms_out"] = ", ".join(str(n) for n in sorted(set(nums)))
+    else:
+        value["charms_out"] = (SETTINGS.get("bot") or {}).get("charms_out", "")
+    return await _save_section("bot", value)
 
 
 class AiSettingsIn(BaseModel):

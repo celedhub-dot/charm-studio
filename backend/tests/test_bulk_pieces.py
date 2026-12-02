@@ -96,6 +96,25 @@ old = {"order_id": "357000000000000201", "product_name": NAMES, "charm": "Neeraj
 lab = server.label_order(old, ["357000000000000201_4"], 4, 7, 1)
 check(lab["product_name"] == "Prem" and lab["charm"] == "14 (Pirate skull)", "label 4 prints Prem and only Prem's charm, also for orders saved before", lab)
 
+print("Charms that are out of stock (9 and 20 at first)")
+f = {"product_name": "Asha", "charm": "9", "_product": "Wallet", "order_id": "357000000000000201"}
+server.apply_charm(f)
+check("charm" not in f and "Charm 9 (Doctor symbol) is not available right now. Please send another charm number from the chart." in server.missing_questions(f),
+      "never saved; the bot asks for another", f)
+f["charm"] = "44"
+server.apply_charm(f)
+check(f["charm"] == "44 (Bow)" and "_charm_out" not in f, "the next one is taken", f)
+f = {"product_name": "Asha | Ravi | Meena", "charm": "Ravi: 9 | Asha: 11 | Meena: 20", "_product": "Diary", "order_id": "357000000000000201"}
+server.apply_charm(f)
+check("are not available" in server.missing_questions(f) and "for: Ravi, Meena." in server.missing_questions(f), "bulk: asks only for the people who need another", server.missing_questions(f))
+g = dict(f, charm="3, 44")
+server.apply_charm(g)
+check(g["charm"] == "11 (Camera) | 3 (Crown) | 44 (Bow)", "a plain answer fills those two; Asha keeps hers", g)
+g = dict(f, charm="5")
+server.apply_charm(g)
+check(g["charm"] == "11 (Camera) | 5 (Infinity love) | 5 (Infinity love)", "one number for both", g)
+check("out of stock now, never offer these: 9, 20" in server.chart_for_ai(), "the AI knows too")
+
 try:
     with TestClient(server.app) as c:
         tok = c.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]
@@ -113,6 +132,20 @@ try:
         check(says("Prem: 14 | Rehan: 29 | Christophoni: 37 | Neeraja: 11 | Aishwarya: 3 | Vrushalo: 44 | Sailee: 16") == IN_ORDER, "saved in the order of the names")
         check("Prem: 14 (Pirate skull)" in SENT[-1] and "Neeraja: 11 (Camera)" in SENT[-1], "the reply says whose charm is which", SENT[-1])
         check(says("Vrushali: 5") == IN_ORDER.replace("44 (Bow)", "5 (Infinity love)"), "'Vrushali 5' changes only hers")
+
+        n = len(SENT)
+        kept = says("Prem: 9 | Sailee: 1")
+        check(kept.split(" | ")[3] == "14 (Pirate skull)" and kept.split(" | ")[4] == "1 (Aeroplane)", "a change to an out-of-stock charm keeps the old one; the other change is saved", kept)
+        check(len(SENT) == n + 1 and "for: Prem." in SENT[-1], "one reply, asking for Prem's", SENT[-1])
+
+        print("The setting")
+        bot = c.get("/api/settings", headers=H(tok)).json()["bot"]
+        check(bot["charms_out"] == "9, 20", "starts with 9 and 20", bot["charms_out"])
+        old_page = {k: v for k, v in bot.items() if k != "charms_out"}
+        check(c.put("/api/settings/bot", headers=H(tok), json=old_page).json()["bot"]["charms_out"] == "9, 20", "saving from an older page keeps the list")
+        check(c.put("/api/settings/bot", headers=H(tok), json={**bot, "charms_out": "44,  3, 3"}).json()["bot"]["charms_out"] == "3, 44" and server.charms_out() == [3, 44], "staff can change it")
+        check(c.put("/api/settings/bot", headers=H(tok), json={**bot, "charms_out": "99"}).status_code == 400, "a number not on the chart is refused")
+        check(c.put("/api/settings/bot", headers=H(tok), json={**bot, "charms_out": ""}).json()["bot"]["charms_out"] == "" and server.charms_out() == [], "empty: everything in stock")
 
         print("Staff edit in the chat")
         r = c.patch(f"/api/orders/{o['id']}", headers=H(tok), json={"product_name": "Asha | Ravi", "charm": "11 | 44"}).json()

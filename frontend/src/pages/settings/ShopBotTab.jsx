@@ -11,6 +11,12 @@ const BOT_FIELDS = [
   { key: "ask_order_id", label: "1. Greeting and Order ID question", help: "Sent when a customer first messages you, or types hi / start / restart." },
   { key: "ask_product_name", label: "2. Name to print", help: "" },
   { key: "ask_charm", label: "3. Charm choice", help: "" },
+  {
+    key: "charms_out",
+    label: "Charms out of stock",
+    help: "Charm numbers with commas between them, e.g. 9, 20. The bot tells customers they aren't available and asks for another one. Leave it empty when every charm is in stock.",
+    rows: 1,
+  },
   { key: "ask_notes", label: "4. Notes", help: "Customers can reply none, no, skip or - to leave notes empty." },
   { key: "thank_you", label: "5. Thank-you message", help: "Sent once all four answers are in.", rows: 6 },
   {
@@ -91,7 +97,7 @@ function BotCard() {
 
   const save = async (e) => {
     e.preventDefault();
-    const empty = BOT_FIELDS.find(({ key }) => key !== "knowledge" && !(form[key] || "").trim());
+    const empty = BOT_FIELDS.find(({ key }) => !["knowledge", "charms_out"].includes(key) && !(form[key] || "").trim());
     if (empty) return toast.error(`"${empty.label}" can't be empty`);
     setSaving(true);
     try {
