@@ -275,7 +275,7 @@ export default function Orders() {
 
   const startEdit = (o) => {
     setEditingId(o.id);
-    setEditDraft({ order_id: o.order_id, product_name: o.product_name, colour: o.colour || "", charm: o.charm, quantity: o.quantity || "", notes: o.notes, caption: o.caption || "" });
+    setEditDraft({ order_id: o.order_id, product_name: o.product_name, colour: o.colour || "", charm: o.charm, quantity: o.quantity || "", notes: o.notes, caption: o.caption || "", buyer_name: o.buyer_name || "" });
   };
 
   const extraCharms = async (o, confirm) => {
@@ -407,6 +407,7 @@ export default function Orders() {
             {field("charm", "Charm", { placeholder: "e.g. Heart, or 5" })}
             {field("quantity", "Quantity", { placeholder: "e.g. 1", inputMode: "numeric" })}
             {field("notes", "Notes", { placeholder: "Optional" })}
+            {field("buyer_name", "Customer name", { placeholder: "Optional, for searching" })}
             <div className="md:col-span-2 lg:col-span-4">
               <Button type="submit" disabled={saving} data-testid="order-form-submit-btn">
                 {saving ? <Spinner /> : <Plus size={16} />} Save order
@@ -425,7 +426,7 @@ export default function Orders() {
             <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <Input
               data-testid="orders-search-input"
-              placeholder="Search ID, name, colour, charm, notes, phone"
+              placeholder="Search customer, ID, name, charm, phone"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="pl-9"
@@ -497,7 +498,7 @@ export default function Orders() {
                   <TH>Charm</TH>
                   <TH>Qty</TH>
                   <TH>Notes</TH>
-                  <TH>Phone</TH>
+                  <TH>Customer</TH>
                   <TH>Source</TH>
                   <TH>Order date</TH>
                   <TH className="pr-5 text-right">Actions</TH>
@@ -527,7 +528,16 @@ export default function Orders() {
                           )}
                         </TD>
                       ))}
-                      <TD className="whitespace-nowrap font-mono text-xs text-muted">{o.customer_phone ? `+${o.customer_phone}` : "—"}</TD>
+                      <TD className="whitespace-nowrap font-mono text-xs text-muted">
+                        <Input
+                          data-testid="edit-buyer_name-input"
+                          placeholder="Customer name"
+                          value={editDraft.buyer_name || ""}
+                          onChange={(e) => setEditDraft({ ...editDraft, buyer_name: e.target.value })}
+                          className="mb-1 h-9 min-w-[110px] font-sans"
+                        />
+                        {o.customer_phone ? `+${o.customer_phone}` : "—"}
+                      </TD>
                       <TD>
                         <SourceBadge source={o.source} />
                       </TD>
@@ -583,6 +593,7 @@ export default function Orders() {
                         {o.notes || <span className="text-muted">—</span>}
                       </TD>
                       <TD className="whitespace-nowrap">
+                        {o.buyer_name && <div className="max-w-[150px] truncate text-xs" title={o.buyer_name} data-testid={`order-buyer-${o.id}`}>{o.buyer_name}</div>}
                         {o.customer_phone ? (
                           o.channel ? (
                             <Link

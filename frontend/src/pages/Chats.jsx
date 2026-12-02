@@ -63,7 +63,7 @@ import ChatMenu from "../components/ChatMenu";
 import TeamComposer from "../components/TeamComposer";
 import { useSession } from "../lib/session";
 
-const ORDER_FIELDS = ["order_id", "product_name", "caption", "colour", "charm", "quantity", "notes"];
+const ORDER_FIELDS = ["order_id", "product_name", "caption", "colour", "charm", "quantity", "notes", "buyer_name"];
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const fmtDay = (iso) => new Date(iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
 const dayStart = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
@@ -393,6 +393,7 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
         quantity: form.quantity || "",
         notes: form.notes,
         caption: form.caption || "",
+        buyer_name: form.buyer_name || "",
       });
       toast.success("Order saved");
       onSaved();
@@ -445,6 +446,7 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
         ["charm", "Charm", ""],
         ["quantity", "Quantity", ""],
         ["notes", "Notes", ""],
+        ["buyer_name", "Customer name (on the order)", ""],
       ].map(([k, l, cls]) => (
         <div key={k} className="space-y-1">
           <Label className="text-[10px]">{l}</Label>

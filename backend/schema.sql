@@ -108,6 +108,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS quantity text NOT NULL DEFAULT '';
 -- Passport cover caption (up to 4 lines) and extra charms waiting for the Rs 20 payment to be confirmed by staff
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS caption text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_charms text NOT NULL DEFAULT '';
+-- who the parcel goes to (from the order screenshot or the label): only for finding orders, never engraved
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_name text NOT NULL DEFAULT '';
 
 -- Every WhatsApp message in and out (customer, bot, staff, or sent from the phone app).
 CREATE TABLE IF NOT EXISTS wa_messages (
@@ -204,6 +206,8 @@ WHERE c.window_inbound_at IS NULL AND m.number_label = c.number_label AND m.cust
 
 -- What the AI read from an order screenshot (order ID, product), shown under the photo; never prices
 ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS ai_note text NOT NULL DEFAULT '';
+-- this photo was checked for the customer's name (older photos are checked once in the background)
+ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS name_read boolean NOT NULL DEFAULT false;
 -- Products from the Meesho / Flipkart export files: names, IDs and type only (no prices, stock or tax)
 CREATE TABLE IF NOT EXISTS catalogue_products (
     shop        text NOT NULL,

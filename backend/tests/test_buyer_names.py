@@ -1,0 +1,165 @@
+"""The customer's name on the marketplace order: read from screenshots and labels, searchable everywhere, never engraved.
+
+Runs the real app against a throwaway Postgres schema ("charm_test_buyers"). The AI and WhatsApp are faked.
+
+    cd backend
+    .venv/Scripts/python.exe tests/test_buyer_names.py
+"""
+import asyncio
+import io
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+
+import asyncpg
+from dotenv import load_dotenv
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+load_dotenv(BACKEND / ".env")
+
+SCHEMA = "charm_test_buyers"
+os.environ.update({"DB_SCHEMA": SCHEMA, "AUTH_SECRET": secrets.token_urlsafe(48), "ADMIN_PASSWORD": "legacy-pass-123", "BOT_REPLY_WAIT_SECONDS": "0",
+                   "RESET_PASSWORD": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": "test", "AI_PROVIDER": "anthropic", "OCR_URL": "", "OCR_KEY": "",
+                   "NAME_READ_START_SECONDS": "9999"})
+
+
+async def sql(query, *args):
+    conn = await asyncpg.connect(os.environ["DATABASE_URL"], statement_cache_size=0)
+    try:
+        if query.startswith("DROP"):
+            return await conn.execute(query)
+        await conn.execute(f'SET search_path TO "{SCHEMA}"')
+        return await (conn.fetch(query, *args) if query.startswith("SELECT") else conn.execute(query, *args))
+    finally:
+        await conn.close()
+
+
+asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
+
+import pymupdf  # noqa: E402
+import server  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+passed = 0
+
+
+def check(cond, label, extra=""):
+    global passed
+    if not cond:
+        raise AssertionError(f"FAILED: {label} {extra}")
+    passed += 1
+    print(f"  ok  {label}")
+
+
+def H(t):
+    return {"Authorization": f"Bearer {t}"}
+
+
+READS, SEEN, SENT = {}, [], []
+
+
+async def fake_fetch(cfg, media_id):
+    if media_id == "gone":
+        raise server.HTTPException(410, "gone")
+    SEEN.append(media_id)
+    return media_id.encode(), "image/jpeg"
+
+
+async def fake_claude(system, content, **kw):
+    import base64
+    return json.dumps(READS[base64.b64decode(content[0]["source"]["data"]).decode()])
+
+
+async def fake_wa_post(cfg, path, payload):
+    SENT.append(payload)
+
+
+server.fetch_media, server.claude_text, server.wa_post = fake_fetch, fake_claude, fake_wa_post
+A, B, C = "357000000000000101", "357000000000000102", "357000000000000103"
+
+
+def page(oid, who):
+    return {"order_page": True, "order_id": oid, "product": "Wallet", "quantity": "1", "customer_name": who}
+
+
+print("Reading a name")
+N = server.clean_buyer_name
+check(N("Name: Alishan ,") == "Alishan" and N("ch.sophiya") == "ch.sophiya" and N("Rajini sharma\nKumhera") == "Rajini sharma", "label and screenshot names")
+check(N("Asha Rao, 12 MG Road") == "Asha Rao" and N("Asha 9876543210") == "Asha", "no address, no phone number")
+check([N(x) for x in ("Home", "CELED HUB", "Meestuffs", "12345", "", None)] == [""] * 6, "never the shop, 'Home' or just digits")
+check(server.label_buyer("Customer Address\nPriya Test\n12 Some Road") == "Priya Test", "Meesho label")
+check(server.label_buyer("Shipping/Customer address:\nName: Ravi Test ,\nRoad 5,") == "Ravi Test", "Flipkart label")
+note = server.screenshot_note({"order_page": "yes", "order_id": A, "product": "Wallet", "customer_name": "Priya Test"})
+check("Customer: Priya Test" in note and "Priya" not in server.without_buyer("hello\n" + note + "\nbye")
+      and A in server.without_buyer(note) and "Wallet" in server.without_buyer(note), "staff see the name, the AI that fills the engraving doesn't", note)
+
+try:
+    with TestClient(server.app) as c:
+        tok = c.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]
+        tok = c.post("/api/account/setup", headers=H(tok), json={"name": "Owner", "email": "o@x.test", "password": "mango-river-42"}).json()["token"]
+        server.WA_ALL[:] = [{"logical_id": "Shop", "token": "x", "active": True}]
+
+        print("Older photos, newest first")
+        mk = lambda **kw: c.post("/api/orders", headers=H(tok), json={"channel": "Shop", **kw}).json()  # noqa: E731
+        mk(order_id=A, product_name="ENGRAVE A", customer_phone="919000000001", notes="Item: Wallet")
+        mk(order_id=A, product_name="ENGRAVE A2", customer_phone="919000000001", notes="Item: Pen")
+        mk(order_id=B, product_name="ENGRAVE B", customer_phone="919000000002", buyer_name="Typed By Staff")
+        READS.update({"mA": page(A[:-1] + "9", "Priya Test"), "mB": page(B, "Other Person"), "mC": page(C, "Ravi Test"), "mD": {"order_page": False},
+                      "mS": page("357000000000000109", "Saved Contact")})
+        rows = [("mA", "919000000001", f"{server.SCREENSHOT_NOTE}: Order ID {A} | Product: Wallet", 5), ("mB", "919000000002", f"{server.SCREENSHOT_NOTE}: Order ID {B}", 4),
+                ("mC", "919000000003", "", 3), ("mD", "919000000003", "not an order screenshot", 2), ("gone", "919000000003", "", 6),
+                ("mS", "919000000004", "", 2), ("mNew", "919000000003", "", 0)]
+        for m, p, n, h in rows:
+            asyncio.run(sql("INSERT INTO wa_messages (id, number_label, customer_phone, direction, kind, body, media_id, ai_note, created_at) "
+                            "VALUES ($1,'Shop',$2,'in','image','',$1,$3, now() - make_interval(hours => $4))", m, p, n, h))
+        asyncio.run(sql("INSERT INTO wa_contacts (number_label, customer_phone, name) VALUES ('Shop','919000000001','WhatsApp Nickname'), ('Shop','919000000003','')"))
+        asyncio.run(sql("INSERT INTO saved_contacts (phone, name) VALUES ('919000000004','Friend')"))
+        n = 0
+        while c.portal.call(server.read_next_name):
+            n += 1
+        check(n == 4 and SEEN == ["mC", "mB", "mA"], "order pages and unread photos once each, newest first; saved contacts and brand-new photos left alone", (n, SEEN))
+        got = {(o["order_id"], o["product_name"]): o["buyer_name"] for o in c.get("/api/orders", headers=H(tok)).json()}
+        check(got[(A, "ENGRAVE A")] == got[(A, "ENGRAVE A2")] == "Priya Test", "name saved on every row of the order, also when one digit was read differently this time", got)
+        check(got[(B, "ENGRAVE B")] == "Typed By Staff", "a name staff typed is never overwritten")
+        check(got[(C, "")] == "Ravi Test", "a photo never read before also saves its order")
+        check(not SENT, "nobody is messaged")
+        notes = {r["id"]: r["ai_note"] for r in asyncio.run(sql("SELECT id, ai_note FROM wa_messages"))}
+        check(A in notes["mA"] and "Customer: Priya Test" in notes["mA"] and notes["gone"] == "", "the chat shows the name; the checked Order ID stays", notes["mA"])
+        x = mk(order_id=A + "_1", product_name="ENGRAVE A3", customer_phone="919000000001")
+        check(x["buyer_name"] == "Priya Test", "a new item of the same order gets the name too")
+
+        print("Search")
+        ids = lambda **kw: sorted({o["order_id"] for o in c.get("/api/orders", headers=H(tok), params=kw).json()})  # noqa: E731
+        check(ids(q="priya") == [A, A + "_1"] and ids(q="ravi test") == [C], "Orders by customer name")
+        check(ids(q="nickname") == [A, A + "_1"], "Orders by the WhatsApp name")
+        cd = lambda **kw: {r["details"].get("order_id") for r in c.get("/api/customer-data", headers=H(tok), params=kw).json()["rows"]}  # noqa: E731
+        check(cd(name="RAVI") == {C} and cd(name="nickname") == {A, A + "_1"} and cd(name="100%") == set(), "Customer Data by customer name")
+        chats = [x["customer_phone"] for x in c.get("/api/inbox/conversations", headers=H(tok), params={"q": "ravi test"}).json()]
+        check(chats == ["919000000003"], "Chats by customer name", chats)
+        import openpyxl
+        xl = openpyxl.load_workbook(io.BytesIO(c.get("/api/customer-data/export.xlsx", headers=H(tok), params={"name": "ravi", "columns": "buyer_name,order_id"}).content))
+        check([[q.value for q in r] for r in xl.active.iter_rows()] == [["Name on the order", "Order ID"], ["Ravi Test", C]], "Excel: same search, with the name column")
+        csv = c.get("/api/orders/export.csv", headers=H(tok), params={"q": "ravi"}).content.decode("utf-8-sig")
+        check("buyer_name" in csv and "Ravi Test" in csv, "CSV has the name")
+
+        print("Labels")
+        d = mk(order_id="357000000000000104", product_name="ENGRAVE D", customer_phone="919000000005")
+        doc = pymupdf.open()
+        pg = doc.new_page()
+        for i, line in enumerate(("Customer Address", "Meena Test", "12 Some Road", "Order No. 357000000000000104_1")):
+            pg.insert_text((50, 80 + i * 20), line, fontsize=12)
+        files = {"file": ("labels.pdf", doc.tobytes(), "application/pdf")}
+        an = c.post("/api/pdf/analyze", headers=H(tok), files=files).json()
+        check(an["pages"][0]["buyer"] == "Meena Test" and an["pages"][0]["status"] == "matched", "Label Studio shows the name on the label", an["pages"][0].get("buyer"))
+        pdf = c.post("/api/pdf/annotate", headers=H(tok), files=files, data={"engraving_list": "true"})
+        check(next(o for o in c.get("/api/orders", headers=H(tok)).json() if o["id"] == d["id"])["buyer_name"] == "Meena Test", "making the labels saves it on the order")
+        t = "".join(p.get_text() for p in pymupdf.open(stream=pdf.content, filetype="pdf"))
+        check(t.count("Meena Test") == 1 and "ENGRAVE D" in t, "the customer's name is never in the box or the engraving list")
+        r = c.patch(f"/api/orders/{d['id']}", headers=H(tok), json={"buyer_name": "Meena K"}).json()
+        check(r["buyer_name"] == "Meena K", "staff can correct it")
+    print(f"\nALL {passed} CHECKS PASSED")
+finally:
+    asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))

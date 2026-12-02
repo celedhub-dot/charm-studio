@@ -19,7 +19,7 @@ const CELL = {  // compact columns so the table fits without scrolling sideways
   quantity: "px-2.5 py-2 tabular-nums",
   notes: "max-w-[240px] px-2.5 py-2 text-xs",
 };
-const initial ={ phone: "", order_id: "", missing: "", having: [], since: "", until: "" };
+const initial = { name: "", phone: "", order_id: "", missing: "", having: [], since: "", until: "" };
 
 export default function CustomerData() {
   const [filters, setFilters] = useState(initial);
@@ -101,14 +101,14 @@ export default function CustomerData() {
       )}
     />
     <CustomExportDialog open={customOpen} onClose={() => setCustomOpen(false)} pageFilters={filters} onExport={exportExcel} busy={exporting} />
-    <div className="mb-5 grid gap-3 rounded-xl border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
-      {[["phone","Phone","tel"],["order_id","Order ID","text"],["since","From (local time)","datetime-local"],["until","Through (local time)","datetime-local"]].map(([key,label,type]) =>
+    <div className="mb-5 grid gap-3 rounded-xl border border-line bg-white p-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      {[["name","Customer name","text"],["phone","Phone","tel"],["order_id","Order ID","text"],["since","From (local time)","datetime-local"],["until","Through (local time)","datetime-local"]].map(([key,label,type]) =>
         <label key={key}>{label}<input className={inputClass} type={type} value={filters[key]} onChange={e => change(key,e.target.value)} /></label>)}
       <label>Missing detail<select className={inputClass} value={filters.missing} onChange={e => change("missing",e.target.value)}>
         <option value="">All records</option><option value="any">Any required detail</option>
         {Object.entries(fields).map(([k,v]) => <option key={k} value={k}>{v}</option>)}
       </select></label>
-      <fieldset className="sm:col-span-2 lg:col-span-5">
+      <fieldset className="sm:col-span-2 lg:col-span-3 xl:col-span-6">
         <legend className="mb-2 font-medium">Having details (all selected)</legend>
         <div className="flex flex-wrap gap-4">{Object.entries(fields).map(([key, label]) =>
           <label key={key} className="flex items-center gap-2"><input type="checkbox"
@@ -124,7 +124,9 @@ export default function CustomerData() {
             <th className="px-2.5 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted" key={h}>{h}</th>)}
         </tr></thead><tbody>{result.rows.map(r => <tr className="border-t border-line align-top" key={JSON.stringify([r.label,r.phone,r.key])}>
           <td className="max-w-[170px] px-2.5 py-2">
-            <div className="truncate font-medium" title={r.name}>{r.name || "—"}</div>
+            <div className="truncate font-medium" title={r.name}>{r.name || r.details.buyer_name || "—"}</div>
+            {r.details.buyer_name && r.details.buyer_name !== r.name && r.name &&
+              <div className="truncate text-xs" title="Customer name on the order"><span className="text-muted">On the order: </span>{r.details.buyer_name}</div>}
             <div className="font-mono text-xs text-muted">{r.phone}</div>
             <div className="truncate text-[11px] text-muted" title={r.label}>{r.label}</div>
           </td>

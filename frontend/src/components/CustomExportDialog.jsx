@@ -6,7 +6,7 @@ import { Button } from "./ui/button";
 import { Spinner } from "./ui/primitives";
 
 export const EXPORT_COLUMNS = [
-  ["customer", "Customer"], ["phone", "Phone"], ["number", "WhatsApp number"], ["date", "Date and time"],
+  ["customer", "Customer"], ["buyer_name", "Name on the order"], ["phone", "Phone"], ["number", "WhatsApp number"], ["date", "Date and time"],
   ["order_id", "Order ID"], ["product", "Product"], ["product_name", "Engraving name"], ["caption", "Caption"],
   ["charm", "Charm"], ["colour", "Colour"], ["quantity", "Quantity"], ["notes", "Notes"],
   ["missing", "Missing details"], ["status", "Status"],

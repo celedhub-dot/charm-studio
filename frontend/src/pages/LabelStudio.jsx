@@ -200,7 +200,7 @@ function OverrideDialog({ page, orders, currentId, current, file, opts, startTab
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
     const list = s
-      ? orders.filter((o) => [o.order_id, o.product_name, o.charm, o.notes].some((v) => (v || "").toLowerCase().includes(s)))
+      ? orders.filter((o) => [o.order_id, o.product_name, o.charm, o.notes, o.buyer_name, o.customer_phone].some((v) => (v || "").toLowerCase().includes(s)))
       : orders;
     return list.slice(0, 50);
   }, [q, orders]);
@@ -255,7 +255,7 @@ function OverrideDialog({ page, orders, currentId, current, file, opts, startTab
               <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
               <Input
                 data-testid="override-search-input"
-                placeholder="Search orders"
+                placeholder="Search by customer name, order ID, name, charm or phone"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 className="pl-9"
@@ -276,7 +276,7 @@ function OverrideDialog({ page, orders, currentId, current, file, opts, startTab
                     <span className="min-w-0">
                       <span className="block truncate font-mono text-sm">{o.order_id || "—"}</span>
                       <span className="block truncate text-xs text-muted">
-                        {[o.product_name, o.charm, o.notes].filter(Boolean).join(" · ") || "No details"}
+                        {[o.buyer_name && `Customer: ${o.buyer_name}`, o.product_name, o.charm, o.notes].filter(Boolean).join(" · ") || "No details"}
                       </span>
                     </span>
                     {currentId === o.id && <CheckCircle size={18} weight="fill" className="shrink-0 text-forest" />}
@@ -422,6 +422,18 @@ export default function LabelStudio() {
   };
   const [previewPage, setPreviewPage] = useState(null);
   const [removePage, setRemovePage] = useState(null);
+  const [find, setFind] = useState("");
+  const visible = useMemo(() => {
+    const s = find.trim().toLowerCase();
+    const digits = s.replace(/\D/g, "");
+    return (analysis?.pages || []).filter((p) => {
+      if (!s) return true;
+      const o = orderFor(p) || {};
+      return [p.buyer, ...p.detected_ids, o.order_id, o.product_name, o.buyer_name, o.charm, o.notes].some((v) => (v || "").toLowerCase().includes(s))
+        || (digits.length >= 4 && (o.customer_phone || "").includes(digits));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analysis, overrides, find]);
   const opts = useMemo(() => ({ position, fontSize }), [position, fontSize]);
 
   const counts = useMemo(() => {
@@ -637,11 +649,23 @@ export default function LabelStudio() {
             {Object.values(overrides).filter((o) => o === REMOVED).length > 0 && <Badge variant="neutral">{Object.values(overrides).filter((o) => o === REMOVED).length} without box</Badge>}
           </div>
 
+          <div className="relative mb-4 max-w-md">
+            <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+            <Input
+              data-testid="label-search-input"
+              placeholder="Find a label: customer name, order ID, name or phone"
+              value={find}
+              onChange={(e) => setFind(e.target.value)}
+              className="pl-9"
+            />
+          </div>
           {analysis.pages.length === 0 ? (
             <EmptyState icon={UploadSimple} title="This PDF has no pages" />
+          ) : visible.length === 0 ? (
+            <EmptyState icon={MagnifyingGlass} title="No label matches" text="Try another name, or clear the search. The download always has all labels." />
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {analysis.pages.map((p) => {
+              {visible.map((p) => {
                 const st = pageStatus(p);
                 const meta = STATUS[st];
                 const order = overrides[p.page] ? orderFor(p) : p.printed; // what this label prints
@@ -677,6 +701,11 @@ export default function LabelStudio() {
                           "No ID detected"
                         )}
                       </div>
+                      {(p.buyer || order?.buyer_name) && (
+                        <div className="truncate text-xs" data-testid={`page-buyer-${p.page}`}>
+                          <span className="text-muted">Customer:</span> {p.buyer || order.buyer_name}
+                        </div>
+                      )}
                       {(st === "matched" || st === "needs_review") && <PartialNote page={p} />}
                       {order && <BulkNote page={p} manual={st === "manual"} />}
                       {order ? (
