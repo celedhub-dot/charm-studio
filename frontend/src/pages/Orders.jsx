@@ -194,11 +194,14 @@ function OrderSheetDialog({ open, onClose, initial }) {
   );
 }
 
+const PAGE = 100; // rows drawn at a time: thousands at once freeze the browser
+
 export default function Orders() {
   const { me } = useSession();
   const owner = me?.role !== "employee";
   const can = key => owner || me.permissions.includes(key);
   const [orders, setOrders] = useState([]);
+  const [shown, setShown] = useState(PAGE);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -233,7 +236,10 @@ export default function Orders() {
     setLoading(true);
     try {
       const list = await getOrders(f);
-      if (ticket === latest.current) setOrders(list);
+      if (ticket === latest.current) {
+        setOrders(list);
+        setShown(PAGE);
+      }
     } catch (e) {
       if (ticket === latest.current) toast.error(errorMessage(e, "Could not load orders"));
     } finally {
@@ -498,7 +504,7 @@ export default function Orders() {
                 </tr>
               </THead>
               <TBody>
-                {orders.map((o) =>
+                {orders.slice(0, shown).map((o) =>
                   editingId === o.id ? (
                     <TR key={o.id} className="bg-forest-50/40">
                       {["order_id", "product_name", "colour", "charm", "quantity", "notes"].map((k, idx) => (
@@ -640,6 +646,14 @@ export default function Orders() {
                 )}
               </TBody>
             </Table>
+          )}
+          {orders.length > shown && (
+            <div className="flex flex-wrap items-center justify-center gap-3 border-t border-line p-4 text-sm text-muted">
+              Showing {shown} of {orders.length}. Search and filters look through all of them.
+              <Button size="sm" variant="outline" onClick={() => setShown((n) => n + PAGE)} data-testid="orders-show-more">
+                Show {Math.min(PAGE, orders.length - shown)} more
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>
