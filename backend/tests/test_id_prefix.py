@@ -58,7 +58,7 @@ try:
     b = server.build_order
     check(b({"order_id": "Order#347600000000000304"})["order_id"] == "347600000000000304", "'Order#' removed")
     check(b({"order_id": "order id: 3476 0000 0000 0003 04"})["order_id"] == "347600000000000304", "'order id:' and spaces removed")
-    check(b({"order_id": "OD123400000000000100"})["order_id"] == "OD123400000000000100", "Flipkart OD kept")
+    check(b({"order_id": "OD123400000000000100"})["order_id"] == "123400000000000100", "Flipkart: saved without OD")
 
     print("Label Studio matching")
     M, S, P = server.match_orders, server.label_status, server.partial_digits
@@ -94,7 +94,7 @@ try:
               "order ID filter: first 8 digits")
         check(ids(c.get("/api/orders", headers=H(tok), params={"q": "357444"})) == ["357444445555666677"], "short search still works")
         check(ids(c.get("/api/orders", headers=H(tok), params={"q": "357440000000000000"})) == [], "7 shared digits: no match")
-        check(ids(c.get("/api/orders", headers=H(tok), params={"q": "OD440000119999999999"})) == ["OD440000111122223333"], "Flipkart: first 8 digits after OD")
+        check(ids(c.get("/api/orders", headers=H(tok), params={"q": "OD440000119999999999"})) == ["440000111122223333"], "Flipkart: first 8 digits after OD")
 
         print("Chats search")
         c.portal.call(server.record_message, "Shop", "919000000403", "in", "text", "my order 3576 1234 5555 6666", None, "received", "customer")

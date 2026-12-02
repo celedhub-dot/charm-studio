@@ -103,7 +103,7 @@ print("'ok' ->", f, "| bot asked:", s[-1])
 assert not f.get("order_id")
 s, f, done = asyncio.run(run(["Hi", "OD432198765432109876", "Meera", "star", "none"]))
 print("step by step ->", done[0]["order_id"], done[0]["product_name"], done[0]["charm"], "| phone:", done[0].get("customer_phone"))
-assert done and done[0]["order_id"] == "OD432198765432109876" and done[0]["customer_phone"] == "918429172126"
+assert done and done[0]["order_id"] == "432198765432109876" and done[0]["customer_phone"] == "918429172126"
 print("ALL OK")
 
 print("Labelled details without AI")
@@ -189,7 +189,7 @@ print("  with AI: off-topic requests save nothing and receive no reply")
 # Without AI: a sentence or question isn't taken as a name/charm
 server.ai_ready = lambda: False
 s, f, _ = asyncio.run(run(["Hi", "OD432198765432109876", "can you build the python code for my website", "what is your price?"]))
-assert f == {"order_id": "OD432198765432109876"}, f
+assert f == {"order_id": "432198765432109876"}, f
 print("  without AI: sentences and questions aren't saved as the name")
 print("ALL OK (on topic)")
 

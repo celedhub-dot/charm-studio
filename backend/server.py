@@ -910,6 +910,11 @@ class TestSendIn(BaseModel):
 
 
 def clean_order_id(value: Any) -> str:
+    """The order ID as it's saved. Rule: numbers only, so Flipkart's "OD439..." is saved as "439..."."""
+    return re.sub(r"^OD(?=\d{8})", "", _order_id_itself(value), flags=re.I)
+
+
+def _order_id_itself(value: Any) -> str:
     """Spaces, a leading '#' and a typed 'Order#' / 'Order ID:' label never belong to the ID."""
     v = re.sub(r"\s+", "", str(value or ""))
     if v.lower().startswith("wa-"):
@@ -932,12 +937,15 @@ def clean_order_id(value: Any) -> str:
 async def clean_saved_order_ids() -> int:
     """Order ID cleaner for orders already saved: "1-#3560...", "-3476...", "Order#3476..." -> the ID itself.
     Runs at startup; new and edited orders are cleaned when saved."""
+    od = int((await db().execute("UPDATE orders SET order_id = substr(order_id, 3) WHERE order_id ~* '^OD[0-9]{8,}$'")).split()[-1])
+    if od:
+        log.info("Order ID cleaner: removed OD from %d saved Flipkart order(s).", od)
     rows = await db().fetch("SELECT id, order_id FROM orders WHERE order_id <> '' AND order_id NOT LIKE 'wa-%' "
-                            "AND order_id !~ '^(OD)?[0-9]+(_[0-9]+)?$'")
+                            "AND order_id !~ '^[0-9]+(_[0-9]+)?$'")
     fixed = 0
     for r in rows:
         clean = clean_order_id(r["order_id"])
-        if clean and clean != r["order_id"] and re.fullmatch(r"(OD)?\d+(_\d+)?", clean):
+        if clean and clean != r["order_id"] and re.fullmatch(r"\d+(_\d+)?", clean):
             result = await db().execute("UPDATE orders SET order_id = $2 WHERE id = $1 AND order_id = $3",
                                         r["id"], clean, r["order_id"])
             fixed += result == "UPDATE 1"
@@ -1146,6 +1154,11 @@ def _like(text: str) -> str:
     return "%" + re.sub(r"([\\%_])", r"\\\1", text) + "%"
 
 
+def id_like(typed: str) -> str:
+    """LIKE pattern for part of an order ID. "OD4321" is the start of a Flipkart ID (saved without OD)."""
+    return ("" if re.match(r"\W*od\s*\d", typed, re.I) else "%") + norm_id(typed) + "%"
+
+
 def order_filters(
     q: Optional[str] = None,
     phone: Optional[str] = None,
@@ -1166,7 +1179,7 @@ def order_filters(
             args.append(f"%{digits}%")
             extra += f" OR customer_phone LIKE ${len(args)}"
         if len(wanted) >= 4:
-            args.append(f"%{wanted}%")
+            args.append(id_like(q))
             extra += f" OR regexp_replace(upper(order_id), '[^A-Z0-9]', '', 'g') LIKE ${len(args)}"
         if id_prefix(q):  # Rule: an order ID matches on its first 8 digits (the rest may be mistyped)
             args.append(id_prefix(q) + "%")
@@ -1183,7 +1196,7 @@ def order_filters(
         wanted = norm_id(order_id)  # same matching as Label Studio: ignore spaces, dashes and case
         if not wanted:
             raise HTTPException(400, "Order ID filter: type letters or digits of the ID.")
-        args.append(f"%{wanted}%")
+        args.append(id_like(order_id))
         cond = f"regexp_replace(upper(order_id), '[^A-Z0-9]', '', 'g') LIKE ${len(args)}"
         if id_prefix(order_id):  # Rule: the first 8 digits are enough
             args.append(id_prefix(order_id) + "%")
@@ -1842,7 +1855,8 @@ ID_PATTERNS = [
 
 
 def norm_id(s: str) -> str:
-    return re.sub(r"[^A-Za-z0-9]", "", s or "").upper()
+    """An ID for comparing: no spaces, dashes or #, and Flipkart's OD in front doesn't count (IDs are saved without it)."""
+    return re.sub(r"^OD(?=\d)", "", re.sub(r"[^A-Za-z0-9]", "", s or "").upper())
 
 
 MIN_ID_DIGITS = 8  # search: the first 8 digits find an order; labels: the fewest digits a cut-off saved ID may have
@@ -2954,18 +2968,35 @@ def without_out(charm: str, before: str = "") -> Tuple[str, List[int]]:
     return " | ".join(parts), places
 
 
+_OPEN = re.compile(r"(?:(?<=\s)|^)-(?=\s*(?:,|\||$))")  # a place in a list of charms that still needs one
+
+
+def add_to_kept(fields: Dict[str, str], keep: str, value: str) -> str:
+    """The customer's new charm put into the charms they already chose (keep has "-" where one was out of stock)."""
+    if "|" in value or ":" in value:
+        if not fields.get("_items"):
+            return piece_charms(fields.get("product_name") or "", value, keep)
+        new = {}
+        for seg in value.split("|"):
+            label, sep, rest = seg.partition(":")
+            if not sep:
+                return value
+            new[label.strip().casefold()] = f"{label.strip()}: {rest.strip()}"
+        old = [seg.strip() for seg in keep.split("|")]
+        merged = [new.pop(seg.partition(":")[0].strip().casefold(), seg) for seg in old]
+        return " | ".join(merged + list(new.values()))
+    given, places = split_charms(value), len(_OPEN.findall(keep))
+    if len(given) not in (1, places):
+        return value  # a whole new list
+    it = iter(given if len(given) == places else given * places)
+    return _OPEN.sub(lambda _m: next(it), keep)
+
+
 def apply_charm(fields: Dict[str, str]) -> None:
-    """Make the charm the chart's "52 (Om)", and ask again for charms that are out of stock."""
-    people = [] if fields.get("_items") else name_parts(fields.get("product_name") or "")
-    keep, value = (fields.get("_charm_keep") or "").split(" | "), (fields.get("charm") or "").strip()
-    if value and len(people) > 1 and len(keep) == len(people):  # the new charm is for the pieces still without one
-        places, given = [i for i, p in enumerate(keep) if p == "-"], split_charms(value)
-        if "|" in value or ":" in value:
-            fields["charm"] = piece_charms(fields["product_name"], value, " | ".join(keep))
-        elif len(given) in (1, len(places)):
-            for k, i in enumerate(places):
-                keep[i] = given[k] if len(given) > 1 else given[0]
-            fields["charm"] = " | ".join(keep)
+    """Make the charm the chart's "52 (Om)", and ask again for charms that are out of stock (keeping the others)."""
+    keep, value = fields.get("_charm_keep") or "", (fields.get("charm") or "").strip()
+    if value and keep:
+        fields["charm"] = add_to_kept(fields, keep, value)
     _resolve_charm(fields)
     if fields.get("_charm_pick"):  # "crown" = 2, 3 or 4: offer only those in stock
         left = [n for n in fields["_charm_pick"].split(",") if int(n) not in charms_out()]
@@ -2982,11 +3013,19 @@ def apply_charm(fields: Dict[str, str]) -> None:
     if not nums:
         return
     fields["_charm_out"] = ",".join(map(str, nums))
-    if len(people) > 1 and len(fields["charm"].split(" | ")) == len(people):
-        fields["_charm_keep"], places = without_out(fields["charm"])
-        fields["_charm_out_for"] = " | ".join(people[i] for i in places)
-    fields.pop("charm")
+    kept = fields.pop("charm")
     fields.pop("_charm_ok", None)
+    for n in nums:
+        kept = kept.replace(charms.label(n), "-")
+    parts, people = kept.split(" | "), name_parts(fields.get("product_name") or "")
+    if len(_OPEN.sub("", kept).strip(" ,|")) or len(parts) > 1:
+        fields["_charm_keep"] = kept
+    if fields.get("_items"):  # a combo: "Passport cover: 46 (Red heart), -"
+        who = [x.partition(":")[0].strip() for x in parts if ":" in x and _OPEN.search(x)]
+    else:
+        who = [n for n, x in zip(people, parts) if _OPEN.search(x)] if len(people) == len(parts) > 1 else []
+    if who:
+        fields["_charm_out_for"] = " | ".join(who)
 
 
 def _resolve_charm(fields: Dict[str, str]) -> None:
@@ -4175,7 +4214,7 @@ DO UPDATE SET step = EXCLUDED.step, fields = EXCLUDED.fields, updated_at = now()
 
 async def fill_late_details(label, customer, fields, *, corrections=()):
     """Fill blanks on a uniquely identified order; without an ID conflicting details need clarification."""
-    oid = (fields.get("order_id") or "").strip()
+    oid = re.sub(r"^OD(?=\d{8})", "", (fields.get("order_id") or "").strip(), flags=re.I)  # saved without Flipkart's OD
     columns = ("product_name", "charm", "colour", "quantity", "notes", "order_date")
     supplied = {k: fields[k] for k in columns if fields.get(k)}
     if "product_name" in supplied:
@@ -4551,7 +4590,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         if late.get("_charm_out"):  # an out-of-stock charm is never saved: the other details are, and we ask for another
             out_note = await localize_reply(charm_out_note([int(n) for n in late["_charm_out"].split(",")],
                                                            [n for n in (late.get("_charm_out_for") or "").split(" | ") if n]), language)
-            if set((late.get("_charm_keep") or "-").split(" | ")) != {"-"}:
+            if late.get("_charm_keep") and set(late["_charm_keep"].split(" | ")) != {"-"} and len(name_parts(late.get("product_name") or "")) > 1:
                 late["charm"] = late["_charm_keep"]
         else:
             late = fields
@@ -4570,6 +4609,8 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         if picked:  # "3" after "Which crown? 2, 3 or 4"
             fields["charm"] = str(picked[0])
     professional_keychain(fields, [said] + [m["body"] for m in history if m["direction"] == "in"])
+    if fields.get("order_id"):
+        fields["order_id"] = re.sub(r"^\s*OD(?=\d{8})", "", fields["order_id"], flags=re.I)  # numbers only, like the saved orders
     apply_charm(fields)  # chart charm -> "52 (Om)"; "crown" -> ask 2, 3 or 4
     step = next_step(fields)
     if step >= len(STEP_KEYS) or (FEWER_FOLLOWUPS and STEP_KEYS[step] == "notes"):

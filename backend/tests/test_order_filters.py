@@ -109,14 +109,14 @@ try:
         ids = lambda r: sorted(o["order_id"] for o in r.json())  # noqa: E731
         print("Filters")
         check(ids(c.get("/api/orders", headers=H(tok), params={"phone": "98765 43210"})) == ["123456789012_1", "987654321098_1"], "phone: partial, spaces ignored")
-        check(ids(c.get("/api/orders", headers=H(tok), params={"phone": "+91-70000"})) == ["OD432198765432109876"], "phone: +91 and dashes ignored")
+        check(ids(c.get("/api/orders", headers=H(tok), params={"phone": "+91-70000"})) == ["432198765432109876"], "phone: +91 and dashes ignored")
         check(ids(c.get("/api/orders", headers=H(tok), params={"order_id": "1234-5678-9012"})) == ["123456789012_1"], "order ID: partial, dashes ignored")
-        check(ids(c.get("/api/orders", headers=H(tok), params={"order_id": "od4321"})) == ["OD432198765432109876"], "order ID: case ignored")
+        check(ids(c.get("/api/orders", headers=H(tok), params={"order_id": "od4321"})) == ["432198765432109876"], "order ID: case ignored")
         s17, e17 = day_range(2026, 11, 17)
         s18, e18 = day_range(2026, 11, 18)
         s19, e19 = day_range(2026, 11, 19)
         check(ids(c.get("/api/orders", headers=H(tok), params={"start": s17, "end": e17, "tz": 330})) == ["123456789012_1"], "date: uses the marketplace date (saved 19th, ordered 17th)")
-        check(ids(c.get("/api/orders", headers=H(tok), params={"start": s18, "end": e18, "tz": 330})) == ["987654321098_1", "OD432198765432109876"],
+        check(ids(c.get("/api/orders", headers=H(tok), params={"start": s18, "end": e18, "tz": 330})) == ["432198765432109876", "987654321098_1"],
               "date: order without a marketplace date falls back to its saved date")
         check(ids(c.get("/api/orders", headers=H(tok), params={"start": s19, "end": e19, "tz": 330})) == [], "date: saved date ignored when a marketplace date exists")
         check(ids(c.get("/api/orders", headers=H(tok), params={"start": s17, "end": e19, "tz": 330, "phone": "9876543210"})) == ["123456789012_1", "987654321098_1"], "filters combine (date range + phone)")
@@ -128,10 +128,10 @@ try:
         text = pymupdf.open(stream=r.content, filetype="pdf")[0].get_text()
         check("Tuesday, 17 Nov 2026" in text and "Wednesday, 18 Nov 2026" in text, "orders grouped under date headings", text[:400])
         check(text.index("17 Nov 2026") < text.index("123456789012_1") < text.index("18 Nov 2026"), "each order under its own date")
-        check("OD432198765432109876 *" in text and "saved" in text, "order without a marketplace date marked with * and explained")
+        check("432198765432109876 *" in text and "saved" in text, "order without a marketplace date marked with * and explained")
         r = c.get("/api/orders/sheet.pdf", headers=H(tok), params={"phone": "9876543210", "tz": 330})
         text = pymupdf.open(stream=r.content, filetype="pdf")[0].get_text()
-        check(r.status_code == 200 and "123456789012_1" in text and "987654321098_1" in text and "OD4321" not in text and "phone 9876543210" in text,
+        check(r.status_code == 200 and "123456789012_1" in text and "987654321098_1" in text and "4321987" not in text and "phone 9876543210" in text,
               "sheet for one phone number, no dates needed")
         r = c.get("/api/orders/sheet.pdf", headers=H(tok), params={"order_id": "OD432198765432109876", "tz": 330})
         check(r.status_code == 200 and "Meera" in pymupdf.open(stream=r.content, filetype="pdf")[0].get_text(), "sheet for one order ID")
@@ -169,7 +169,7 @@ try:
         r = c.post("/api/pdf/annotate", headers=H(tok), files={"file": ("labels.pdf", pdf, "application/pdf")}, data={"position": "bottom-right"})
         check(r.status_code == 200 and r.headers["x-order-dates-saved"] == "1", "annotate saves the label date only where none was saved", r.headers.get("x-order-dates-saved"))
         got = {o["order_id"]: o["order_date"] for o in c.get("/api/orders", headers=H(tok)).json()}
-        check(got["OD432198765432109876"] == "2026-11-15" and got["123456789012_1"] == "2026-11-17", "label date filled in; existing date not overwritten")
+        check(got["432198765432109876"] == "2026-11-15" and got["123456789012_1"] == "2026-11-17", "label date filled in; existing date not overwritten")
 
         print("Ask-questions bot keeps the customer's phone")
         n = c.post("/api/wa/numbers", headers=H(tok), json={"label": "Shop", "phone_id": "1234567890", "token": "EAAtest-token-0123456789", "skip_check": True}).json()

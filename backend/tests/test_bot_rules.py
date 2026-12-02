@@ -101,6 +101,7 @@ async def fake_set_webhook(api_key, url):
     return None
 
 
+server.DEFAULT_SETTINGS["bot"]["charms_out"] = ""  # these chats use charm 9; out-of-stock charms: test_bulk_pieces.py
 server.send_wa = fake_send
 server.send_order_guide = fake_guide
 

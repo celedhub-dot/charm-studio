@@ -198,7 +198,7 @@ function OverrideDialog({ page, orders, currentId, current, file, opts, startTab
   const [confirmSave, setConfirmSave] = useState(false);
 
   const filtered = useMemo(() => {
-    const s = q.trim().toLowerCase();
+    const s = q.trim().toLowerCase().replace(/^od(?=\d)/, ""); // orders are saved without Flipkart's OD
     const list = s
       ? orders.filter((o) => [o.order_id, o.product_name, o.charm, o.notes, o.buyer_name, o.customer_phone].some((v) => (v || "").toLowerCase().includes(s)))
       : orders;

@@ -63,7 +63,7 @@ try:
     check(C("1-#356088034903684") == "356088034903684", "'1-#3560...' -> the ID")
     check(C("-347684119957537408") == "347684119957537408", "'-3476...' -> the ID")
     check(C("Order#342214482554611648") == "342214482554611648", "'Order#...' -> the ID")
-    check(C("od 4392 6079 3774 9281 00") == "OD439260793774928100", "Flipkart OD with spaces, upper-cased")
+    check(C("od 4392 6079 3774 9281 00") == "439260793774928100", "Flipkart ID with spaces: numbers only, no OD")
     check(C("357444445555666677_1") == "357444445555666677_1", "Meesho _1 kept")
     check(C("wa-1a2b3c4d") == "wa-1a2b3c4d", "placeholder IDs untouched")
 

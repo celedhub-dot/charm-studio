@@ -76,6 +76,15 @@ P = server.piece_charms
 NAMES = "Neeraja | Vrushali | Aishwarya | Prem | Sailee | Rehan | Christophoni"
 IN_ORDER = "11 (Camera) | 44 (Bow) | 3 (Crown) | 14 (Pirate skull) | 16 (Horse) | 29 (Compass) | 37 (Guitar)"
 
+print("Order IDs are saved as numbers only")
+I = server.clean_order_id
+check(I("OD439166639879601100") == I("od 439166639879601100") == I("Order #OD439166639879601100") == "439166639879601100", "Flipkart's OD is left out")
+check(I("357444445555666677_1") == "357444445555666677_1" and I("wa-1a2b") == "wa-1a2b" and I("S-400") == "S-400", "Meesho IDs and placeholders as before")
+check(server.norm_id("OD439166639879601100") == server.norm_id("#439166639879601100"), "the same order with and without OD")
+row = [{"id": "x", "order_id": "439166639879601100", "product_name": "Asha"}]
+check([m["id"] for m in server.match_orders(["OD439166639879601100"], row)] == ["x"] and server.partial_digits(["OD439166639879601100"], row) == 0
+      and server.match_orders(["OD439166639879601101"], row) == [], "a label that prints OD finds it; one wrong digit doesn't")
+
 print("Charms follow the names")
 check(P(NAMES, "Prem: 14 | rehan: 29 | Christophoni: 37 | Neeraja: 11 | Aishwarya: 3 | Vrushalo: 44 | Sailee: 16") == IN_ORDER,
       "sent in another order, with a typo: each charm goes to its own name")
@@ -113,6 +122,21 @@ check(g["charm"] == "11 (Camera) | 3 (Crown) | 44 (Bow)", "a plain answer fills 
 g = dict(f, charm="5")
 server.apply_charm(g)
 check(g["charm"] == "11 (Camera) | 5 (Infinity love) | 5 (Infinity love)", "one number for both", g)
+f = {"_items": "wallet,passport cover", "_product": "Wallet and passport cover", "order_id": "357000000000000201",
+     "product_name": "Wallet: Asha | Passport cover: Asha", "charm": "Wallet: 52 | Passport cover: 46, 9"}
+server.apply_charm(f)
+check("charm" not in f and "for: Passport cover." in server.missing_questions(f), "combo: asks only for the item that needs another", server.missing_questions(f))
+g = dict(f, charm="5")
+server.apply_charm(g)
+check(g["charm"] == "Wallet: 52 (Om) | Passport cover: 46 (Red heart), 5 (Infinity love)", "combo: the charms already chosen are kept", g)
+g = dict(f, charm="Passport cover: 3")
+server.apply_charm(g)
+check(g["charm"] == "Wallet: 52 (Om) | Passport cover: 3 (Crown)", "combo: or a new choice for that item", g)
+f = {"product_name": "Asha", "charm": "46, 9", "_product": "Passport cover", "order_id": "357000000000000201"}
+server.apply_charm(f)
+f["charm"] = "5"
+server.apply_charm(f)
+check(f["charm"] == "46 (Red heart), 5 (Infinity love)", "two charms on one item: the good one stays", f)
 check("out of stock now, never offer these: 9, 20" in server.chart_for_ai(), "the AI knows too")
 
 try:
@@ -127,6 +151,21 @@ try:
             TURNS.append(({"charm": charm}, "collect", ""))
             c.portal.call(server.follow_up, {"logical_id": "Shop"}, "919000000011", row, "my charms", [], "English")
             return asyncio.run(sql("SELECT charm FROM orders WHERE id=$1", o["id"]))[0]["charm"]
+
+        print("Flipkart orders in the app")
+        fk = c.post("/api/orders", headers=H(tok), json={"order_id": "OD439166639879601100", "product_name": "Asha", "channel": "Shop", "customer_phone": "919000000012"}).json()
+        check(fk["order_id"] == "439166639879601100", "saved without OD")
+        for q in ({"q": "OD439166639879601100"}, {"q": "4391666398"}, {"order_id": "OD4391666398"}, {"order_id": "od4391"}, {"q": "OD4391"}):
+            got = [x["id"] for x in c.get("/api/orders", headers=H(tok), params=q).json()]
+            check(got == [fk["id"]], f"found by {q}", got)
+        check([r["details"]["order_id"] for r in c.get("/api/customer-data", headers=H(tok), params={"order_id": "OD439166639879601100"}).json()["rows"]] == ["439166639879601100"], "Customer Data too")
+        again = c.portal.call(server.save_extracted_order, "Shop", "919000000012", {"order_id": "OD439166639879601100", "charm": "11"})
+        check(again["id"] == fk["id"], "the same ID typed with OD fills the same order, no second one")
+        late = c.portal.call(lambda: server.fill_late_details("Shop", "919000000012", {"order_id": "OD439166639879601100", "colour": "Black"}))
+        check(late and late["colour"] == "Black", "late details sent with OD reach it")
+        asyncio.run(sql("INSERT INTO orders (id, order_id, product_name, created_at) VALUES ('old1','OD439166639879601177','Old', now())"))
+        c.portal.call(server.clean_saved_order_ids)
+        check(asyncio.run(sql("SELECT order_id FROM orders WHERE id='old1'"))[0]["order_id"] == "439166639879601177", "orders saved before are converted when the server starts")
 
         print("The customer sends charms after the order is saved")
         check(says("Prem: 14 | Rehan: 29 | Christophoni: 37 | Neeraja: 11 | Aishwarya: 3 | Vrushalo: 44 | Sailee: 16") == IN_ORDER, "saved in the order of the names")
