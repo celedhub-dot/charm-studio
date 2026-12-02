@@ -2096,6 +2096,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
                     "thumbnail": "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode(),
                 }
             )
+            await asyncio.sleep(0)  # let chats, the bot and health checks run between pages
     finally:
         doc.close()
     for page, (detected, _), p in zip(pages, read, plan_labels(read, orders)):
@@ -2258,11 +2259,13 @@ class Boxes:
         # drawn at the end, after the fonts are cut down to the letters used
         self.placed.append((page.number, fitz.Rect(x0, y0, x0 + w * scale, y0 + h * scale), pno, fitz.Rect(0, 0, w, h)))
 
-    def finish(self, out: fitz.Document) -> None:
+    def finish(self, out: fitz.Document):
+        """Generator: put every box on its page, pausing after each."""
         if not self.placed:
             return
         self.doc.subset_fonts()
         for at, rect, pno, clip in self.placed:
+            yield
             out[at].show_pdf_page(rect, self.doc, pno, clip=clip)
         self.doc.close()
 
@@ -2358,7 +2361,28 @@ def _small_label_fit(w: float, h: float, box_h: float, margin: float = 3.0) -> f
 
 
 def build_label_pdf(src: fitz.Document, stamps: List[Optional[tuple]], position: str, font_size: float) -> bytes:
-    """The PDF to print. A4 label pages get the box right below the label; small labels (e.g. Flipkart 4x6) are laid
+    """The PDF to print, made in one go (for a few pages). See label_pdf_steps."""
+    steps = label_pdf_steps(src, stamps, position, font_size)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
+async def build_label_pdf_politely(src: fitz.Document, stamps: List[Optional[tuple]], position: str, font_size: float) -> bytes:
+    """The same, letting chats, the bot and health checks run between pages: a big PDF takes many seconds."""
+    steps = label_pdf_steps(src, stamps, position, font_size)
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+        await asyncio.sleep(0)
+
+
+def label_pdf_steps(src: fitz.Document, stamps: List[Optional[tuple]], position: str, font_size: float):
+    """Generator: pauses after each page and returns the PDF to print. A4 label pages get the box right below the label; small labels (e.g. Flipkart 4x6) are laid
     out 4 per A4 sheet with the box under each; other pages fall back to the corner sticker. stamps[i] is
     (header, lines, colour) for page i, or None for no box."""
     out, boxes = fitz.open(), Boxes()
@@ -2385,6 +2409,7 @@ def build_label_pdf(src: fitz.Document, stamps: List[Optional[tuple]], position:
                 sheet.draw_line((6, A4_H / 2), (A4_W - 6, A4_H / 2), color=grey, width=0.4, dashes="[3 3] 0")
 
     for pno in range(src.page_count):
+        yield
         page = src[pno]
         w, h = page.rect.width, page.rect.height
         stamp = stamps[pno]
@@ -2422,7 +2447,7 @@ def build_label_pdf(src: fitz.Document, stamps: List[Optional[tuple]], position:
         if stamp:
             place_sticker(boxes, out[-1], position, stamp, font_size)
     flush()
-    boxes.finish(out)
+    yield from boxes.finish(out)
     data = out.tobytes(garbage=3, deflate=True)
     out.close()
     return data
@@ -2596,7 +2621,10 @@ async def pdf_annotate(
     engrave: List[tuple] = []  # (section, line) for the engraving list page
     txt_blocks: List[tuple] = []  # (section, lines) for the .txt engraving file
     try:
-        texts = [page.get_text() for page in doc]
+        texts = []
+        for page in doc:
+            texts.append(page.get_text())
+            await asyncio.sleep(0)
         plan = plan_labels([(detect_ids(t), engraving.label_product(t, CATALOGUE)[1]) for t in texts], orders)
         for i, text in enumerate(texts):
             pno = str(i + 1)
@@ -2646,7 +2674,7 @@ async def pdf_annotate(
                 else:
                     detail = f"ID: {truncate(detected[0], 34)}" if detected else "No order ID detected"
                     stamps.append(("ORDER NOT FOUND", [detail, "Check the order in Custom Label", ""], RED))
-        out = build_label_pdf(doc, stamps, position, font_size) if output != "txt" else b""
+        out = await build_label_pdf_politely(doc, stamps, position, font_size) if output != "txt" else b""
     finally:
         doc.close()
     if engraving_list and engrave and output != "txt":  # the engraving list goes in front of the labels

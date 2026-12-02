@@ -138,7 +138,19 @@ export const previewLabel = (file, page, { position, fontSize }, details, signal
   fd.append("position", position);
   fd.append("font_size", String(fontSize));
   if (details) fd.append("details", JSON.stringify(details));
-  return api.post("/pdf/preview", fd, { responseType: "blob", signal }).then((r) => r.data);
+  // a busy server can refuse a request for a moment: try again before showing an error
+  const send = (left) =>
+    api.post("/pdf/preview", fd, { responseType: "blob", signal }).then(
+      (r) => r.data,
+      async (e) => {
+        const busy = !e.response || [429, 502, 503].includes(e.response.status);
+        if (!left || signal?.aborted || !busy) throw e;
+        await new Promise((ok) => setTimeout(ok, 2000));
+        if (signal?.aborted) throw e;
+        return send(left - 1);
+      }
+    );
+  return send(3);
 };
 export const engravingTxtFromFilled = (file) => {
   const fd = new FormData();

@@ -193,4 +193,27 @@ html = emojis.to_html("A 1 \U0001F468‍\U0001F469‍\U0001F467 \U0001F44D\U0001
 check([m.split('"')[1] for m in html.split("<img ")[1:]] == ["1f468-200d-1f469-200d-1f467.svg", "1f44d-1f3fd.svg", "1f1ee-1f1f3.svg", "2764.svg"]
       and html.startswith("A 1 ") and html.endswith("©"), "families, skin tones and flags are one picture; plain text stays text", html)
 
+print("A big PDF doesn't freeze the app")
+import asyncio  # noqa: E402
+import time  # noqa: E402
+async def freeze():
+    src = pymupdf.open()
+    for k in range(30):
+        meesho_page(src, f"3465922661332592{k:02d}_1")
+    gaps, last, stop = [], time.perf_counter(), False
+    async def other_work():
+        nonlocal last
+        while not stop:
+            gaps.append(time.perf_counter() - last)
+            last = time.perf_counter()
+            await asyncio.sleep(0)
+    t = asyncio.create_task(other_work())
+    start = time.perf_counter()
+    data = await server.build_label_pdf_politely(src, [STAMP] * 30, "bottom-right", 8)
+    total, stop = time.perf_counter() - start, True
+    await t
+    return len(pymupdf.open(stream=data, filetype="pdf")), len(gaps), max(gaps), total
+pages, turns, longest, total = asyncio.run(freeze())
+check(pages == 30 and turns >= 30 and longest < total * 0.6, "other work gets a turn between labels", (pages, turns, round(longest, 2), round(total, 2)))
+
 print(f"\nALL {passed} CHECKS PASSED")
