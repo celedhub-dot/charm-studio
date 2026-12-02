@@ -10,6 +10,7 @@ from email.utils import parseaddr
 import hashlib
 from contextvars import ContextVar
 import catalogue as cat
+import emojis
 import charms
 import engraving
 import employees
@@ -2208,10 +2209,11 @@ class Big(str):
     """A box line printed large and bold: the text to engrave."""
 
 
-def box_html(text: str) -> str:
-    """Box text as HTML. Long words may break anywhere, so nothing runs out of the box."""
-    out = re.sub(r"(\S{18})(?=\S)", "\\1\u200b", text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    # bold emojis print as a smudge (a joiner on its own belongs to Hindi and other scripts: leave it)
+def box_html(text: str, size: float) -> str:
+    """Box text as HTML, with colour emojis. Long words may break anywhere, so nothing runs out of the box."""
+    out = re.sub(r"([!-~]{18})(?=[!-~])", "\\1\u200b", text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    out = emojis.to_html(out, size)
+    # symbols without a picture: bold they'd print as a smudge (a joiner on its own belongs to Hindi: leave it)
     return re.sub(_EMOJI_RUN, lambda m: f'<span style="font-weight:normal">{m[0]}</span>' if m[0].strip("\u200d\ufe0e\ufe0f") else m[0], out)
 
 
@@ -2227,11 +2229,12 @@ class Boxes:
         header, lines, color = stamp
         pad, header_h = max(3.0, fs * 0.6), fs + 6
         body = "".join(
-            f'<p style="font-size:{fs * 1.8 if isinstance(ln, Big) else fs}pt;{"font-weight:bold;" if isinstance(ln, Big) else ""}">{box_html(ln)}</p>'
-            for ln in lines if ln.strip())
+            f'<p style="font-size:{size}pt;{"font-weight:bold;" if isinstance(ln, Big) else ""}">{box_html(ln, size)}</p>'
+            for ln in lines if ln.strip() for size in [fs * 1.8 if isinstance(ln, Big) else fs])
         page = self.doc.new_page(width=width, height=3000)
         area = fitz.Rect(pad, header_h + pad * 0.6, width - pad, 2990)
-        spare, _ = page.insert_htmlbox(area, body, css="* {font-family: sans-serif;} p {margin: 0 0 1.5pt 0; color: #1a1a1a;}")
+        spare, _ = page.insert_htmlbox(area, body, css="* {font-family: sans-serif;} p {margin: 0 0 1.5pt 0; color: #1a1a1a;}",
+                                      archive=emojis.archive() if "<img" in body else None)
         height = header_h + pad * 1.4 + (area.height - max(spare, 0))
         page.draw_rect(fitz.Rect(0.4, 0.4, width - 0.4, height - 0.4), color=color, width=0.8)
         page.draw_rect(fitz.Rect(0.4, 0.4, width - 0.4, header_h), color=color, fill=color, width=0.8)
@@ -2441,7 +2444,7 @@ def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
         [Big(one_line(order.get("product_name")) or "-")]
         + caption_lines(order)
         + [
-            f"Charm: {one_line(order.get('charm')) or '-'}" + (f"   Colour: {one_line(order['colour'])}" if order.get("colour") else ""),
+            f"Charm: {one_line(order.get('charm')) or '-'}" + (f" · Colour: {one_line(order['colour'])}" if order.get("colour") else ""),
             f"Notes: {one_line(order.get('notes')) or '-'}",
         ],
         RED if check else GREEN,

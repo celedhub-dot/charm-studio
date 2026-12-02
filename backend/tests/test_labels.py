@@ -184,6 +184,13 @@ for make, oid in ((meesho_page, "346592266133259264_1"), (flipkart_small, "OD438
 src = pymupdf.open()
 meesho_page(src, "346592266133259264_1")
 pg = pymupdf.open(stream=server.build_label_pdf(src, [server.order_stamp({"product_name": "Riya \U0001F618 \u0906\u0930\u0935"})], "bottom-right", 8), filetype="pdf")[0]
-check({"Emoji", "Devanagari"} <= {w for f in pg.get_fonts(True) for w in f[3].split()}, "emojis and Hindi print in the box", pg.get_fonts(True))
+check("Devanagari" in {w for f in pg.get_fonts(True) for w in f[3].split()}, "Hindi prints in the box", pg.get_fonts(True))
+pic = pg.get_pixmap(dpi=100)
+yellow = sum(pic.pixel(x, y)[0] > 230 and 150 < pic.pixel(x, y)[1] < 220 and pic.pixel(x, y)[2] < 120 for x in range(pic.width // 3) for y in range(450, 620))
+check(yellow > 20, "emojis print in colour", yellow)
+import emojis  # noqa: E402
+html = emojis.to_html("A 1 \U0001F468‍\U0001F469‍\U0001F467 \U0001F44D\U0001F3FD \U0001F1EE\U0001F1F3 ❤️ ©", 8)
+check([m.split('"')[1] for m in html.split("<img ")[1:]] == ["1f468-200d-1f469-200d-1f467.svg", "1f44d-1f3fd.svg", "1f1ee-1f1f3.svg", "2764.svg"]
+      and html.startswith("A 1 ") and html.endswith("©"), "families, skin tones and flags are one picture; plain text stays text", html)
 
 print(f"\nALL {passed} CHECKS PASSED")
