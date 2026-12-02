@@ -159,6 +159,13 @@ try:
         pdf = doc.tobytes()
         an = c.post("/api/pdf/analyze", headers=H(tok), files={"file": ("labels.pdf", pdf, "application/pdf")}).json()
         check([p["label_date"] for p in an["pages"]] == ["2026-11-15", "2026-11-01"], "analyze shows the date found on each label")
+        check(all("chat" not in p for p in an["pages"]), "no chat link when the order has no chat")
+        oid = an["pages"][0]["detected_ids"][0]
+        asyncio.run(sql("INSERT INTO wa_messages (id, number_label, customer_phone, direction, kind, body, created_at) "
+                f"VALUES ('lblchat1', 'Test Inbox', '910000000001', 'in', 'text', 'my id is #{oid}', now())"))
+        an = c.post("/api/pdf/analyze", headers=H(tok), files={"file": ("labels.pdf", pdf, "application/pdf")}).json()
+        check(an["pages"][0].get("chat") == {"number": "Test Inbox", "phone": "910000000001"} and "chat" not in an["pages"][1],
+              "Open chat: finds the chat where the label's Order ID was sent", [p.get("chat") for p in an["pages"]])
         r = c.post("/api/pdf/annotate", headers=H(tok), files={"file": ("labels.pdf", pdf, "application/pdf")}, data={"position": "bottom-right"})
         check(r.status_code == 200 and r.headers["x-order-dates-saved"] == "1", "annotate saves the label date only where none was saved", r.headers.get("x-order-dates-saved"))
         got = {o["order_id"]: o["order_date"] for o in c.get("/api/orders", headers=H(tok)).json()}

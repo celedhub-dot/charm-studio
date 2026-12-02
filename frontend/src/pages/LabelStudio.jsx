@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
 import { toast } from "sonner";
 import {
   FilePdf,
@@ -16,6 +17,7 @@ import {
   Trash,
   Copy,
   FileText,
+  ChatCenteredText,
 } from "@phosphor-icons/react";
 import {
   analyzePdf,
@@ -85,6 +87,33 @@ function PartialNote({ page }) {
     </div>
   );
 }
+
+/** Opens the customer's chat in a new tab, so the uploaded labels stay here. */
+function ChatButton({ chat, page }) {
+  if (!chat) return null;
+  return (
+    <Button size="sm" variant="outline" asChild>
+      <Link to={"/chats?" + new URLSearchParams({ phone: chat.phone, number: chat.number })} target="_blank" rel="noopener" data-testid={`page-chat-${page}`}>
+        <ChatCenteredText size={14} /> Open chat
+      </Link>
+    </Button>
+  );
+}
+/** A bulk order: which of its names this label gets, or why it shows them all. */
+function BulkNote({ page, manual }) {
+  if (page?.check_names && !manual)
+    return (
+      <div className="rounded-md bg-red-50 px-2 py-1 text-xs font-medium text-danger" data-testid={`check-names-${page.page}`}>
+        This order has more than one name, and the number of names doesn't match its labels in this PDF. All names print on this label: please check.
+      </div>
+    );
+  if (!(page?.pieces > 1)) return null;
+  return (
+    <div className="text-xs text-muted" data-testid={`piece-${page.page}`}>
+      Label {page.piece} of {page.pieces} in this order{manual ? ": if the order has one name per label, only this label's name prints" : ""}
+    </div>
+  );
+}
 const REMOVED = { removed: true }; // details taken off this label: it prints without a box
 const DETAIL_KEYS = ["product_name", "caption", "charm", "colour", "quantity", "notes"];
 const NL = String.fromCharCode(10);
@@ -130,7 +159,11 @@ function LabelPreview({ file, page, opts, details, className }) {
   );
 }
 
-const detailsOf = (order) => (order ? Object.fromEntries(DETAIL_KEYS.map((k) => [k, order[k] || ""])) : null);
+// the server picks this label's name from a bulk order, the same way it does for the download
+const detailsOf = (order, page, check = false) =>
+  order
+    ? { ...Object.fromEntries(DETAIL_KEYS.map((k) => [k, order[k] || ""])), order_id: order.order_id || "", piece: page.piece || 0, pieces: page.pieces || 0, check }
+    : null;
 
 export function StickerPreview({ position }) {
   const pos = {
@@ -304,7 +337,7 @@ function OverrideDialog({ page, orders, currentId, current, file, opts, startTab
             </div>
             <div>
               <Label>Preview</Label>
-              <LabelPreview file={file} page={page.page} opts={opts} details={detailsOf(draft)} className="mt-1.5" />
+              <LabelPreview file={file} page={page.page} opts={opts} details={detailsOf(draft, page)} className="mt-1.5" />
               <p className="mt-1.5 text-xs text-muted">Updates as you type: this is exactly how this label will print.</p>
             </div>
             </div>
@@ -379,7 +412,14 @@ export default function LabelStudio() {
   };
 
   const pageStatus = (p) => (overrides[p.page] === REMOVED ? "removed" : overrides[p.page] ? "manual" : p.status);
-  const orderFor = (p) => (overrides[p.page] === REMOVED ? null : overrides[p.page] || (p.status === "matched" ? p.matches[0] : null));
+  const orderFor = (p) => (overrides[p.page] === REMOVED ? null : overrides[p.page] || (p.status === "matched" || p.check_names ? p.matches[0] : null));
+  // a manually picked order opens its own customer's chat
+  const chatFor = (p) => {
+    const o = overrides[p.page];
+    if (!o || o === REMOVED || o.customer_phone === p.chat?.phone) return p.chat;
+    const canChat = me?.role !== "employee" || me.permissions.includes("chats");
+    return canChat && o.customer_phone && o.channel ? { phone: o.customer_phone, number: o.channel } : p.chat;
+  };
   const [previewPage, setPreviewPage] = useState(null);
   const [removePage, setRemovePage] = useState(null);
   const opts = useMemo(() => ({ position, fontSize }), [position, fontSize]);
@@ -400,7 +440,7 @@ export default function LabelStudio() {
       const ov = Object.fromEntries(Object.entries(overrides).map(([pg, o]) => [pg, o === REMOVED ? "__none__" : o.id]));
       if (model) {
         for (const page of analysis.pages) {
-          ov[page.page] ??= page.status === "matched" ? page.matches[0].id : "__unmatched__";
+          ov[page.page] ??= page.status === "matched" || page.check_names ? page.matches[0].id : "__unmatched__";
         }
       }
       const res = await annotatePdf(file, { position, skipUnmatched, fontSize, overrides: ov, engravingList, output });
@@ -604,7 +644,7 @@ export default function LabelStudio() {
               {analysis.pages.map((p) => {
                 const st = pageStatus(p);
                 const meta = STATUS[st];
-                const order = orderFor(p);
+                const order = overrides[p.page] ? orderFor(p) : p.printed; // what this label prints
                 return (
                   <div
                     key={p.page}
@@ -637,10 +677,11 @@ export default function LabelStudio() {
                           "No ID detected"
                         )}
                       </div>
-                      {st === "matched" && <PartialNote page={p} />}
+                      {(st === "matched" || st === "needs_review") && <PartialNote page={p} />}
+                      {order && <BulkNote page={p} manual={st === "manual"} />}
                       {order ? (
                         <div className="rounded-xl border border-forest/15 bg-forest-50/60 p-3 text-sm">
-                          <div className="truncate"><span className="text-muted">Name:</span> {order.product_name || "—"}</div>
+                          <div className="break-words"><span className="text-muted">Name:</span> {order.product_name || "—"}</div>
                           {order.caption && <div className="whitespace-pre-line text-xs text-muted">{order.caption}</div>}
                           <div className="truncate"><span className="text-muted">Charm:</span> {order.charm || "—"}
                             {order.colour && <span className="text-muted"> · {order.colour}</span>}
@@ -658,6 +699,7 @@ export default function LabelStudio() {
                         <Button size="sm" variant="outline" onClick={() => setPreviewPage(p)} data-testid={`page-preview-${p.page}`}>
                           <Eye size={14} /> Preview
                         </Button>
+                        <ChatButton chat={chatFor(p)} page={p.page} />
                         <Button size="sm" variant="outline" onClick={() => setActivePage({ ...p, startTab: "new" })} data-testid={`page-edit-${p.page}`}>
                           {order ? <PencilSimple size={14} /> : <Plus size={14} />} {order ? "Edit details" : "Add details"}
                         </Button>
@@ -692,6 +734,9 @@ export default function LabelStudio() {
                 </div>
               )}
               {pageStatus(previewPage) === "matched" && <PartialNote page={previewPage} />}
+              <div>
+                <ChatButton chat={chatFor(previewPage)} page={`preview-${previewPage.page}`} />
+              </div>
               <DialogDescription>
                 {orderFor(previewPage)
                   ? `Order ${orderFor(previewPage).order_id}`
@@ -708,7 +753,7 @@ export default function LabelStudio() {
               opts={opts}
               details={
                 orderFor(previewPage)
-                  ? detailsOf(orderFor(previewPage))
+                  ? detailsOf(orderFor(previewPage), previewPage, pageStatus(previewPage) === "needs_review")
                   : pageStatus(previewPage) === "removed" || skipUnmatched
                     ? null
                     : { not_found: true, id: previewPage.detected_ids[0] || "" }

@@ -63,19 +63,21 @@ try:
     print("Label Studio matching")
     M, S, P = server.match_orders, server.label_status, server.partial_digits
     orders = [{"order_id": "357111112222333344"}, {"order_id": "Order#357999990000111122"},
-              {"order_id": "358222220000000000"}, {"order_id": "358222229999999999"}]
+              {"order_id": "358222220000000000"}, {"order_id": "358222229999999999"},
+              {"order_id": "3581446382401"}, {"order_id": "35814463"}, {"order_id": "359000011"}]
     m = M(["357111112222333344_1"], orders)
     check(len(m) == 1 and S(["357111112222333344_1"], m) == "matched" and P(["357111112222333344_1"], m) == 0, "_1 ending: full match, no note")
     m = M(["357999990000111122_1"], orders)
     check(len(m) == 1 and P(["357999990000111122_1"], m) == 0, "'Order#' saved ID: full match, no note", m)
     m = M(["357111119999999999_1"], orders)
-    check(len(m) == 1 and m[0]["order_id"] == "357111112222333344" and S(["357111119999999999_1"], m) == "matched"
-          and P(["357111119999999999_1"], m) == 8, "first 8 digits match: details added, note says 8", m)
-    m = M(["357111112299999999_1"], orders)
-    check(P(["357111112299999999_1"], m) == 10, "longest shared start reported (10)")
-    m = M(["358222221111111111_1"], orders)
-    check(len(m) == 2 and S(["358222221111111111_1"], m) == "needs_review", "two orders tied on the first 8+ digits: needs review", m)
-    check(M(["357111100000000000_1"], orders) == [], "only 7 digits shared: not found")
+    check(m == [] and S(["357111119999999999_1"], m) == "not_found", "two different complete IDs never match, though 8 digits are shared", m)
+    check(M(["357111112222333345_1"], orders) == [], "not even when only the last digit differs")
+    m = M(["358144638240177777_1"], orders)
+    check([o["order_id"] for o in m] == ["3581446382401"] and S(["358144638240177777_1"], m) == "matched"
+          and P(["358144638240177777_1"], m) == 13, "a cut-off saved ID matches the label that starts with it, with a note (longest wins)", m)
+    m = M(["359000011234567890_1"], orders + [{"order_id": "359000011"}])
+    check(len(m) == 2, "two entries tied on the same cut-off ID come back together", m)
+    check(M(["3571111"], orders) == [], "fewer than 8 digits: not found")
 
     with TestClient(server.app) as c:
         tok = c.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]

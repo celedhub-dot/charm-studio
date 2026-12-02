@@ -112,13 +112,13 @@ try:
 
     print("Label box")
     st = server.order_stamp({"product_name": "Riya", "caption": "Happy journey\nTravel safe", "charm": "46 (Red heart)"})
-    check(st[1][:3] == ["Name: Riya", "  Happy journey", "  Travel safe"], "caption lines printed separately under the name", st[1])
+    check(st[1][:3] == ["Riya", "  Happy journey", "  Travel safe"], "caption lines printed separately under the name", st[1])
     cs = server.combo_stamp([{"product_name": "Aarav", "charm": "52 (Om)", "notes": "Item: Wallet"},
                              {"product_name": "Riya", "charm": "46 (Red heart)", "notes": "Item: Passport cover", "caption": "Happy journey"},
                              {"product_name": "Dev", "charm": "", "notes": "Item: Keychain; gift wrap"}])
-    check(cs[1][0].startswith("Wallet: Aarav") and "52 (Om)" in cs[1][0] and cs[1][1].startswith("Passport cover: Riya")
-          and cs[1][2] == "  Happy journey" and cs[1][3] == "Keychain: Dev" and cs[1][-1] == "Notes: gift wrap",
-          "combo: one line per item with its own name and charm, caption under the passport cover", cs[1])
+    check(cs[1][:5] == ["Wallet: Aarav", "Charm: 52 (Om)", "Passport cover: Riya", "  Happy journey", "Charm: 46 (Red heart)"]
+          and cs[1][5] == "Keychain: Dev" and cs[1][-1] == "Notes: gift wrap",
+          "combo: each item with its own name and charm, caption under the passport cover", cs[1])
 
     print(".txt engraving file")
     blocks = engraving.txt_blocks_for_page([{"product_name": "Aarav"}], "Wallet", 1, "")

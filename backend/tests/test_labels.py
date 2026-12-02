@@ -139,11 +139,51 @@ check([o["id"] for o in m] == ["a"] and server.label_status(["346654813867976704
 m = server.match_orders(["346653638624478272_1"], saved)
 check([o["id"] for o in m] == ["c"], "an exact _1 match wins over the plain number")
 m = server.match_orders(["346654813867976705_1"], saved)
-check([o["id"] for o in m] == ["a"] and server.label_status(["346654813867976705_1"], m) == "matched"
-      and server.partial_digits(["346654813867976705_1"], m) == 17, "one wrong digit late in the ID: matched on the first 17 digits (with a note)")
+check(m == [] and server.label_status(["346654813867976705_1"], m) == "not_found", "one wrong digit matches nobody")
 check(server.match_orders(["346600000000000000_1"], saved) == [], "fewer than 8 shared digits: no match")
 check(server.match_orders(["346654813867976704_2"], saved)[0]["id"] == "a", "_2 label of the same purchase order finds it too")
 m = server.match_orders(["OD439161640237637101"], saved)
-check([o["id"] for o in m] == ["b"] and server.partial_digits(["OD439161640237637101"], m) == 17, "Flipkart OD: first 8+ digits match too")
+check(m == [], "Flipkart OD: one wrong digit matches nobody")
+
+print("Bulk orders: one label per piece (_1, _2 ...), the names saved together")
+B = "346654813867976777"
+def plan(names, labels, **row):
+    rows = [{"id": "x", "order_id": B, "product_name": names, "quantity": "", "charm": "", **row}]
+    pages = [([f"{B}_{n}"], 1) for n in labels]
+    got = server.plan_labels(pages, rows)
+    return got, [server.label_order(p["matches"][0], d, p["piece"], p["pieces"], q) if p["matches"] else None for p, (d, q) in zip(got, pages)]
+got, out = plan("Asha | Ravi | Meena", [3, 1, 2], quantity="3", charm="1 | 2 | 3")
+check([o["product_name"] for o in out] == ["Meena", "Asha", "Ravi"] and all(p["status"] == "matched" for p in got), "each label gets its own name, in order")
+check([o["charm"] for o in out] == ["3", "1", "2"] and all(o["quantity"] == "1" for o in out), "its own charm too, and one piece per label")
+check([o["product_name"] for o in plan("Asha, Ravi", [1, 2])[1]] == ["Asha", "Ravi"], "names with commas")
+got, out = plan("Asha | Ravi | Meena", [1, 2], quantity="3")
+check(all(o["product_name"] == "Asha | Ravi | Meena" for o in out) and all(p["status"] == "needs_review" and p["check"] for p in got), "counts differ: all names, needs review")
+got, out = plan("Asha | Ravi", [2, 3])
+check(all(p["check"] for p in got) and out[0]["product_name"] == "Asha | Ravi", "label _1 missing: never guess which name is whose")
+got, out = plan("Asha", [1, 2], quantity="2")
+check([o["product_name"] for o in out] == ["Asha", "Asha"] and got[0]["status"] == "matched", "one name for all pieces: printed on each label")
+got, out = plan("Asha | Ravi", [1], quantity="2")
+check(got[0]["check"], "2 pieces saved but one label for one piece: needs review")
+check(plan("Wallet: Asha | Keychain: Ravi", [1, 2])[1][0]["product_name"] == "Wallet: Asha | Keychain: Ravi", "a combo's items are never split")
+got, out = plan("Asha | Ravi", [1, 2], order_id=B + "_1")
+check([o and o["product_name"] for o in out] == ["Asha", "Ravi"], "saved as _1 with a name for every label: shared too")
+got, out = plan("Asha", [1, 2], order_id=B + "_1")
+check(got[0]["status"] == "matched" and got[1]["status"] == "not_found", "saved as _1 with one name: _2 stays not found")
+two = [{"id": "p", "order_id": B + "_1", "product_name": "A, B"}, {"id": "q", "order_id": B + "_2", "product_name": "C"}]
+got = server.plan_labels([([B + "_1"], 1), ([B + "_2"], 1)], two)
+check([p["matches"][0]["id"] for p in got] == ["p", "q"] and not got[0]["piece"], "each label has its own saved order: unchanged")
+
+print("Box: wraps and grows, nothing cut off")
+many = " | ".join(f"Name Surname {i}" for i in range(1, 31))
+long_stamp = server.order_stamp({"product_name": many, "notes": "please pack carefully " * 12 + "END", "quantity": "30"})
+for make, oid in ((meesho_page, "346592266133259264_1"), (flipkart_small, "OD438950920364369100")):
+    src = pymupdf.open()
+    make(src, oid)
+    t = " ".join(pymupdf.open(stream=server.build_label_pdf(src, [long_stamp], "bottom-right", 8), filetype="pdf")[0].get_text().split())
+    check("Name Surname 1 " in t and "Name Surname 30" in t and "END" in t and "Qty: 30" in t, f"{make.__name__}: 30 names and a long note all print")
+src = pymupdf.open()
+meesho_page(src, "346592266133259264_1")
+pg = pymupdf.open(stream=server.build_label_pdf(src, [server.order_stamp({"product_name": "Riya \U0001F618 \u0906\u0930\u0935"})], "bottom-right", 8), filetype="pdf")[0]
+check({"Emoji", "Devanagari"} <= {w for f in pg.get_fonts(True) for w in f[3].split()}, "emojis and Hindi print in the box", pg.get_fonts(True))
 
 print(f"\nALL {passed} CHECKS PASSED")

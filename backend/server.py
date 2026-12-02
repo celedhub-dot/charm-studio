@@ -1803,7 +1803,7 @@ def norm_id(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "", s or "").upper()
 
 
-MIN_ID_DIGITS = 8  # an order ID matches when at least its first 8 digits are the same
+MIN_ID_DIGITS = 8  # search: the first 8 digits find an order; labels: the fewest digits a cut-off saved ID may have
 
 
 def id_digits(s: str) -> str:
@@ -1902,15 +1902,19 @@ def match_orders(detected: List[str], orders: List[Dict[str, Any]]) -> List[Dict
     same = [o for o in orders if id_digits(o.get("order_id") or "") in digit_keys]
     if same:
         return same
-    # Rule: the customer's saved ID has the label's first 8+ digits (they mistyped or cut the rest).
-    # The longest shared start wins; different orders tied on it come back together (label_status: needs review).
+    # Rule: a short match counts only for a saved ID that was cut off (screenshots show "Order #3581446382401..."):
+    # the label's ID must start with ALL of its digits, 8 or more. Two different complete IDs never match, however
+    # many digits they share. The longest one wins; different orders tied on it come back together (needs review).
+    labels = {id_digits(re.sub(r"_\d+$", "", k)) for k in keys}
     best, found = 0, []
     for order in orders:
-        n = max((shared_digits(k, order.get("order_id") or "") for k in keys), default=0)
-        if n >= MIN_ID_DIGITS and n > best:
-            best, found = n, [order]
-        elif n >= MIN_ID_DIGITS and n == best:
-            found.append(order)
+        saved = id_digits(re.sub(r"[_-]\d{1,2}$", "", (order.get("order_id") or "").strip()))
+        n = len(saved)
+        if n < MIN_ID_DIGITS or n < best or not any(len(d) > n and d.startswith(saved) for d in labels):
+            continue
+        if n > best:
+            best, found = n, []
+        found.append(order)
     return found
 
 
@@ -1921,7 +1925,7 @@ def partial_digits(detected: List[str], matches: List[Dict[str, Any]]) -> int:
     saved = id_digits(matches[0].get("order_id") or "")
     for d in detected:
         label = id_digits(d)
-        if label == saved or (label.startswith(saved) and re.search(r"[_-]\d+$", d.strip()) and len(saved) >= 12):
+        if saved in (label, id_digits(re.sub(r"[_-]\d+$", "", d.strip()))):
             return 0
     return max(shared_digits(d, matches[0].get("order_id") or "") for d in detected)
 
@@ -1937,11 +1941,115 @@ def label_status(detected, matches):
     return "matched"  # several rows with one order ID are a combo's items
 
 
+def name_parts(value: str) -> List[str]:
+    """The separate names saved in one order ("A | B | C", one per line, or with commas). A combo's
+    "Wallet: A | Keychain: B" stays whole: those are items, not pieces of a bulk order."""
+    value = (value or "").strip()
+    for sep in (r"\|", r"\n", ","):
+        parts = [p.strip() for p in re.split(sep, value) if p.strip()]
+        if len(parts) > 1:
+            if any(":" in p and cat.items_in(p.split(":", 1)[0]) for p in parts):
+                return [value]
+            return parts
+    return [value] if value else []
+
+
+def sub_order(detected: List[str]) -> tuple:
+    """("3593...", 4) for a Meesho label 3593..._4, else ("", 0)."""
+    m = re.fullmatch(r"(\d{12,})[_-](\d{1,2})", detected[0].strip()) if len(detected) == 1 else None
+    return (m.group(1), int(m.group(2))) if m else ("", 0)
+
+
+def plan_labels(pages: List[tuple], orders: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Match every label of a PDF: [(detected IDs, quantity printed)] -> [{matches, status, piece, pieces, qty, check}].
+    Meesho prints a bulk order as one label per piece (_1, _2 ... _7) while the customer's names are saved together in
+    one order. Rule: one name per label, in order. When the number of names and labels differ, every label shows all
+    the names and needs a review (check=True)."""
+    plan, groups = [], {}
+    for i, (detected, qty) in enumerate(pages):
+        found = match_orders(detected, orders) if detected else []
+        plan.append({"matches": found, "status": label_status(detected, found), "piece": 0, "pieces": 0, "qty": qty, "check": False})
+        base, n = sub_order(detected)
+        if base:
+            groups.setdefault(base, []).append((i, n))
+    for members in groups.values():
+        rows = {m["id"]: m for i, _ in members for m in plan[i]["matches"]}
+        if len(rows) > 1:
+            continue  # each label has its own saved order (or it's a combo)
+        nums = {n for _, n in members}
+        whole = nums == set(range(1, len(nums) + 1))  # _1 to _N are all in this PDF
+        row = next(iter(rows.values()), None)
+        names = name_parts(row.get("product_name") or "") if row else []
+        if len(nums) == 1 and whole:  # a single label
+            saved_qty = str((row or {}).get("quantity") or "").strip()
+            i = members[0][0]
+            if len(names) > 1 and saved_qty == str(len(names)) and plan[i]["qty"] < len(names):
+                plan[i].update(check=True, status="needs_review")  # the other pieces' labels aren't in this PDF
+            continue
+        share = whole and len(names) == len(nums)
+        for i, n in members:
+            if share:
+                plan[i].update(matches=[row], status="matched")
+            if not row or plan[i]["matches"]:
+                plan[i].update(piece=n, pieces=len(nums) if whole else 0)
+            if plan[i]["matches"] and len(names) > 1 and not share:
+                plan[i].update(check=True, status="needs_review")
+    return plan
+
+
+def label_order(order: Dict[str, Any], detected: List[str], piece: int, pieces: int, qty: int) -> Dict[str, Any]:
+    """The order as printed on one label of a bulk order: this piece's name (and charm) and the label's own quantity."""
+    base, _ = sub_order(detected)
+    if not piece or not base or sub_order([order.get("order_id") or ""])[0] != base and id_digits(order.get("order_id") or "") != base:
+        return order
+    out = {**order, "quantity": str(qty)}
+    for key in ("product_name", "charm"):
+        value = order.get(key) or ""
+        parts = name_parts(value if key == "product_name" or "|" in value or "\n" in value else "")
+        if pieces > 1 and len(parts) == pieces:
+            out[key] = parts[piece - 1]
+    return out
+
+
 def open_pdf(data: bytes) -> fitz.Document:
     try:
         return fitz.open(stream=data, filetype="pdf")
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"Could not open PDF: {e}")
+
+
+async def label_chats(pages: List[Dict[str, Any]]) -> None:
+    """Set page["chat"] = {number, phone}: the chat of the label's order, or the chat where its Order ID was sent."""
+    if not permitted("chats"):
+        return
+    owner = {p["page"]: p["matches"][0] for p in pages if p["matches"] and p["matches"][0].get("customer_phone")}
+    rows = await db().fetch(
+        "SELECT number_label, customer_phone FROM wa_contacts WHERE customer_phone = ANY($1::text[]) ORDER BY last_message_at DESC",
+        list({o["customer_phone"] for o in owner.values()})) if owner else []
+    by_phone: Dict[str, List[str]] = {}
+    for r in rows:
+        by_phone.setdefault(r["customer_phone"], []).append(r["number_label"])
+    search: Dict[str, List[Dict[str, Any]]] = {}
+    for p in pages:
+        order = owner.get(p["page"])
+        labels = by_phone.get(order["customer_phone"], []) if order else []
+        if labels:
+            p["chat"] = {"number": order["channel"] if order["channel"] in labels else labels[0], "phone": order["customer_phone"]}
+            continue
+        for d in p["detected_ids"]:
+            digits = id_digits(re.sub(r"[_-]\d{1,2}$", "", d.strip()))
+            if len(digits) >= 12:
+                search.setdefault(digits, []).append(p)
+    if not search:
+        return
+    found = await db().fetch(
+        "SELECT number_label, customer_phone, concat(body, ' ', ai_note) AS said FROM wa_messages "
+        "WHERE (body LIKE ANY($1::text[]) OR ai_note LIKE ANY($1::text[])) AND customer_phone NOT LIKE 'g-%' "
+        "ORDER BY (direction = 'in') DESC, created_at DESC", [f"%{d}%" for d in search])
+    for digits, waiting in search.items():
+        hit = next((r for r in found if digits in r["said"]), None)
+        for p in waiting if hit else []:
+            p.setdefault("chat", {"number": hit["number_label"], "phone": hit["customer_phone"]})
 
 
 @api.post("/pdf/analyze")
@@ -1956,7 +2064,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
     data = await file.read()
     doc = open_pdf(data)
     orders = await load_all_orders()
-    pages = []
+    pages, read = [], []
     summary = {"total_pages": doc.page_count, "matched": 0, "not_found": 0, "no_id": 0, "needs_review": 0}
     try:
         for i, page in enumerate(doc):
@@ -1976,26 +2084,30 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
                 except Exception as exc:
                     raise HTTPException(502, f"AI could not read label page {i + 1}. Try again or use standard matching.") from exc
                 detected = detect_ids(answer)
-            matches = match_orders(detected, orders) if detected else []
-            status = label_status(detected, matches)
+            read.append((detected, engraving.label_product(text, CATALOGUE)[1]))
             label_date = detect_label_date(text)
-            summary[status] += 1
             pix = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5))
             pages.append(
                 {
                     "page": i + 1,
                     "detected_ids": detected,
-                    "matches": matches,
                     "label_date": label_date.isoformat() if label_date else None,
-                    "status": status,
-                    # matched on the first N digits only: the card says so, to be checked
-                    "match_digits": partial_digits(detected, matches) if status == "matched" else 0,
-                    "match_order_id": matches[0]["order_id"] if matches and status == "matched" else "",
                     "thumbnail": "data:image/png;base64," + base64.b64encode(pix.tobytes("png")).decode(),
                 }
             )
     finally:
         doc.close()
+    for page, (detected, _), p in zip(pages, read, plan_labels(read, orders)):
+        summary[p["status"]] += 1
+        matches, shown = p["matches"], p["status"] == "matched" or p["check"]
+        page.update(
+            matches=matches, status=p["status"], piece=p["piece"], pieces=p["pieces"], label_qty=p["qty"], check_names=p["check"],
+            printed=label_order(matches[0], detected, p["piece"], p["pieces"], p["qty"]) if matches and shown else None,
+            # matched on the first N digits only: the card says so, to be checked
+            match_digits=partial_digits(detected, matches) if shown else 0,
+            match_order_id=matches[0]["order_id"] if matches and shown else "",
+        )
+    await label_chats(pages)
     return {"filename": file.filename, "summary": summary, "pages": pages}
 
 
@@ -2011,14 +2123,6 @@ ELLIPSIS = "..."  # base-14 Helvetica cannot render U+2026
 def truncate(text: str, limit: int = 30) -> str:
     text = " ".join((text or "").split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + ELLIPSIS
-
-
-def fit_width(text: str, width: float, font: str, size: float) -> str:
-    if fitz.get_text_length(text, fontname=font, fontsize=size) <= width:
-        return text
-    while text and fitz.get_text_length(text + ELLIPSIS, fontname=font, fontsize=size) > width:
-        text = text[:-1]
-    return text.rstrip() + ELLIPSIS
 
 
 def page_content_boxes(page: fitz.Page) -> List[fitz.Rect]:
@@ -2100,50 +2204,82 @@ def sticker_box(page: fitz.Page, position: str, width: float, height: float, mar
     return None
 
 
-def draw_sticker(page: fitz.Page, position: str, header: str, lines: List[str], color, font_size: float):
-    """Compact customisation sticker, placed in empty space near the chosen corner so it never covers
-    the address, barcodes or QR codes. It shrinks to fit small (e.g. 4x6 inch) labels."""
-    r = page.rect
-    scale = min(1.0, r.width / 420.0)  # A4 = full size; a 4x6 label (~288 wide) gets a smaller sticker
-    margin = 14.0 * max(scale, 0.45)
-    box = None
-    for fs in [round(font_size * max(scale, 0.7), 1), max(5.0, round(font_size * 0.7, 1)), 5.0]:
-        pad = 4.0 if fs >= 6 else 3.0
-        header_h, line_h = fs + 6, fs + 3
-        longest = max([fitz.get_text_length(header, "hebo", fs)] + [fitz.get_text_length(t, "helv", fs) for t in lines])
-        width = min(180.0, max(r.width * 0.36, min(longest + pad * 2 + 2, r.width * 0.55)))
-        height = header_h + pad * 2 + line_h * len(lines) - 3
-        box = sticker_box(page, position, width, height, margin)
-        if box:
-            font_size = fs
-            break
-    if box is None:
-        # no empty space anywhere: use the chosen corner at the smallest size (rare; check these labels by hand)
-        font_size, pad = 5.0, 3.0
-        header_h, line_h = font_size + 6, font_size + 3
-        width = min(180.0, r.width * 0.5)
-        height = header_h + pad * 2 + line_h * len(lines) - 3
-        x0 = r.x1 - margin - width if "right" in position else r.x0 + margin
-        y0 = r.y1 - margin - height if "bottom" in position else r.y0 + margin
-        box = fitz.Rect(x0, y0, x0 + width, y0 + height)
-    x0, y0, width = box.x0, box.y0, box.width
+class Big(str):
+    """A box line printed large and bold: the text to engrave."""
 
-    page.draw_rect(box, color=color, fill=WHITE, width=0.8, overlay=True)
-    page.draw_rect(fitz.Rect(x0, y0, x0 + width, y0 + header_h), color=color, fill=color, width=0.8, overlay=True)
-    page.insert_text(
-        (x0 + pad, y0 + header_h - 3.5), header, fontname="hebo", fontsize=font_size, color=WHITE, overlay=True
-    )
-    y = y0 + header_h + pad + font_size - 1
-    for line in lines:
-        page.insert_text(
-            (x0 + pad, y),
-            fit_width(line, width - pad * 2, "helv", font_size),
-            fontname="helv",
-            fontsize=font_size,
-            color=INK,
-            overlay=True,
-        )
-        y += line_h
+
+def box_html(text: str) -> str:
+    """Box text as HTML. Long words may break anywhere, so nothing runs out of the box."""
+    out = re.sub(r"(\S{18})(?=\S)", "\\1\u200b", text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    # bold emojis print as a smudge (a joiner on its own belongs to Hindi and other scripts: leave it)
+    return re.sub(_EMOJI_RUN, lambda m: f'<span style="font-weight:normal">{m[0]}</span>' if m[0].strip("\u200d\ufe0e\ufe0f") else m[0], out)
+
+
+class Boxes:
+    """Draws customisation boxes, each on its own page of one scratch PDF (they share their fonts), then places them.
+    Text wraps and the box grows with it; nothing is cut off. Emojis and Indian scripts print too."""
+
+    def __init__(self) -> None:
+        self.doc = fitz.open()
+        self.placed: List[tuple] = []
+
+    def _draw(self, stamp: tuple, width: float, fs: float) -> tuple:
+        header, lines, color = stamp
+        pad, header_h = max(3.0, fs * 0.6), fs + 6
+        body = "".join(
+            f'<p style="font-size:{fs * 1.8 if isinstance(ln, Big) else fs}pt;{"font-weight:bold;" if isinstance(ln, Big) else ""}">{box_html(ln)}</p>'
+            for ln in lines if ln.strip())
+        page = self.doc.new_page(width=width, height=3000)
+        area = fitz.Rect(pad, header_h + pad * 0.6, width - pad, 2990)
+        spare, _ = page.insert_htmlbox(area, body, css="* {font-family: sans-serif;} p {margin: 0 0 1.5pt 0; color: #1a1a1a;}")
+        height = header_h + pad * 1.4 + (area.height - max(spare, 0))
+        page.draw_rect(fitz.Rect(0.4, 0.4, width - 0.4, height - 0.4), color=color, width=0.8)
+        page.draw_rect(fitz.Rect(0.4, 0.4, width - 0.4, header_h), color=color, fill=color, width=0.8)
+        left, _, right = header.partition("\t")
+        page.insert_text((pad, header_h - 3.5), left, fontname="hebo", fontsize=fs, color=WHITE)
+        if right:
+            page.insert_text((width - pad - fitz.get_text_length(right, "hebo", fs), header_h - 3.5), right, fontname="hebo", fontsize=fs, color=WHITE)
+        return page.number, width, height
+
+    def make(self, stamp: tuple, width: float, fs: float, max_height: float) -> tuple:
+        """(page, width, height) of the box; the text gets smaller only when the box would be higher than max_height."""
+        for size in (fs, fs * 0.85, fs * 0.7, fs * 0.6):
+            box = self._draw(stamp, width, size)
+            if box[2] <= max_height:
+                break
+        return box
+
+    def place(self, page: fitz.Page, x0: float, y0: float, box: tuple, max_height: float = 1e6) -> None:
+        pno, w, h = box
+        scale = min(1.0, max_height / h)
+        # drawn at the end, after the fonts are cut down to the letters used
+        self.placed.append((page.number, fitz.Rect(x0, y0, x0 + w * scale, y0 + h * scale), pno, fitz.Rect(0, 0, w, h)))
+
+    def finish(self, out: fitz.Document) -> None:
+        if not self.placed:
+            return
+        self.doc.subset_fonts()
+        for at, rect, pno, clip in self.placed:
+            out[at].show_pdf_page(rect, self.doc, pno, clip=clip)
+        self.doc.close()
+
+
+def place_sticker(boxes: Boxes, page: fitz.Page, position: str, stamp: tuple, font_size: float) -> None:
+    """Unknown layouts: a box in empty space near the chosen corner, so it never covers the address, barcodes or
+    QR codes. It shrinks to fit small (e.g. 4x6 inch) labels."""
+    r = page.rect
+    scale = min(1.0, r.width / 420.0)  # A4 = full size; a 4x6 label (~288 wide) gets a smaller box
+    margin = 14.0 * max(scale, 0.45)
+    for width in (min(260.0, r.width * 0.5), min(180.0, r.width * 0.4)):
+        for fs in (font_size * max(scale, 0.7), max(5.0, font_size * 0.7), 5.0):
+            box = boxes.make(stamp, width, fs, r.height)
+            free = sticker_box(page, position, width, box[2], margin)
+            if free:
+                return boxes.place(page, free.x0, free.y0, box)
+    # no empty space anywhere: use the chosen corner at the smallest size (rare; check these labels by hand)
+    x0 = r.x1 - margin - box[1] if "right" in position else r.x0 + margin
+    y0 = max(r.y0 + margin, r.y1 - margin - box[2]) if "bottom" in position else r.y0 + margin
+    boxes.place(page, x0, y0, box, r.y1 - margin - y0)
 
 
 # ---------------------------------------------------------------------------
@@ -2151,25 +2287,6 @@ def draw_sticker(page: fitz.Page, position: str, header: str, lines: List[str], 
 # ---------------------------------------------------------------------------
 BOX_GAP = 8.0  # space between the label and the customisation box
 A4_W, A4_H = 595.0, 842.0
-
-
-def box_height(n_lines: int, fs: float) -> float:
-    pad = 4.0 if fs >= 6 else 3.0
-    return (fs + 6) + pad * 2 + (fs + 3) * n_lines - 3
-
-
-def draw_box(page: fitz.Page, x0: float, y0: float, width: float, header: str, lines: List[str], color, fs: float) -> None:
-    """The customisation box: a coloured header bar and one line per detail."""
-    pad = 4.0 if fs >= 6 else 3.0
-    header_h, line_h = fs + 6, fs + 3
-    height = box_height(len(lines), fs)
-    page.draw_rect(fitz.Rect(x0, y0, x0 + width, y0 + height), color=color, fill=WHITE, width=0.8, overlay=True)
-    page.draw_rect(fitz.Rect(x0, y0, x0 + width, y0 + header_h), color=color, fill=color, width=0.8, overlay=True)
-    page.insert_text((x0 + pad, y0 + header_h - 3.5), header, fontname="hebo", fontsize=fs, color=WHITE, overlay=True)
-    y = y0 + header_h + pad + fs - 1
-    for line in lines:
-        page.insert_text((x0 + pad, y), fit_width(line, width - pad * 2, "helv", fs), fontname="helv", fontsize=fs, color=INK, overlay=True)
-        y += line_h
 
 
 def _rule_below(page: fitz.Page, y: float, within: float = 14.0) -> float:
@@ -2204,7 +2321,7 @@ def _label_left(page: fitz.Page, bottom: float) -> float:
     return max(page.rect.x0 + 10, min(xs) - 4) if xs else page.rect.x0 + 14
 
 
-def _a4_page_with_box(out: fitz.Document, src: fitz.Document, pno: int, stamp: Optional[tuple], fs: float) -> bool:
+def _a4_page_with_box(out: fitz.Document, src: fitz.Document, pno: int, stamp: Optional[tuple], fs: float, boxes: Boxes) -> bool:
     """New page: the label, the box right below it (with a gap), then the rest of the page moved down.
     Returns False if the label's end can't be found (the caller then uses the old corner sticker)."""
     page = src[pno]
@@ -2215,49 +2332,49 @@ def _a4_page_with_box(out: fitz.Document, src: fitz.Document, pno: int, stamp: O
     new = out.new_page(width=W, height=H)
     new.show_pdf_page(fitz.Rect(0, 0, W, lb), src, pno, clip=fitz.Rect(0, 0, W, lb))
     below = [b for b in page_content_boxes(page) if b.y0 >= lb - 1]
-    shift = (BOX_GAP + box_height(len(stamp[1]), fs) + BOX_GAP) if stamp else 0
-    if below:
-        rest_bottom = min(H, max(b.y1 for b in below) + 2)
-        top = lb + shift
-        avail = H - 6 - top
-        clip = fitz.Rect(0, lb, W, rest_bottom)
-        dest = fitz.Rect(0, top, W, top + min(clip.height, avail))
-        new.show_pdf_page(dest, src, pno, clip=clip)  # shrinks a little only when it wouldn't fit
+    rest = min(H, max(b.y1 for b in below) + 2) - lb if below else 0.0
+    shift = 0.0
     if stamp:
-        header, lines, color = stamp
         x0 = _label_left(page, lb)
-        draw_box(new, x0, lb + BOX_GAP, min(200.0, W - x0 - 10), header, lines, color, fs)
+        # a long box may shrink the invoice below it to 70%, no further
+        room = max(60.0, H - 6 - lb - 2 * BOX_GAP - rest * 0.7)
+        box = boxes.make(stamp, W - 2 * x0, fs, room)
+        boxes.place(new, x0, lb + BOX_GAP, box, room)
+        shift = BOX_GAP + min(box[2], room) + BOX_GAP
+    if below:
+        top = lb + shift
+        clip = fitz.Rect(0, lb, W, lb + rest)
+        new.show_pdf_page(fitz.Rect(0, top, W, top + min(rest, H - 6 - top)), src, pno, clip=clip)  # shrinks only when it wouldn't fit
     return True
 
 
-def _small_label_fit(w: float, h: float, n_lines: int, fs: float, margin: float = 3.0) -> float:
+def _small_label_fit(w: float, h: float, box_h: float, margin: float = 3.0) -> float:
     """Scale that fits one small label plus its box in a quarter of an A4 sheet."""
     cell_w, cell_h = A4_W / 2, A4_H / 2
-    return min(1.0, (cell_w - 2 * margin) / w, (cell_h - 2 * margin - BOX_GAP - box_height(n_lines, fs)) / h)
+    return min(1.0, (cell_w - 2 * margin) / w, (cell_h - 2 * margin - BOX_GAP - box_h) / h)
 
 
 def build_label_pdf(src: fitz.Document, stamps: List[Optional[tuple]], position: str, font_size: float) -> bytes:
     """The PDF to print. A4 label pages get the box right below the label; small labels (e.g. Flipkart 4x6) are laid
     out 4 per A4 sheet with the box under each; other pages fall back to the corner sticker. stamps[i] is
     (header, lines, colour) for page i, or None for no box."""
-    out = fitz.open()
+    out, boxes = fitz.open(), Boxes()
     small_fs = min(font_size, 7.5)
-    n_lines = 3
-    queue: List[tuple] = []  # small labels waiting to be put 4 per sheet: (page number, scale)
+    min_box = 42.0  # labels without a box get the same size as labels with a short one
+    queue: List[tuple] = []  # small labels waiting to be put 4 per sheet: (page number, scale, box)
 
     def flush() -> None:
         while queue:
             group, queue[:] = queue[:4], queue[4:]
             sheet = out.new_page(width=A4_W, height=A4_H)
-            for k, (pno, scale) in enumerate(group):
+            for k, (pno, scale, box) in enumerate(group):
                 pg = src[pno]
                 w, h = pg.rect.width * scale, pg.rect.height * scale
                 cx, cy = (k % 2) * A4_W / 2, (k // 2) * A4_H / 2
                 x0, y0 = cx + (A4_W / 2 - w) / 2, cy + 3
                 sheet.show_pdf_page(fitz.Rect(x0, y0, x0 + w, y0 + h), src, pno)
-                if stamps[pno]:
-                    header, lines, color = stamps[pno]
-                    draw_box(sheet, x0, y0 + h + BOX_GAP, w, header, lines, color, small_fs)
+                if box:
+                    boxes.place(sheet, cx + (A4_W / 2 - box[1]) / 2, y0 + h + BOX_GAP, box)
             # light cut guides between the four labels
             grey = (0.75, 0.75, 0.75)
             sheet.draw_line((A4_W / 2, 6), (A4_W / 2, A4_H - 6), color=grey, width=0.4, dashes="[3 3] 0")
@@ -2269,71 +2386,81 @@ def build_label_pdf(src: fitz.Document, stamps: List[Optional[tuple]], position:
         w, h = page.rect.width, page.rect.height
         stamp = stamps[pno]
         if w < 400 and h < 650:  # a small shipping label
-            scale = _small_label_fit(w, h, max(n_lines, len(stamp[1]) if stamp else 0), small_fs)
-            if scale >= 0.9:
-                queue.append((pno, scale))
+            room = A4_H / 2 - 6 - BOX_GAP - h * 0.9  # the box's height when the label is at 90%
+            box = boxes.make(stamp, min(w, A4_W / 2 - 6), small_fs, room) if stamp and room >= min_box else None
+            if box and box[2] > room:  # long details: use the whole quarter's width
+                box = boxes.make(stamp, A4_W / 2 - 10, small_fs, room)
+            scale = _small_label_fit(w, h, max(min_box, box[2] if box else 0))
+            if scale >= 0.9 and bool(box) == bool(stamp):
+                queue.append((pno, scale, box))
                 continue
             flush()
             # too big for 4 per sheet: keep it on its own page, box right below where the label's content ends
             # (the page is made taller only when there's no blank space left under the label)
-            bh = box_height(max(n_lines, len(stamp[1]) if stamp else 0), small_fs)
-            boxes = page_content_boxes(page)
-            content_bottom = max((b.y1 for b in boxes), default=h)
-            fits = stamp and content_bottom + BOX_GAP + bh <= h - 4
-            extra = 0 if (fits or not stamp) else (BOX_GAP + bh + 8)
+            content = page_content_boxes(page)
+            content_bottom = max((b.y1 for b in content), default=h)
+            extra = 0.0
+            if stamp:
+                left = max(6.0, min((b.x0 for b in content), default=6.0))
+                right = min(w - 6, max((b.x1 for b in content), default=w - 6))
+                left = min(left, max(6.0, w - 6 - max(180.0, right - left)))
+                box = boxes.make(stamp, max(120.0, min(w - 6 - left, max(180.0, right - left))), small_fs, 400.0)
+                fits = content_bottom + BOX_GAP + box[2] <= h - 4
+                extra = 0.0 if fits else BOX_GAP + box[2] + 8
             new = out.new_page(width=w, height=h + extra)
             new.show_pdf_page(fitz.Rect(0, 0, w, h), src, pno)
             if stamp:
-                left = max(6.0, min((b.x0 for b in boxes), default=6.0))
-                right = min(w - 6, max((b.x1 for b in boxes), default=w - 6))
-                y = content_bottom + BOX_GAP if fits else h + BOX_GAP
-                draw_box(new, left, y, max(120.0, right - left), stamp[0], stamp[1], stamp[2], small_fs)
+                boxes.place(new, left, (h if extra else content_bottom) + BOX_GAP, box)
             continue
         flush()
-        if _a4_page_with_box(out, src, pno, stamp, font_size):
+        if _a4_page_with_box(out, src, pno, stamp, font_size, boxes):
             continue
         out.insert_pdf(src, from_page=pno, to_page=pno)
         if stamp:
-            draw_sticker(out[-1], position, stamp[0], stamp[1], stamp[2], font_size)
+            place_sticker(boxes, out[-1], position, stamp, font_size)
     flush()
+    boxes.finish(out)
     data = out.tobytes(garbage=3, deflate=True)
     out.close()
     return data
 
 
 def caption_lines(order: Dict[str, Any]) -> List[str]:
-    return [f"  {truncate(ln, 40)}" for ln in (order.get("caption") or "").splitlines() if ln.strip()][:4]
+    return [f"  {ln.strip()}" for ln in (order.get("caption") or "").splitlines() if ln.strip()][:4]
 
 
-def order_stamp(order: Dict[str, Any]) -> tuple:
-    """The customisation box for one order: the name, its caption lines (passport covers), charm, notes."""
+def one_line(value: Any) -> str:
+    return " ".join(str(value or "").split())
+
+
+def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
+    """The customisation box for one order: the name (large), its caption lines (passport covers), charm, notes.
+    check: a bulk order whose names and labels don't add up, so all names are shown for the packer to check."""
     return (
-        "CUSTOMISATION",
-        [f"Name: {truncate(order.get('product_name') or '-', 40)}"]
+        f"{'CHECK: ALL NAMES OF THIS ORDER' if check else 'CUSTOMISATION'}\tQty: {one_line(order.get('quantity')) or '1'}",
+        [Big(one_line(order.get("product_name")) or "-")]
         + caption_lines(order)
         + [
-            f"Charm: {truncate(order.get('charm') or '-', 40)}"
-            + (f"  Colour: {order['colour']}" if order.get("colour") else "")
-            + (f"  Qty: {order['quantity']}" if order.get("quantity") and str(order["quantity"]) != "1" else ""),
-            f"Notes: {truncate(order.get('notes') or '-')}",
+            f"Charm: {one_line(order.get('charm')) or '-'}" + (f"   Colour: {one_line(order['colour'])}" if order.get("colour") else ""),
+            f"Notes: {one_line(order.get('notes')) or '-'}",
         ],
-        GREEN,
+        RED if check else GREEN,
     )
 
 
 def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
-    """A combo's box: one line per item with its own name and charm(s), then any caption lines."""
+    """A combo's box: each item with its own name (large), charm(s) and caption lines."""
     lines: List[str] = []
     for o in items:
         m = re.search(r"Item: ([^;]+)", o.get("notes") or "")
-        label = m.group(1).strip() if m else "Item"
-        line = f"{label}: {o.get('product_name') or '-'}" + (f" · Charm {o['charm']}" if o.get("charm") else "")
-        lines.append(truncate(line, 48))
+        lines.append(Big(f"{m.group(1).strip() if m else 'Item'}: {one_line(o.get('product_name')) or '-'}"))
         lines += caption_lines(o)
+        if o.get("charm"):
+            lines.append(f"Charm: {one_line(o['charm'])}")
     notes = next((n for n in (re.sub(r"(?:^|;\s*)Item:[^;]*", "", o.get("notes") or "").strip("; ") for o in items) if n), "")
     if notes:
-        lines.append(f"Notes: {truncate(notes, 40)}")
-    return ("CUSTOMISATION", lines[:9], GREEN)
+        lines.append(f"Notes: {one_line(notes)}")
+    return ("CUSTOMISATION", lines, GREEN)
 
 
 @api.post("/pdf/preview")
@@ -2365,7 +2492,11 @@ async def pdf_preview(
             stamp = ("ORDER NOT FOUND", [f"ID: {truncate(oid, 34)}" if oid else "No order ID detected",
                                          "Check the order in Custom Label", ""], RED)
         else:
-            stamp = order_stamp({k: str(d.get(k) or "")[:300] for k in ("product_name", "caption", "charm", "colour", "quantity", "notes")})
+            order = {k: str(d.get(k) or "")[:2000] for k in ("order_id", "product_name", "caption", "charm", "colour", "quantity", "notes")}
+            text = single[0].get_text()
+            num = lambda key: int(d[key]) if str(d.get(key) or "").isdigit() else 0  # noqa: E731
+            order = label_order(order, detect_ids(text), num("piece"), num("pieces"), engraving.label_product(text, CATALOGUE)[1])
+            stamp = order_stamp(order, bool(d.get("check")))
         out = fitz.open(stream=build_label_pdf(single, [stamp], position, font_size), filetype="pdf")
         pg = out[0]
         area = fitz.Rect()
@@ -2415,19 +2546,17 @@ async def engraving_txt_from_filled(file: UploadFile = File(...)):
             blocks = [(s, list(lines)) for s, lines in json.loads(doc.embfile_get(ENGRAVING_EMBED).decode())]
             return txt_response(engraving.build_txt(blocks), stem)
         orders = await load_all_orders()
-        blocks, seen = [], set()
+        blocks, labels = [], {}
         for page in doc:
             text = page.get_text()
             if text.strip().lower().startswith("engraving list"):
                 continue  # our own list page in front of the labels
-            title, qty = engraving.label_product(text, CATALOGUE)
             for oid in detect_ids(text):
-                if norm_id(oid) in seen:
-                    continue
-                seen.add(norm_id(oid))
-                found = match_orders([oid], orders)
-                ok = label_status([oid], found) == "matched"
-                blocks += engraving.txt_blocks_for_page(found if ok else [], title, qty, oid)
+                labels.setdefault(norm_id(oid), (oid, *engraving.label_product(text, CATALOGUE)))
+        for (oid, title, qty), p in zip(labels.values(), plan_labels([([o], q) for o, _, q in labels.values()], orders)):
+            found = p["matches"] if p["status"] == "matched" or p["check"] else []
+            found = [label_order(o, [oid], p["piece"], p["pieces"], qty) for o in found]
+            blocks += engraving.txt_blocks_for_page(found, title, qty, oid)
     finally:
         doc.close()
     if not blocks:
@@ -2464,14 +2593,16 @@ async def pdf_annotate(
     engrave: List[tuple] = []  # (section, line) for the engraving list page
     txt_blocks: List[tuple] = []  # (section, lines) for the .txt engraving file
     try:
-        for i, page in enumerate(doc):
+        texts = [page.get_text() for page in doc]
+        plan = plan_labels([(detect_ids(t), engraving.label_product(t, CATALOGUE)[1]) for t in texts], orders)
+        for i, text in enumerate(texts):
             pno = str(i + 1)
             if override_map.get(pno) == "__none__":
                 stamps.append(None)  # details removed for this label: printed without a box
                 continue
-            text = page.get_text()
             title, qty = engraving.label_product(text, CATALOGUE)
             detected = detect_ids(text)
+            check = False
             order = None
             if pno in override_map:
                 ov = override_map[pno]
@@ -2481,8 +2612,8 @@ async def pdf_annotate(
                     order = choices[0] if len(choices) == 1 else None
             items: List[Dict[str, Any]] = []
             if pno not in override_map and order is None and detected:
-                found = match_orders(detected, orders)
-                order = found[0] if label_status(detected, found) == "matched" else None
+                found, check = plan[i]["matches"], plan[i]["check"]
+                order = found[0] if plan[i]["status"] == "matched" or check else None
                 items = found if order and len(found) > 1 else []
 
             if order:
@@ -2496,12 +2627,13 @@ async def pdf_annotate(
                     if res.endswith(" 1"):
                         dates_saved += 1
                         order["order_date"] = label_date
+                order = label_order(order, detected, plan[i]["piece"], plan[i]["pieces"], qty)
                 engrave += engraving.entries_for_page(i + 1, items or [order], title, qty, "")
                 txt_blocks += engraving.txt_blocks_for_page(items or [order], title, qty, "")
                 if items:  # combo: one line per item, each with its own name and charm
                     stamps.append(combo_stamp(items))
                     continue
-                stamps.append(order_stamp(order))
+                stamps.append(order_stamp(order, check))
             else:
                 not_found += 1
                 engrave += engraving.entries_for_page(i + 1, [], title, qty, detected[0] if detected else "")
@@ -2511,10 +2643,10 @@ async def pdf_annotate(
                 else:
                     detail = f"ID: {truncate(detected[0], 34)}" if detected else "No order ID detected"
                     stamps.append(("ORDER NOT FOUND", [detail, "Check the order in Custom Label", ""], RED))
-        out = build_label_pdf(doc, stamps, position, font_size)
+        out = build_label_pdf(doc, stamps, position, font_size) if output != "txt" else b""
     finally:
         doc.close()
-    if engraving_list and engrave:  # the engraving list goes in front of the labels
+    if engraving_list and engrave and output != "txt":  # the engraving list goes in front of the labels
         listing = engraving.build_list_pdf(engrave, file.filename or "labels.pdf")
         if listing:
             merged = fitz.open(stream=listing, filetype="pdf")
