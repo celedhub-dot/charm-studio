@@ -173,6 +173,11 @@ export const annotatePdf = (file, { position, skipUnmatched, fontSize, overrides
 // WhatsApp
 export const waStatus = () => api.get("/wa/status").then((r) => r.data);
 export const waNumbers = () => api.get("/wa/numbers").then((r) => r.data);
+// the connected numbers, then names that only have imported chats (no number connected yet)
+export const chatNumbers = async () => {
+  const [list, history] = await Promise.all([waNumbers(), api.get("/inbox/history-labels").then((r) => r.data, () => [])]);
+  return [...(list || []), ...history.map((label) => ({ label, history: true }))];
+};
 export const addWaNumber = (data) => api.post("/wa/numbers", data).then((r) => r.data);
 export const updateWaNumber = (id, data) => api.patch(`/wa/numbers/${id}`, data).then((r) => r.data);
 export const deleteWaNumber = (id) => api.delete(`/wa/numbers/${id}`).then((r) => r.data);

@@ -145,6 +145,12 @@ try:
         csv = c.get("/api/orders/export.csv", headers=H(tok), params={"q": "ravi"}).content.decode("utf-8-sig")
         check("buyer_name" in csv and "Ravi Test" in csv, "CSV has the name")
 
+        print("Imported chats without a connected number")
+        asyncio.run(sql("INSERT INTO wa_contacts (number_label, customer_phone, name) VALUES ('Old Shop','919000000009','')"))
+        check(c.get("/api/inbox/history-labels", headers=H(tok)).json() == ["Old Shop"], "its name is in the number filter")
+        th = c.get("/api/inbox/conversations/Old Shop/919000000009", headers=H(tok)).json()
+        check(not th["number"]["exists"] and not th["number"]["can_send"], "readable, but nobody can reply from it")
+
         print("Labels")
         d = mk(order_id="357000000000000104", product_name="ENGRAVE D", customer_phone="919000000005")
         doc = pymupdf.open()

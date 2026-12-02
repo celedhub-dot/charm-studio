@@ -5543,6 +5543,14 @@ async def inbox_unread():
             "team_unread": int(team or 0), "staff_unread": int(row["staff_unread"])}
 
 
+@api.get("/inbox/history-labels")
+async def inbox_history_labels():
+    """Names of chats that aren't connected to a WhatsApp number (imported history), for the number filters."""
+    known = [c["logical_id"] for c in WA_ALL]
+    return [r["number_label"] for r in await db().fetch(
+        "SELECT DISTINCT number_label FROM wa_contacts WHERE number_label <> ALL($1::text[]) ORDER BY 1", known)]
+
+
 async def _thread(label: str, phone: str) -> Dict[str, Any]:
     contact = await db().fetchrow(
         "SELECT c.*, EXISTS (SELECT 1 FROM saved_contacts s WHERE s.phone = c.customer_phone) AS saved_contact, 0 AS order_count FROM wa_contacts c WHERE number_label = $1 AND customer_phone = $2", label, phone

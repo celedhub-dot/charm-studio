@@ -43,7 +43,7 @@ import {
   deleteOrder,
   createOrder,
   bulkOrders,
-  waNumbers,
+  chatNumbers,
   setBotPaused,
   updateStaffInquiry,
   confirmExtraCharms,
@@ -932,7 +932,11 @@ function Thread({ sel, onBack, onSent, onDeleted }) {
         ) : (
         <form onSubmit={send} className="bg-[#F0F2F5] px-3 py-2.5" data-testid="reply-form">
           {!number.can_send ? (
-            <p className="text-xs text-muted">This number is paused or not set up for sending. Check Settings → WhatsApp numbers.</p>
+            <p className="text-xs text-muted" data-testid="cannot-send-note">
+              {number.exists
+                ? "This number is paused or not set up for sending. Check Settings → WhatsApp numbers."
+                : `Chat history only: ${number.label} isn't connected to WhatsApp yet, so you can read this chat but not reply here.`}
+            </p>
           ) : lateReply ? (
             <div className="flex flex-wrap items-center justify-between gap-2" data-testid="late-reply-note">
               <p className="text-xs text-muted">
@@ -1131,7 +1135,7 @@ export default function Chats() {
   }, [load]);
 
   useEffect(() => {
-    waNumbers()
+    chatNumbers()
       .then((list) => setNumbers(list))
       .catch(() => {});
   }, []);
@@ -1161,7 +1165,7 @@ export default function Chats() {
         <div className={cn("w-full shrink-0 border-r border-line lg:w-80", sel ? "hidden lg:block" : "block")}>
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <h1 className="font-heading text-lg font-extrabold">Chats</h1>
-            {numbers.length === 0 && (
+            {numbers.every((n) => n.history) && (
               <Link to="/settings?tab=whatsapp" className="text-xs font-medium text-forest hover:underline">
                 Add a number
               </Link>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { FileXls } from "@phosphor-icons/react";
-import { waNumbers } from "../lib/api";
+import { chatNumbers } from "../lib/api";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/overlays";
 import { Button } from "./ui/button";
 import { Spinner } from "./ui/primitives";
@@ -85,7 +85,7 @@ export default function CustomExportDialog({ open, onClose, pageFilters, onExpor
       missing: pageFilters.missing || "",
       having: pageFilters.having || [],
     });
-    waNumbers().then((list) => setNumbers((list || []).map((n) => n.label || n.logical_id).filter(Boolean)), () => setNumbers([]));
+    chatNumbers().then((list) => setNumbers((list || []).map((n) => n.label || n.logical_id).filter(Boolean)), () => setNumbers([]));
   }, [open, pageFilters]);
 
   if (!opts) return null;
