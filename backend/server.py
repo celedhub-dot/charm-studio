@@ -28,6 +28,7 @@ import zipfile
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from urllib.parse import quote
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -969,7 +970,7 @@ def build_order(data: Dict[str, Any]) -> Dict[str, Any]:
         "id": str(uuid.uuid4()),
         "order_id": clean_order_id(data.get("order_id")),  # "#3571 2345..." / "Order#3571..." -> "35712345..."
         "product_name": capitalize_engraving_name(name) if source in ("whatsapp", "pending", "screenshot") else name,
-        "charm": str(data.get("charm") or "").strip(),
+        "charm": piece_charms(name, str(data.get("charm") or "")),
         "notes": str(data.get("notes") or "").strip(),
         "colour": str(data.get("colour") or "").strip()[:60],
         "quantity": str(data.get("quantity") or "").strip()[:20],
@@ -1473,6 +1474,13 @@ async def update_order(oid: str, patch: OrderPatch):
         changes["order_date"] = parse_order_date(raw) if raw else None
         if raw and changes["order_date"] is None:
             raise HTTPException(400, "Order date doesn't look right. Use a date like 2026-11-19.")
+    if "charm" in changes or "product_name" in changes:  # bulk orders: one charm per name, in the same order
+        now = await db().fetchrow("SELECT product_name, charm FROM orders WHERE id = $1", oid)
+        if now:
+            charm = changes.get("charm", now["charm"])
+            tidy = piece_charms(changes.get("product_name", now["product_name"]), charm)
+            if tidy != charm or "charm" in changes:
+                changes["charm"] = tidy
     cols = list(changes.keys())  # keys come from the pydantic model, never from user input
     sets = ", ".join(f"{c} = ${i + 2}" for i, c in enumerate(cols))
     row = await db().fetchrow(
@@ -1993,6 +2001,51 @@ def name_parts(value: str) -> List[str]:
     return [value] if value else []
 
 
+def piece_charms(names_value: str, charm: str, before: str = "") -> str:
+    """A bulk order's charms in the order of its names, one per piece with the chart's name: names "A | B", charm
+    "B: 44 | A: 11" -> "11 (Camera) | 44 (Bow)". Rule: charms sent with names go to those names, in whatever order they
+    came; a piece without one keeps its charm from `before`, else gets "-". One charm for all pieces, or a list that doesn't add up, stays as written."""
+    names, charm = name_parts(names_value), (charm or "").strip()
+    if len(names) < 2 or not charm:
+        return charm
+    parts = [p.strip() for p in re.split(r"\s*(?:\||\n)\s*", charm) if p.strip()]
+    if len(parts) == 1 and len(split_charms(charm)) == len(names):
+        parts = split_charms(charm)  # "11, 44, 3" for three names
+
+    def plain(text: str) -> str:
+        return "".join(ch for ch in text.casefold() if ch.isalnum())
+
+    def whose(label: str) -> int:
+        """Which name a label means ("Vrushalo" -> Vrushali); -1 when it's none of them or unclear."""
+        want, scores = plain(label), []
+        for i, name in enumerate(names):
+            forms = [plain(name)] + [plain(x) for x in re.split(r"\s*[:=]\s*", name) if x.strip()]
+            scores.append((max(1.0 if f == want else SequenceMatcher(None, f, want).ratio() for f in forms), i))
+        scores.sort(reverse=True)
+        return scores[0][1] if want and scores[0][0] >= 0.75 and scores[0][0] - scores[1][0] >= 0.1 else -1
+
+    labelled = [re.match(r"([^:=|]{1,60}?)\s*[:=]\s*(.+)$", p) for p in parts]
+    owners = [whose(m.group(1)) if m else -1 for m in labelled]
+    if all(labelled) and all(i >= 0 for i in owners) and len(set(owners)) == len(owners):
+        placed = dict(zip(owners, (m.group(2) for m in labelled)))
+        kept = [p.strip() for p in before.split("|")]
+        kept = kept if len(kept) == len(names) else ["-"] * len(names)
+        parts = [placed.get(i, kept[i]) for i in range(len(names))]
+    elif len(parts) != len(names) or any(i >= 0 and i != at for at, i in enumerate(owners)):
+        return charm  # a name that doesn't fit its place: never guess
+    out = []
+    for part in parts:
+        got = resolve_charm_text(part) if part != "-" else None
+        out.append(got[0] if got and not got[1] else part)
+    return " | ".join(out)
+
+
+def charms_by_name(names_value: str, charm: str) -> str:
+    """A bulk order's charms for a message to the customer: "Neeraja: 11 (Camera) | Prem: 14 (Pirate skull)"."""
+    names, parts = name_parts(names_value), [p.strip() for p in (charm or "").split("|")]
+    return " | ".join(f"{n}: {c}" for n, c in zip(names, parts)) if len(names) > 1 and len(names) == len(parts) else charm
+
+
 def sub_order(detected: List[str]) -> tuple:
     """("3593...", 4) for a Meesho label 3593..._4, else ("", 0)."""
     m = re.fullmatch(r"(\d{12,})[_-](\d{1,2})", detected[0].strip()) if len(detected) == 1 else None
@@ -2042,8 +2095,9 @@ def label_order(order: Dict[str, Any], detected: List[str], piece: int, pieces: 
     if not piece or not base or sub_order([order.get("order_id") or ""])[0] != base and id_digits(order.get("order_id") or "") != base:
         return order
     out = {**order, "quantity": str(qty)}
+    aligned = piece_charms(order.get("product_name") or "", order.get("charm") or "")
     for key in ("product_name", "charm"):
-        value = order.get(key) or ""
+        value = aligned if key == "charm" else order.get(key) or ""
         parts = name_parts(value if key == "product_name" or "|" in value or "\n" in value else "")
         if pieces > 1 and len(parts) == pieces:
             out[key] = parts[piece - 1]
@@ -2768,6 +2822,7 @@ ORDER_ID_GUIDE = Path(__file__).with_name("order-id-guide.jpg")  # a Flipkart or
 ORDER_ID_GUIDE_MEESHO = Path(__file__).with_name("order-id-guide-meesho.jpg")  # a Meesho order page
 
 
+PIECE_CHARM_QUESTION = "Please send the charm number for each name, or one number for all:"
 COMBO_NAME_QUESTION = "Please send one name for all items, or a different name for each:"
 PRODUCT_QUESTION = "Which product did you order? For example: wallet, keychain, kada, pen."  # the charm is asked after, only if it takes one
 SCREENSHOT_AGAIN = "Thanks! Please also send a screenshot of this order from your {platform} app, so we know which product it is."
@@ -2796,6 +2851,8 @@ def missing_questions(fields: Dict[str, str]) -> str:
         elif key == "charm" and fields.get("_charm_pick"):
             nums = fields["_charm_pick"].split(",")
             lines.append(f"Which one? Please send the charm number: {', '.join(nums[:-1])} or {nums[-1]} (see the charm chart).")
+        elif key == "charm" and not fields.get("_items") and len(name_parts(fields.get("product_name") or "")) > 1:
+            lines.append(PIECE_CHARM_QUESTION + "\n" + "\n".join(f"{n} -" for n in name_parts(fields["product_name"])))
         else:
             lines.append(bot_text(f"ask_{key}"))
     return "\n".join(lines)
@@ -2849,6 +2906,9 @@ def resolve_charm_text(value: str):
     for seg in re.split(r"\s*\|\s*", value):
         m = re.match(r"\s*([A-Za-z ]{2,20}?)\s*[:=]\s*(.+)", seg)
         label, body = (m.group(1).strip(), m.group(2)) if m and cat.items_in(m.group(1)) else ("", seg)
+        who = re.match(r"\s*([^:=|\d]{1,60}?)\s*[:=]\s*(.+)", seg) if "|" in value and not label else None
+        if who:  # "Neeraja: 11 | Prem: 14": keep whose charm it is until the names are known
+            label, body = who.group(1).strip(), who.group(2)
         out = []
         for part in split_charms(body):
             if off_chart(part):
@@ -2864,6 +2924,8 @@ def resolve_charm_text(value: str):
 def apply_charm(fields: Dict[str, str]) -> None:
     """A charm name/number from the chart becomes '52 (Om)'; a name that fits several charms asks which number."""
     value = (fields.get("charm") or "").strip()
+    if value and not fields.get("_items"):
+        value = fields["charm"] = piece_charms(fields.get("product_name") or "", value)  # one charm per name
     if not value or fields.get("_charm_ok") == value:
         return
     if "|" in value or len(split_charms(value)) > 1:  # several charms, or a charm per combo item
@@ -3892,7 +3954,8 @@ BOT_TURN_SYSTEM = (
     "exactly as written, keeping emojis, hearts and symbols (\"Prashanth ❤️‍\U0001FA79\" stays as it is).\n"
     "- colour: the colour they chose.\n"
     "- charm: the charm they chose exactly as given; if it's a number keep just the number (\"charm no. 12\" -> \"12\"). "
-    "Several charms for one item: separate them with commas (\"12, 46\"). For a combo with a charm per item use "
+    "Several charms for one item: separate them with commas (\"12, 46\"). For several pieces with a name each, write "
+    "product_name as 'Asha | Ravi | Meena' and the charms with their names: 'Asha: 11 | Ravi: 44 | Meena: 3'. For a combo with a charm per item use "
     "'Wallet: 12 | Passport cover: 46, 52'.\n"
     "- caption: for a passport cover, extra text lines the customer wants printed besides the name (a quote, a title, "
     "\"Happy journey\"...). Up to 4 lines, each on its own line (use \\n between lines). Never the name itself.\n"
@@ -4063,6 +4126,11 @@ async def fill_late_details(label, customer, fields, *, corrections=()):
         changes = {k: v for k, v in supplied.items() if not order[k] or (oid and k in corrections and order[k] != v)}
         if not changes:
             return order if oid else None
+        if "charm" in changes or "product_name" in changes:
+            charm = changes.get("charm", order["charm"])
+            tidy = piece_charms(changes.get("product_name", order["product_name"]), charm, order["charm"])
+            if tidy != charm:
+                changes["charm"] = tidy
         assignments = ", ".join(f"{k}=${i}" for i,k in enumerate(changes,2))
         return await conn.fetchrow(f"UPDATE orders SET {assignments} WHERE id=$1 RETURNING {ORDER_SELECT}",
                                    order["id"], *changes.values())
@@ -4443,6 +4511,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         async def save_row(data):
             nonlocal pre_id
             data = {**data, "product_name": capitalize_engraving_name(data["product_name"])}
+            data["charm"] = piece_charms(data["product_name"], data["charm"])
             if pre_id:  # the order saved from the screenshot: fill it in
                 oid, pre_id = pre_id, None
                 row = await db().fetchrow(
@@ -4505,7 +4574,14 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             order["notes"] = base["notes"]
         else:
             items = cat.items_in(fields.get("_product") or "")
-            charm, extra_c = limit_charms(base["charm"], items[0] if len(items) == 1 else "", bool(base["caption"]))
+            one = items[0] if len(items) == 1 else ""
+            charm = piece_charms(base["product_name"], base["charm"])
+            each, people = charm.split(" | "), name_parts(base["product_name"])
+            if len(people) > 1 and len(each) == len(people):  # the free charms count for every piece, not for the order
+                split = [limit_charms(x, one, bool(base["caption"])) for x in each]
+                charm, extra_c = " | ".join(x for x, _ in split), "; ".join(f"{who}: {x}" for who, (_, x) in zip(people, split) if x)
+            else:
+                charm, extra_c = limit_charms(base["charm"], one, bool(base["caption"]))
             if extra_c:
                 waiting.append(extra_c)
             notes = base["notes"]
@@ -4529,7 +4605,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
                 "shop_name": (SETTINGS.get("shop") or {}).get("shop_name", ""),
                 "order_id": order["order_id"],
                 "name": order["product_name"] or "-",
-                "charm": order["charm"] or "-",
+                "charm": charms_by_name(order["product_name"], order["charm"]) or "-",
                 "notes": order["notes"] or "-",
                 "colour": order.get("colour") or "-",
                 "quantity": order.get("quantity") or "-",
@@ -4552,7 +4628,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     # it even if the customer stops replying; the bot fills in the rest when it arrives.
     if fields.get("order_id") and not fields["order_id"].startswith("wa-") and not S_CODE_RE.fullmatch(fields["order_id"]):
         await save_extracted_order(biz, customer, {"order_id": fields["order_id"], "source": "pending",
-                                                   "product_name": fields.get("product_name", "")[:300]})
+                                                   "product_name": fields.get("product_name", "")[:2000]})
     await prompt_for_details(cfg, customer, fields, step, language, answer)
 
 
@@ -4655,11 +4731,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         if not changes and not (understood.get("product_name") or understood.get("notes")):
             await send_wa(cfg, customer, await localize_reply(NO_CHARM_REPLY, language))
             return
+    names_now = understood.get("product_name") or current["product_name"]
+    if understood.get("charm") and len(name_parts(names_now)) > 1:  # a charm per name; "Vrushali 44" changes only hers
+        understood["charm"] = piece_charms(names_now, understood["charm"], current["charm"])
     if understood.get("charm") and off_chart(understood["charm"]):
         understood.pop("charm")
         await send_wa(cfg, customer, await localize_reply(OFF_CHART_REPLY, language))
         return
-    if understood.get("charm"):
+    if understood.get("charm") and "|" not in understood["charm"]:
         picked, options = charms.resolve(understood["charm"])
         if picked:
             understood["charm"] = picked
@@ -4674,7 +4753,7 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         elif k == "caption":
             v = clean_caption(v)
         if v and v != current[k]:
-            changes[k] = v[:300]
+            changes[k] = v[:2000]  # a bulk order can have many names
     note = (understood.get("notes") or "").strip()
     if note and note.lower() not in current["notes"].lower():
         changes["notes"] = (f"{current['notes']}; {note}" if current["notes"] else note)[:300]
@@ -4683,7 +4762,7 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         await db().execute(f"UPDATE orders SET {', '.join(f'{c} = ${i + 2}' for i, c in enumerate(cols))} WHERE id = $1",
                            order["id"], *[changes[c] for c in cols])
         head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
-        lines = "\n".join(f"{_FIELD_TITLES[c]}: {changes[c]}" for c in cols)
+        lines = "\n".join(f"{_FIELD_TITLES[c]}: {charms_by_name(names_now, changes[c]) if c == 'charm' else changes[c]}" for c in cols)
         await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, f"{head}\n{lines}"))))
         return
     if action == "answer" and answer:
@@ -4752,6 +4831,11 @@ async def save_extracted_order(label: str, customer: str, row: Dict[str, str]) -
             {"source": "whatsapp", **row, "channel": label, "customer_phone": customer}
         )
     changes = {f: row[f] for f in ("product_name", "colour", "charm", "quantity", "notes") if row.get(f) and not existing[f]}
+    if "charm" in changes or "product_name" in changes:
+        charm = changes.get("charm", existing["charm"])
+        tidy = piece_charms(changes.get("product_name", existing["product_name"]), charm)
+        if tidy != charm:
+            changes["charm"] = tidy
     if row.get("buyer_name") and not existing["buyer_name"]:
         changes["buyer_name"] = clean_buyer_name(row["buyer_name"])
     if changes and existing["source"] in PARTIAL_SOURCES and row.get("source") not in PARTIAL_SOURCES:

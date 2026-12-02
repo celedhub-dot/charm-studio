@@ -154,7 +154,7 @@ def plan(names, labels, **row):
     return got, [server.label_order(p["matches"][0], d, p["piece"], p["pieces"], q) if p["matches"] else None for p, (d, q) in zip(got, pages)]
 got, out = plan("Asha | Ravi | Meena", [3, 1, 2], quantity="3", charm="1 | 2 | 3")
 check([o["product_name"] for o in out] == ["Meena", "Asha", "Ravi"] and all(p["status"] == "matched" for p in got), "each label gets its own name, in order")
-check([o["charm"] for o in out] == ["3", "1", "2"] and all(o["quantity"] == "1" for o in out), "its own charm too, and one piece per label")
+check([o["charm"] for o in out] == ["3 (Crown)", "1 (Aeroplane)", "2 (Crown)"] and all(o["quantity"] == "1" for o in out), "its own charm too, and one piece per label")
 check([o["product_name"] for o in plan("Asha, Ravi", [1, 2])[1]] == ["Asha", "Ravi"], "names with commas")
 got, out = plan("Asha | Ravi | Meena", [1, 2], quantity="3")
 check(all(o["product_name"] == "Asha | Ravi | Meena" for o in out) and all(p["status"] == "needs_review" and p["check"] for p in got), "counts differ: all names, needs review")

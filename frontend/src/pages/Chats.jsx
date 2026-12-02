@@ -390,6 +390,42 @@ function MessageList({ messages, namePrefix, contactName }) {
 const isBlankOrder = (o) => ORDER_FIELDS.every((k) => !(o[k] || "").trim());
 const comboItemName = (order) => order.notes?.match(/(?:^|;\s*)Item:\s*([^;]+)/i)?.[1].trim() || "";
 
+const COMBO_LABEL = /^\s*(wallet|purse|clutch|passport cover|(leather |metal )?key ?chain|(metal |glitter )?pen|diary|bottle|bracelet|kada|chain|rakhi|belt|card holder|luggage tag|sunglasses cover|item)\b[^|]*:/i;
+const splitList = (v) => (v || "").split(/\s*[|\n]\s*/).map((x) => x.trim());
+
+/** A bulk order (several names under one Order ID): one line per piece with its own name and charm, in label order.
+ *  Saved as "A | B" and "11 (Camera) | 44 (Bow)". Returns null when the order isn't one. */
+function bulkPieces(form) {
+  const names = splitList(form.product_name);
+  if (names.length < 2 || names.some((n) => COMBO_LABEL.test(n))) return null;
+  const charms = splitList(form.charm);
+  if (charms.length !== names.length && form.charm) return { names, charms: null }; // one charm for all pieces
+  return { names, charms: names.map((_, i) => (charms[i] === "-" ? "" : charms[i] || "")) };
+}
+
+function BulkPieces({ id, pieces, onChange }) {
+  const { names, charms } = pieces;
+  const put = (n, c) => onChange({ product_name: n.join(" | "), ...(c && { charm: c.some((x) => x.trim()) ? c.map((x) => x || "-").join(" | ") : "" }) });
+  const set = (list, i, v) => list.map((x, k) => (k === i ? v.replace(/[|\n]/g, " ") : x));
+  return (
+    <div className="space-y-1" data-testid={`order-pieces-${id}`}>
+      <Label className="text-[10px]">Pieces ({names.length}): label 1 gets the first line, label 2 the second…</Label>
+      {names.map((name, i) => (
+        // eslint-disable-next-line react/no-array-index-key
+        <div key={i} className="flex items-center gap-1">
+          <span className="w-5 shrink-0 text-right text-[11px] tabular-nums text-muted">{i + 1}</span>
+          <Input aria-label={`Name of piece ${i + 1}`} placeholder="Name" value={name} onChange={(e) => put(set(names, i, e.target.value), charms)}
+            className="h-8 min-w-0 flex-1 text-sm" data-testid={`piece-name-${id}-${i + 1}`} />
+          {charms && (
+            <Input aria-label={`Charm of piece ${i + 1}`} placeholder="Charm" value={charms[i]} onChange={(e) => put(names, set(charms, i, e.target.value))}
+              className="h-8 min-w-0 flex-1 text-sm" data-testid={`piece-charm-${id}-${i + 1}`} />
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
   const [askRemove, setAskRemove] = useState(false);
   const [form, setForm] = useState(order);
@@ -410,6 +446,7 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverKey]);
 
+  const pieces = bulkPieces(form);
   const save = async () => {
     setSaving(true);
     try {
@@ -475,9 +512,12 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
         ["quantity", "Quantity", ""],
         ["notes", "Notes", ""],
         ["buyer_name", "Customer name (on the order)", ""],
-      ].map(([k, l, cls]) => (
+      ].filter(([k]) => !(pieces?.charms && k === "charm" && !order.extra_charms)).map(([k, l, cls]) => (
+        k === "product_name" && pieces ? (
+          <BulkPieces key={k} id={order.id} pieces={pieces} onChange={(v) => setForm({ ...form, ...v })} />
+        ) :
         <div key={k} className="space-y-1">
-          <Label className="text-[10px]">{l}</Label>
+          <Label className="text-[10px]">{k === "charm" && pieces ? "Charm (the same for all pieces)" : l}</Label>
           {k === "caption" ? (
             <textarea
               data-testid={`order-${order.id}-caption`}
