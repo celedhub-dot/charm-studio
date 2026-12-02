@@ -5472,7 +5472,7 @@ async def update_staff_inquiry(label: str, phone: str, payload: StaffInquiryUpda
 
 @api.get("/inbox/conversations")
 async def inbox_conversations(
-    q: Optional[str] = None, number: Optional[str] = None, limit: int = 60, archived: bool = False
+    q: Optional[str] = None, number: Optional[str] = None, limit: int = 60, archived: bool = False, unread: bool = False
 ):
     conds: List[str] = []
     args: List[Any] = []
@@ -5511,6 +5511,8 @@ async def inbox_conversations(
         conds.append(cond + ")")
     args.append(current_user.get())
     me = len(args)
+    if unread:
+        conds.append(f"(c.unread > 0 OR {TEAM_UNREAD_SQL.format(me=me)} > 0)")
     args.append(max(1, min(limit, 1000)))
     rows = await db().fetch(
         f"""SELECT c.*, EXISTS (SELECT 1 FROM saved_contacts s WHERE s.phone = c.customer_phone) AS saved_contact, (SELECT count(*) FROM orders o WHERE o.customer_phone = c.customer_phone
@@ -5530,7 +5532,12 @@ TEAM_UNREAD_SQL = """(CASE WHEN c.chat_kind = 'group' THEN (SELECT count(*) FROM
 
 
 @api.get("/inbox/unread")
-async def inbox_unread():
+async def inbox_unread(number: str = "", archived: bool = False):
+    """Unread counts. shown: the messages behind the Chats list's Unread filter (this number, archived or not)."""
+    shown = await db().fetchval(
+        f"SELECT COALESCE(sum(c.unread + {TEAM_UNREAD_SQL.format(me=1)}), 0) FROM wa_contacts c "
+        "WHERE (c.unread > 0 OR c.chat_kind = 'group') AND c.archived = $2 AND ($3 = '' OR c.number_label = $3)",
+        current_user.get(), archived, number)
     team = await db().fetchval(f"SELECT COALESCE(sum({TEAM_UNREAD_SQL.format(me=1)}), 0) FROM wa_contacts c WHERE c.chat_kind = 'group' "
                                "AND NOT c.muted", current_user.get())
     row = await db().fetchrow(
@@ -5540,7 +5547,7 @@ async def inbox_unread():
         "COALESCE(sum(unread) FILTER (WHERE archived AND NOT muted), 0) AS archived_unread FROM wa_contacts"
     )
     return {"unread": int(row["unread"]), "archived": int(row["archived"]), "archived_unread": int(row["archived_unread"]),
-            "team_unread": int(team or 0), "staff_unread": int(row["staff_unread"])}
+            "shown": int(shown or 0), "team_unread": int(team or 0), "staff_unread": int(row["staff_unread"])}
 
 
 @api.get("/inbox/history-labels")

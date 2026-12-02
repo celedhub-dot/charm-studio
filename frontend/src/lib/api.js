@@ -186,9 +186,9 @@ export const waConversations = () => api.get("/wa/conversations").then((r) => r.
 
 // Chats (team inbox)
 const threadPath = (label, phone) => `/inbox/conversations/${encodeURIComponent(label)}/${encodeURIComponent(phone)}`;
-export const getConversations = (q, number, archived = false, limit = undefined) =>
+export const getConversations = (q, number, archived = false, limit = undefined, unread = false) =>
   api
-    .get("/inbox/conversations", { params: { q: q || undefined, number: number || undefined, archived: archived || undefined, limit } })
+    .get("/inbox/conversations", { params: { q: q || undefined, number: number || undefined, archived: archived || undefined, limit, unread: unread || undefined } })
     .then((r) => r.data);
 export const getThread = (label, phone) => api.get(threadPath(label, phone)).then((r) => r.data);
 export const deleteChat = (label, phone) => api.delete(threadPath(label, phone)).then((r) => r.data);
@@ -228,7 +228,9 @@ export const exportChat = async (label, phone, media) => {
 export const readOrdersAgain = (label, phone) => api.post(`${threadPath(label, phone)}/read-orders`).then((r) => r.data);
 export const sendInboxMessage = (numberLabel, to, text) =>
   api.post("/inbox/send", { number_label: numberLabel, to, text }).then((r) => r.data);
-export const getUnread = () => api.get("/inbox/unread").then((r) => r.data);
+// number / archived: what "shown" (the Unread filter's count) covers
+export const getUnread = (number, archived) =>
+  api.get("/inbox/unread", { params: { number: number || undefined, archived: archived || undefined } }).then((r) => r.data);
 export const getTemplates = (number, refresh = false) =>
   api.get("/inbox/templates", { params: { number, refresh: refresh || undefined } }).then((r) => r.data);
 export const sendTemplate = (data) => api.post("/inbox/send-template", data).then((r) => r.data);

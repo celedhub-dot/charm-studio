@@ -226,6 +226,13 @@ try:
         c.patch(base + A, headers=H(tok), json={"unread": True})
         unread = c.get("/api/inbox/unread", headers=H(tok)).json()["unread"]
         check(unread >= 1, "mark as unread counts", unread)
+        chats = c.get("/api/inbox/conversations", headers=H(tok), params={"unread": "true"}).json()
+        shown = lambda **p: c.get("/api/inbox/unread", headers=H(tok), params=p).json()["shown"]  # noqa: E731
+        check(A in [x["customer_phone"] for x in chats] and all(x["unread"] + x["team_unread"] > 0 for x in chats)
+              and shown() == sum(x["unread"] + x["team_unread"] for x in chats), "Unread filter: only unread chats, and its number is their messages")
+        mine = chats[0]["number_label"]
+        check(shown(number=mine) == sum(x["unread"] + x["team_unread"] for x in chats if x["number_label"] == mine) and shown(number="No such number") == 0
+              and c.get("/api/inbox/conversations", headers=H(tok), params={"unread": "true", "number": "No such number"}).json() == [], "Unread follows the number filter")
         c.patch(base + A, headers=H(tok), json={"muted": True})
         check(c.get("/api/inbox/unread", headers=H(tok)).json()["unread"] == unread - 1, "muted chat left out of the unread count")
         c.patch(base + A, headers=H(tok), json={"muted": False, "unread": False})

@@ -107,7 +107,7 @@ const CHATS_MAX = 1000; // the server's limit
 /* ---------- Conversation list ---------- */
 function ConversationList({
   items, loading, selected, onSelect, query, setQuery, numbers, number, setNumber,
-  archivedView, setArchivedView, archivedInfo, onChatChanged, onChatDeleted, limit, onMore,
+  archivedView, setArchivedView, archivedInfo, onChatChanged, onChatDeleted, limit, onMore, unreadOnly, setUnreadOnly,
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -130,6 +130,24 @@ function ConversationList({
             testId="chats-number-filter"
           />
         )}
+        <div className="flex gap-1.5" role="group" aria-label="Show">
+          {[[false, "All"], [true, `Unread (${(archivedInfo.shown || 0).toLocaleString()})`]].map(([value, label]) => (
+            <button
+              key={String(value)}
+              type="button"
+              aria-pressed={unreadOnly === value}
+              title={value ? "Only chats with unread messages. The number is the total of unread messages." : "All chats"}
+              onClick={() => setUnreadOnly(value)}
+              data-testid={value ? "chats-filter-unread" : "chats-filter-all"}
+              className={cn(
+                "rounded-full border px-3 py-1 text-[13px] font-medium transition-colors",
+                unreadOnly === value ? "border-forest bg-forest text-white" : "border-line bg-white text-muted hover:bg-forest-50"
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="chats-list">
         {archivedView ? (
@@ -166,7 +184,7 @@ function ConversationList({
           </div>
         ) : items.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted">
-            {query ? "No chats match your search." : archivedView ? "No archived chats." : "No chats yet."}
+            {query ? "No chats match your search." : unreadOnly ? "No unread messages." : archivedView ? "No archived chats." : "No chats yet."}
           </p>
         ) : (
           items.map((c) => {
@@ -1118,24 +1136,32 @@ export default function Chats() {
   const [numbers, setNumbers] = useState([]);
   const [archivedView, setArchivedView] = useState(false);
   const [archivedInfo, setArchivedInfo] = useState({ archived: 0, archived_unread: 0 });
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [limit, setLimit] = useState(CHATS_STEP);
-  useEffect(() => setLimit(CHATS_STEP), [query, number, archivedView]);
+  useEffect(() => setLimit(CHATS_STEP), [query, number, archivedView, unreadOnly]);
   const sel = useMemo(() => (params.get("phone") && params.get("number") ? { label: params.get("number"), phone: params.get("phone") } : null), [params]);
 
+  const openChat = useRef(null);
+  openChat.current = sel;
   const latest = useRef(0); // only the newest search may update the list (slow older replies are dropped)
   const load = useCallback(async () => {
     const ticket = ++latest.current;
     try {
-      const [list, counts] = await Promise.all([getConversations(query.trim(), number, archivedView, limit), getUnread()]);
+      const [list, counts] = await Promise.all([getConversations(query.trim(), number, archivedView, limit, unreadOnly), getUnread(number, archivedView)]);
       if (ticket !== latest.current) return;
-      setItems(list);
+      setItems((old) => {
+        // Unread filter: the chat you're reading stays in the list until you open another one
+        const open = (x) => openChat.current && x.number_label === openChat.current.label && x.customer_phone === openChat.current.phone;
+        const at = unreadOnly && !list.some(open) ? old.findIndex(open) : -1;
+        return at < 0 ? list : [...list.slice(0, at), { ...old[at], unread: 0, team_unread: 0 }, ...list.slice(at)];
+      });
       setArchivedInfo(counts);
     } catch (e) {
       /* keep the last list while polling */
     } finally {
       setLoading(false);
     }
-  }, [query, number, archivedView, limit]);
+  }, [query, number, archivedView, limit, unreadOnly]);
 
   useEffect(() => {
     const t = setTimeout(load, 250);
@@ -1203,6 +1229,12 @@ export default function Chats() {
               archivedInfo={archivedInfo}
               onChatChanged={chatChanged}
               onChatDeleted={chatDeleted}
+              unreadOnly={unreadOnly}
+              setUnreadOnly={(v) => {
+                setLoading(true);
+                setItems([]);
+                setUnreadOnly(v);
+              }}
               limit={limit}
               onMore={() => setLimit((n) => Math.min(CHATS_MAX, n + 2 * CHATS_STEP))}
             />
