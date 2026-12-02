@@ -139,6 +139,10 @@ try:
         check(cd(name="RAVI") == {C} and cd(name="nickname") == {A, A + "_1"} and cd(name="100%") == set(), "Customer Data by customer name")
         chats = [x["customer_phone"] for x in c.get("/api/inbox/conversations", headers=H(tok), params={"q": "ravi test"}).json()]
         check(chats == ["919000000003"], "Chats by customer name", chats)
+        asyncio.run(sql("INSERT INTO wa_contacts (number_label, customer_phone, last_message_at) SELECT 'Busy', '9180000' || g, now() - make_interval(mins => g) FROM generate_series(10000, 10259) g"))
+        n = [len(c.get("/api/inbox/conversations", headers=H(tok), params={"number": "Busy", **kw}).json()) for kw in ({}, {"limit": 180}, {"limit": 1000})]
+        check(n == [60, 180, 260], "older chats load when asked for", n)
+        asyncio.run(sql("DELETE FROM wa_contacts WHERE number_label = 'Busy'"))
         import openpyxl
         xl = openpyxl.load_workbook(io.BytesIO(c.get("/api/customer-data/export.xlsx", headers=H(tok), params={"name": "ravi", "columns": "buyer_name,order_id"}).content))
         check([[q.value for q in r] for r in xl.active.iter_rows()] == [["Name on the order", "Order ID"], ["Ravi Test", C]], "Excel: same search, with the name column")

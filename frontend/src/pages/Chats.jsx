@@ -101,10 +101,13 @@ function hoursLeft(iso) {
   return Math.max(0, (new Date(iso).getTime() - Date.now()) / 3600000);
 }
 
+const CHATS_STEP = 60; // chats loaded at a time
+const CHATS_MAX = 1000; // the server's limit
+
 /* ---------- Conversation list ---------- */
 function ConversationList({
   items, loading, selected, onSelect, query, setQuery, numbers, number, setNumber,
-  archivedView, setArchivedView, archivedInfo, onChatChanged, onChatDeleted,
+  archivedView, setArchivedView, archivedInfo, onChatChanged, onChatDeleted, limit, onMore,
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -233,6 +236,13 @@ function ConversationList({
               </div>
             );
           })
+        )}
+        {items.length >= limit && limit < CHATS_MAX && (
+          <div className="border-t border-line p-3 text-center">
+            <Button size="sm" variant="outline" onClick={onMore} data-testid="chats-show-more">
+              Show older chats
+            </Button>
+          </div>
         )}
       </div>
     </div>
@@ -1108,13 +1118,15 @@ export default function Chats() {
   const [numbers, setNumbers] = useState([]);
   const [archivedView, setArchivedView] = useState(false);
   const [archivedInfo, setArchivedInfo] = useState({ archived: 0, archived_unread: 0 });
+  const [limit, setLimit] = useState(CHATS_STEP);
+  useEffect(() => setLimit(CHATS_STEP), [query, number, archivedView]);
   const sel = useMemo(() => (params.get("phone") && params.get("number") ? { label: params.get("number"), phone: params.get("phone") } : null), [params]);
 
   const latest = useRef(0); // only the newest search may update the list (slow older replies are dropped)
   const load = useCallback(async () => {
     const ticket = ++latest.current;
     try {
-      const [list, counts] = await Promise.all([getConversations(query.trim(), number, archivedView), getUnread()]);
+      const [list, counts] = await Promise.all([getConversations(query.trim(), number, archivedView, limit), getUnread()]);
       if (ticket !== latest.current) return;
       setItems(list);
       setArchivedInfo(counts);
@@ -1123,7 +1135,7 @@ export default function Chats() {
     } finally {
       setLoading(false);
     }
-  }, [query, number, archivedView]);
+  }, [query, number, archivedView, limit]);
 
   useEffect(() => {
     const t = setTimeout(load, 250);
@@ -1191,6 +1203,8 @@ export default function Chats() {
               archivedInfo={archivedInfo}
               onChatChanged={chatChanged}
               onChatDeleted={chatDeleted}
+              limit={limit}
+              onMore={() => setLimit((n) => Math.min(CHATS_MAX, n + 2 * CHATS_STEP))}
             />
           </div>
         </div>

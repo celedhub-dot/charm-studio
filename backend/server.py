@@ -5511,7 +5511,7 @@ async def inbox_conversations(
         conds.append(cond + ")")
     args.append(current_user.get())
     me = len(args)
-    args.append(max(1, min(limit, 200)))
+    args.append(max(1, min(limit, 1000)))
     rows = await db().fetch(
         f"""SELECT c.*, EXISTS (SELECT 1 FROM saved_contacts s WHERE s.phone = c.customer_phone) AS saved_contact, (SELECT count(*) FROM orders o WHERE o.customer_phone = c.customer_phone
                           AND c.customer_phone <> '') AS order_count, {TEAM_UNREAD_SQL.format(me=me)} AS team_unread
