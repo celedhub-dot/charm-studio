@@ -15,6 +15,7 @@ sys.path.insert(0, str(BACKEND))
 load_dotenv(BACKEND / ".env")
 os.environ.setdefault("AI_PROVIDER", "anthropic")
 
+import label_pdf  # noqa: E402
 import pymupdf  # noqa: E402
 import server  # noqa: E402
 
@@ -93,7 +94,7 @@ check(out.page_count == 2 and out[0].rect.width == 595, "same number of A4 pages
 pg = out[0]
 lab, box, inv = text_rect(pg, "Product Details"), text_rect(pg, "CUSTOMISATION"), text_rect(pg, "TAX INVOICE")
 check(box and lab and inv and lab.y1 < box.y0 < inv.y0, "order: label, then box, then invoice", (lab, box, inv))
-check(box.y0 - 335 >= server.BOX_GAP - 1, "gap between label and box")
+check(box.y0 - 335 >= label_pdf.BOX_GAP - 1, "gap between label and box")
 order_row = text_rect(pg, "343610170472105280_1") or text_rect(pg, "346592266133259264_1")
 check(order_row and order_row.y1 < box.y0, "box doesn't cover the label")
 check(text_rect(pg, "Tax is not payable") is not None, "invoice still all there")
@@ -193,27 +194,41 @@ html = emojis.to_html("A 1 \U0001F468‍\U0001F469‍\U0001F467 \U0001F44D\U0001
 check([m.split('"')[1] for m in html.split("<img ")[1:]] == ["1f468-200d-1f469-200d-1f467.svg", "1f44d-1f3fd.svg", "1f1ee-1f1f3.svg", "2764.svg"]
       and html.startswith("A 1 ") and html.endswith("©"), "families, skin tones and flags are one picture; plain text stays text", html)
 
-print("A big PDF doesn't freeze the app")
+print("A big PDF is made by a separate program, so the app keeps answering")
 import asyncio  # noqa: E402
 import time  # noqa: E402
+src = pymupdf.open()
+for k in range(30):
+    meesho_page(src, f"3465922661332592{k:02d}_1")
+job = (src.tobytes(), [STAMP] * 30, "bottom-right", 8, [], [], "a.txt")
+
+
 async def freeze():
-    src = pymupdf.open()
-    for k in range(30):
-        meesho_page(src, f"3465922661332592{k:02d}_1")
-    gaps, last, stop = [], time.perf_counter(), False
-    async def other_work():
-        nonlocal last
-        while not stop:
-            gaps.append(time.perf_counter() - last)
-            last = time.perf_counter()
-            await asyncio.sleep(0)
-    t = asyncio.create_task(other_work())
-    start = time.perf_counter()
-    data = await server.build_label_pdf_politely(src, [STAMP] * 30, "bottom-right", 8)
-    total, stop = time.perf_counter() - start, True
-    await t
-    return len(pymupdf.open(stream=data, filetype="pdf")), len(gaps), max(gaps), total
-pages, turns, longest, total = asyncio.run(freeze())
-check(pages == 30 and turns >= 30 and longest < total * 0.6, "other work gets a turn between labels", (pages, turns, round(longest, 2), round(total, 2)))
+    gaps, last = [], time.perf_counter()
+    t = asyncio.create_task(asyncio.to_thread(label_pdf.make_filled_pdf, *job))
+    while not t.done():
+        await asyncio.sleep(0.01)
+        gaps.append(time.perf_counter() - last)
+        last = time.perf_counter()
+    return t.result(), max(gaps)
+data, longest = asyncio.run(freeze())
+check(len(pymupdf.open(stream=data, filetype="pdf")) == 30 and longest < 0.5, "other work keeps going while the labels are made", round(longest, 2))
+for what, args, limit in (("a crash", (b"not a pdf", *job[1:]), 60), ("taking too long", job, 0.01)):
+    try:
+        label_pdf.make_filled_pdf(*args, timeout=limit)
+        failed = False
+    except label_pdf.PdfFailed:
+        failed = True
+    check(failed, f"{what} in the separate program is reported, not fatal")
+
+print("A crash still gives the browser an answer it can read")
+from fastapi.testclient import TestClient  # noqa: E402
+
+
+@server.app.get("/api/test-crash")
+async def test_crash():
+    raise RuntimeError("boom")
+res = TestClient(server.app, raise_server_exceptions=False).get("/api/test-crash", headers={"Origin": server.CORS_ORIGINS[0]})
+check(res.status_code == 500 and "detail" in res.json() and res.headers.get("access-control-allow-origin"), "500 with the CORS header", (res.status_code, dict(res.headers)))
 
 print(f"\nALL {passed} CHECKS PASSED")

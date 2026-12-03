@@ -32,6 +32,7 @@ export function errorMessage(err, fallback = "Something went wrong") {
   const detail = err?.response?.data?.detail;
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail)) return detail.map((d) => d.msg).join(", ");
+  if (err?.code === "ERR_NETWORK") return "The server stopped answering. It may be restarting. Wait a minute, then try again.";
   return err?.message || fallback;
 }
 
