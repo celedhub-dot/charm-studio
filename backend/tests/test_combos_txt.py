@@ -134,10 +134,15 @@ try:
     blocks += engraving.txt_blocks_for_page([{"product_name": "Neha"}], "Customised Name Bracelet for Women", 1, "")
     blocks += engraving.txt_blocks_for_page([], "", 1, "357000000000000001")
     txt = engraving.build_txt(blocks).replace("\r\n", "\n")
-    check(txt.startswith("LEATHER (STRAP) (2)\nAarav\nRiya\nHappy journey\n"), "leather names first, caption under its name", txt[:80])
+    check(txt.startswith("LEATHER STRIP NAMES (4)\nAarav\nRiya\nHappy journey\n\nNoor\nTara\n"), "leather names first, caption under its name, then the diaries' names", txt[:120])
     check("METAL KEYCHAIN (1)\nDev" in txt and "BOTTLE (1)\nIra" in txt, "metal items under their own headings")
-    check("DIARY (1)\nNoor" in txt and "COMBOS (2)\n[GLITTER PEN]\nTara\n\n[DIARY]\nTara" in txt,
-          "diaries and labelled combo engravings have their own headings", txt)
+    check("DIARY (2) - ALREADY IN LEATHER STRIP NAMES\nNoor\nTara\n" in txt and "GLITTER PEN (1)\nTara\n" in txt and "COMBO" not in txt and "[" not in txt,
+          "a combo's items are listed under their own products, no COMBOS section", txt)
+    check("NAME MISSING (1) - DO NOT ENGRAVE, ASK CUSTOMER\n357000000000000001" in txt, "missing names say what to do")
+    old = [("leather", ["Aarav"]), ("combo", ["[WALLET]", "Asha", ""]), ("combo", ["[PASSPORT COVER]", "Asha", "Happy journey", ""]), ("combo", ["[PEN (TYPE NOT CLEAR)]", "Asha", ""])]
+    check(engraving.build_txt(old).replace("\r\n", "\n") == "LEATHER STRIP NAMES (3)\nAarav\nAsha\nAsha\nHappy journey\n\nPEN (TYPE NOT CLEAR) (1)\nAsha\n",
+          "filled PDFs made before this change give the new file too", engraving.build_txt(old))
+    check("A&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;B" in engraving.list_html([("metal", "A     B   p.1")], "x"), "the list page keeps the gap between front and back")
     check("METAL PEN (1)\nMira" in txt, "a pack of one product type keeps its engraving category", txt)
     check("DOCTOR KEYCHAIN (2)\nDr. Test\nDr. Test" in txt and "ADVOCATE KEYCHAIN (1)\nAdv. Demo" in txt, "doctor/advocate keychains, repeated for quantity")
     check("KADA (1)\nVinay" in txt and "BRACELET (1)\nNeha" in txt and txt.index("BRACELET") < txt.index("KADA"),

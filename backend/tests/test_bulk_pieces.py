@@ -148,16 +148,20 @@ def txt(rows, title, qty=1):
     return [(sec, [x for x in lines if x]) for sec, lines in E.txt_blocks_for_page([{"order_id": "1", "quantity": "", "notes": "", **r} for r in rows], title, qty, "1")]
 
 
-one_each = [("combo", [f"[{h}]", "Asha"]) for h in ("PASSPORT COVER", "WALLET", "SUNGLASSES COVER", "METAL KEYCHAIN")]
+one_each = [("leather", ["Asha"])] * 3 + [("metal", ["Asha"])]
 check(set(server.cat.items_in(SET4)) == {"passport cover", "wallet", "sunglasses cover", "metal keychain"}, "'Passporrt Cover' in a listing is still a passport cover")
 got = txt([{"product_name": "Asha", "quantity": "4", "notes": "Item: Keychain; Item: Passport cover"}, {"product_name": "Asha", "notes": "Item: Sunglasses cover"},
            {"product_name": "Asha", "notes": "Item: Wallet"}], SET4)
 check(got == one_each, "4-in-1 set where the customer said '4 items': one of each, not 4 keychains", got)
 check(len(txt([{"product_name": "Asha", "notes": "Item: Wallet"}], SET4, 2)) == 8, "two sets ordered: two of each")
 got = txt([{"product_name": "Asha", "notes": "Item: Diary"}], "Trendy Customised Name Diary & Pen Combo Set")
-check(sorted(x[1][0] for x in got) == ["[DIARY]", "[PEN (TYPE NOT CLEAR)]"], "an item the order forgot is listed with the same name", got)
+check(sorted(x[0] for x in got) == ["diary", "pen"], "an item the order forgot is listed with the same name", got)
 got = txt([{"product_name": "Asha", "notes": "Item: Wallet"}, {"product_name": "Ravi", "notes": "Item: Keychain"}], SET4)
 check([x for x in got if x[0] == "missing"] == [("missing", ["1 (passport cover)"]), ("missing", ["1 (sunglasses cover)"])], "different names: the forgotten items are listed as missing, never guessed", got)
+DUO = "Premium Leather Gift Box | Engraved Wallet and Keychain Combo for Men"
+for typed in ("Asha,wallet | Ravi,keychain", "Wallet: Asha | Keychain: Ravi", "Asha (wallet) | Ravi (keychain)"):
+    check(txt([{"product_name": typed}], DUO) == [("leather", ["Asha"]), ("metal", ["Ravi"])], f"each item its own name: {typed}", txt([{"product_name": typed}], DUO))
+check(txt([{"product_name": "Wallet: Asha | Keychain: Ravi"}], SET4)[0] == ("missing", ["1 (passport cover)"]), "an item without a name of its own is missing, not given somebody else's")
 PAIR = "Premium 2-in-1 Gift Set for Men & Women | Engraved Leather Wallet with Stylish Pouch"
 check(txt([{"product_name": "Man: Ustak | Woman: Roshu"}], PAIR) == [("leather", ["Ustak"]), ("leather", ["Roshu"])], "couple set: a line per piece, without 'Man:'")
 check(txt([{"product_name": "Mr. Joydeb | Mrs. Suparna", "quantity": "1"}], "Couple Passport Cover Combo") == [("leather", ["Mr. Joydeb"]), ("leather", ["Mrs. Suparna"])], "'Mr.' and 'Mrs.' belong to the name")

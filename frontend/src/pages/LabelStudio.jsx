@@ -618,7 +618,7 @@ export default function LabelStudio() {
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="engraving-list" title="A first page listing every name to engrave: golden strip, metal pen, metal keychain (two sides), bracelet, neck chain, rakhi, and labels with a name missing.">
+                  <Label htmlFor="engraving-list" title="A first page listing every name to engrave: leather strip names, metal pen, metal keychain (two sides), bracelet, neck chain, rakhi, and labels with a name missing.">
                     Engraving list page
                   </Label>
                   <div className="flex h-10 items-center gap-3">

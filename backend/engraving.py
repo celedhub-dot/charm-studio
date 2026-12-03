@@ -1,11 +1,11 @@
-"""The engraving list page added in front of a label PDF: every name to engrave, by category.
+"""Every name to engrave, sorted by machine job: the .txt file for the laser and the list page in front of a label PDF.
 
-Categories (as the team sorts them in WhatsApp):
-  1. Golden strip   - wallet, purse, clutch, passport cover, leather keychain
-  2. Metal pen
-  3. Metal keychain - two sides written as "Side 1     Side 2"
-  then Bracelet, Neck chain, Rakhi (own sections) and "Name missing".
-A name is listed once per piece (quantity), with its label number.
+Both use the same sections (TXT_SECTIONS), so their headings and counts always agree:
+  LEATHER STRIP NAMES - every leather item (wallet, purse, clutch, passport cover, sunglasses cover, leather keychain,
+                        luggage tag), also from combos, plus the diaries
+  then one section per other product; a combo's keychain or pen is listed with the other keychains or pens
+  DIARY repeats the diary names (for matching), NAME MISSING lists Order IDs that must not be engraved.
+One line is one piece. The list page also shows the label's page number.
 """
 from __future__ import annotations
 
@@ -15,25 +15,6 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import catalogue as cat
 
-SECTIONS = [
-    ("golden", "1. GOLDEN STRIP", "wallet, purse, clutch, passport cover, leather keychain"),
-    ("pen", "2. METAL PEN", ""),
-    ("metal", "3. METAL KEYCHAIN", "two sides: Side 1     Side 2"),
-    ("bracelet", "BRACELET", ""),
-    ("chain", "NECK CHAIN", ""),
-    ("rakhi", "RAKHI", ""),
-    ("glitter pen", "GLITTER PEN", ""),
-    ("diary", "DIARY", ""),
-    ("unknown", "PRODUCT NOT CLEAR", "check the label to see which item it is"),
-    ("missing", "NAME MISSING", "no order or no name saved for these labels"),
-]
-ITEM_SECTION = {
-    "wallet": "golden", "purse": "golden", "clutch": "golden", "passport cover": "golden", "leather keychain": "golden",
-    "sunglasses cover": "golden", "luggage tag": "golden",
-    "pen": "pen", "metal pen": "pen", "glitter pen": "glitter pen", "diary": "diary",
-    "metal keychain": "metal", "keychain": "metal",
-    "bracelet": "bracelet", "kada": "bracelet", "chain": "chain", "rakhi": "rakhi",
-}  # belts and card holders aren't engraved
 _SIDE_RE = re.compile(r"(?:other|back|second|another|2nd|dusri|doosri|peeche|piche|reverse)\s*side[^:\-]*[:\-]\s*(.+)", re.I)
 
 
@@ -143,6 +124,20 @@ def piece_names(order: Dict[str, Any]) -> List[str]:
     return [x.strip() for x in re.split(r"[|\n]", order.get("product_name") or "") if x.strip()]
 
 
+def item_names(names: List[str]) -> List[Tuple[List[str], str]]:
+    """Names written with their item: "Wallet: Asha", "Asha, wallet" or "Asha (wallet)" -> ([wallet], "Asha")."""
+    out = []
+    for text in names:
+        m = re.match(r"\s*([A-Za-z &]{2,30}?)\s*:\s*(.+)$", text, re.S)
+        if m and cat.items_in(m.group(1)):
+            out.append((cat.items_in(m.group(1)), m.group(2).strip()))
+            continue
+        m = re.match(r"(.+?)\s*(?:,|-|\()\s*(?:on |for )?([A-Za-z]+(?: [A-Za-z]+)?)\s*\)?\s*$", text, re.S)
+        if m and cat.items_in(m.group(2)):
+            out.append((cat.items_in(m.group(2)), m.group(1).strip()))
+    return out
+
+
 def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
     """Everything to engrave for one label: (item, its order row, name, how many). Rules:
     - a combo has each of its items once per set: "4 items" for a 4-in-1 counts the items, it isn't 4 sets;
@@ -169,8 +164,10 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
             if not names:
                 out.append((item, o, "", n))
             elif combo:  # "Wallet: Asha | Keychain: Ravi": this item's own name
-                mine = [x.split(":", 1)[1].strip() for x in names if ":" in x and any(same_item(i, item) for i in cat.items_in(x.split(":", 1)[0]))]
-                out.append((item, o, mine[0] if mine else (o.get("product_name") or "").strip(), n))
+                given_for = item_names(names)
+                mine = [x for kinds, x in given_for if any(same_item(i, item) for i in kinds)]
+                whole = "" if len(given_for) == len(names) > 1 else (o.get("product_name") or "").strip()  # all for other items: missing
+                out.append((item, o, mine[0] if mine else whole, n))
             elif len(names) > 1 and (_PAIR_RX.search(title or "") or n >= len(names) or all(front_back(x) for x in names)):
                 each = n // len(names) if n % len(names) == 0 and n > len(names) else 1
                 out += [(item, o, _WHOSE_RX.sub("", x) or x, each) for x in names]
@@ -188,35 +185,27 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
 
 
 def entries_for_page(page_no: int, orders: List[Dict[str, Any]], title: str, qty: int, detected: str) -> List[Tuple[str, str]]:
-    """(section, line) pairs for one label page. orders: the matched order (or a combo's rows)."""
-    if not orders:
-        return [("missing", f"{detected or 'no order ID'}   p.{page_no}")]
-    out: List[Tuple[str, str]] = []
-    for item, o, name, n in label_pieces(orders, title, qty):
-        sec = ITEM_SECTION.get(item, "") if item else "unknown"
-        if not sec and name:
-            continue  # belt / card holder: nothing to engrave
-        if not name:
-            out.append(("missing", f"{o.get('order_id') or detected}{f' ({item})' if item and len(cat.items_in(title)) > 1 else ''}   p.{page_no}"))
-            continue
-        line = sides({**o, "product_name": name}) if sec == "metal" or front_back(name) else name
-        out += [(sec, f"{line}   p.{page_no}")] * n
-    return out
+    """(section, line) pairs for one label on the list page: the .txt file's names with the label's page number."""
+    return [(sec, f"{' / '.join(x for x in lines if x)}   p.{page_no}") for sec, lines in txt_blocks_for_page(orders, title, qty, detected)]
+
+
+def keep_gaps(text: str) -> str:
+    """HTML shows many spaces as one; the gap between a keychain's front and back must stay visible."""
+    return re.sub(" {2,}", lambda m: "&nbsp;" * len(m[0]), text)
 
 
 def list_html(entries: List[Tuple[str, str]], pdf_name: str) -> str:
     by: Dict[str, List[str]] = {}
-    for sec, line in entries:
+    for sec, line in with_leather(entries):
         by.setdefault(sec, []).append(line)
-    parts = [f"<h1>Engraving list</h1><p class='sub'>{html.escape(pdf_name)} &middot; {sum(len(v) for k, v in by.items() if k != 'missing')} pieces</p>"]
-    for key, head, hint in SECTIONS:
+    pieces = sum(sec != "missing" for sec, _ in entries)
+    parts = [f"<h1>Engraving list</h1><p class='sub'>{html.escape(pdf_name)} &middot; {pieces} pieces</p>"]
+    for key, _ in TXT_SECTIONS:
         names = by.get(key)
-        if not names:
-            continue
-        parts.append(f"<h2>{head} <span class='n'>({len(names)})</span></h2>")
-        if hint:
-            parts.append(f"<p class='hint'>{html.escape(hint)}</p>")
-        parts.append("<ol>" + "".join(f"<li>{html.escape(x).replace('&amp;nbsp;', '&nbsp;')}</li>" for x in names) + "</ol>")
+        if names:
+            head, _, note = section_heading(key, len(names)).partition(" - ")
+            parts.append(f"<h2>{head}</h2>" + (f"<p class='hint'>{note}</p>" if note else ""))
+            parts.append("<ol>" + "".join(f"<li>{keep_gaps(html.escape(x))}</li>" for x in names) + "</ol>")
     return "".join(parts)
 
 
@@ -257,7 +246,7 @@ def build_list_pdf(entries: List[Tuple[str, str]], pdf_name: str, width: float =
 # The .txt file for the laser engraver: names only, by how each item is engraved
 # ---------------------------------------------------------------------------
 TXT_SECTIONS = [
-    ("leather", "LEATHER (STRAP)"),
+    ("leather", "LEATHER STRIP NAMES"),
     ("metal", "METAL KEYCHAIN"),
     ("doctor", "DOCTOR KEYCHAIN"),
     ("advocate", "ADVOCATE KEYCHAIN"),
@@ -272,10 +261,10 @@ TXT_SECTIONS = [
     ("chain", "NECK CHAIN"),
     ("rakhi", "RAKHI"),
     ("diary", "DIARY"),
-    ("combo", "COMBOS"),
     ("unknown", "OTHER / NOT CLEAR"),
     ("missing", "NAME MISSING"),
 ]
+SECTION_NOTE = {"diary": "ALREADY IN LEATHER STRIP NAMES", "missing": "DO NOT ENGRAVE, ASK CUSTOMER"}
 LEATHER_ITEMS = {"wallet", "purse", "clutch", "passport cover", "leather keychain", "luggage tag", "sunglasses cover"}
 TXT_ITEM = {item: item for item in ("pen", "metal pen", "glitter pen", "bottle", "bracelet", "kada", "chain", "rakhi", "diary")}
 TXT_HEADINGS = dict(TXT_SECTIONS)
@@ -308,14 +297,13 @@ def txt_section(item: str, title: str) -> str:
 
 
 def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, detected: str) -> List[Tuple[str, List[str]]]:
-    """(section, lines) blocks for one label: each item's name, repeated for the quantity; a passport cover's
-    caption lines follow its name. Combo entries keep their item labels in a single section."""
+    """(section, lines) blocks for one label: one block per piece, a combo's items each in their own product's section.
+    A passport cover's caption lines follow its name."""
     if not orders:
         return [("missing", [detected or "no order ID"])]
     out: List[Tuple[str, List[str]]] = []
-    pieces = label_pieces(orders, title, qty)
     has_combo = len(cat.items_in(title)) > 1 or len({i for o in orders for i in items_of(o)}) > 1
-    for item, o, name, n in pieces:
+    for item, o, name, n in label_pieces(orders, title, qty):
         sec = txt_section(item, title) if item else "unknown"
         if not sec:
             continue  # belt / card holder: nothing to engrave
@@ -325,25 +313,41 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
         caption = [ln.strip() for ln in (o.get("caption") or "").splitlines() if ln.strip()]
         line = sides({**o, "product_name": name}) if sec in ("metal", "doctor", "advocate", "ca", "home") or front_back(name) else name
         lines = [line] + (caption if item == "passport cover" or (sec == "leather" and not has_combo) else [])
-        if has_combo:
-            heading = item.upper() if sec == "leather" else TXT_HEADINGS[sec]
-            lines.insert(0, f"[{heading}]")
-        for _ in range(n):
-            out.append(("combo" if has_combo else sec, lines + ([""] if len(lines) > 1 else [])))
+        out += [(sec, lines + ([""] if len(lines) > 1 else []))] * n
     return out
+
+
+def with_leather(blocks: List[Tuple[str, Any]]) -> List[Tuple[str, Any]]:
+    """Rule: a diary's name is engraved on a leather strip too, so it's in both sections."""
+    return [x for sec, lines in blocks for x in ([("leather", lines)] if sec == "diary" else []) + [(sec, lines)]]
+
+
+def out_of_combos(blocks: List[Tuple[str, List[str]]]) -> List[Tuple[str, List[str]]]:
+    """Filled PDFs made before 3 Dec 2026 hold their combos as ("combo", ["[WALLET]", "Asha", ""]): give each its own section."""
+    heads = {f"[{h}]": k for k, h in TXT_SECTIONS} | {f"[{i.upper()}]": "leather" for i in LEATHER_ITEMS}
+    out = []
+    for sec, lines in blocks:
+        if sec == "combo":
+            sec, rest = heads.get(lines[0], "unknown"), [x for x in lines[1:] if x]
+            lines = rest + ([""] if len(rest) > 1 else [])
+        out.append((sec, lines))
+    return out
+
+
+def section_heading(key: str, count: int) -> str:
+    return f"{TXT_HEADINGS[key]} ({count})" + (f" - {SECTION_NOTE[key]}" if key in SECTION_NOTE else "")
 
 
 def build_txt(blocks: List[Tuple[str, List[str]]], pdf_name: str = "") -> str:
     """Plain text for the laser software: headings, then the names one per line (CRLF for Windows tools)."""
     by_sec: Dict[str, List[List[str]]] = {}
-    for sec, lines in blocks:
+    for sec, lines in with_leather(out_of_combos(blocks)):
         by_sec.setdefault(sec, []).append(lines)
     parts: List[str] = []
-    for key, heading in TXT_SECTIONS:
+    for key, _ in TXT_SECTIONS:
         if key not in by_sec:
             continue
-        count = len(by_sec[key])
-        parts.append(f"{heading} ({count})")
+        parts.append(section_heading(key, len(by_sec[key])))
         for lines in by_sec[key]:
             parts.extend(lines)
         if parts[-1] != "":
