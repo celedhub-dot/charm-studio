@@ -199,7 +199,7 @@ def entries_for_page(page_no: int, orders: List[Dict[str, Any]], title: str, qty
         if not name:
             out.append(("missing", f"{o.get('order_id') or detected}{f' ({item})' if item and len(cat.items_in(title)) > 1 else ''}   p.{page_no}"))
             continue
-        line = sides({**o, "product_name": name}) if sec == "metal" else name
+        line = sides({**o, "product_name": name}) if sec == "metal" or front_back(name) else name
         out += [(sec, f"{line}   p.{page_no}")] * n
     return out
 
@@ -323,7 +323,7 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
             out.append(("missing", [(o.get("order_id") or detected or "no order ID") + (f" ({item})" if has_combo and item else "")]))
             continue
         caption = [ln.strip() for ln in (o.get("caption") or "").splitlines() if ln.strip()]
-        line = sides({**o, "product_name": name}) if sec in ("metal", "doctor", "advocate", "ca", "home") else name
+        line = sides({**o, "product_name": name}) if sec in ("metal", "doctor", "advocate", "ca", "home") or front_back(name) else name
         lines = [line] + (caption if item == "passport cover" or (sec == "leather" and not has_combo) else [])
         if has_combo:
             heading = item.upper() if sec == "leather" else TXT_HEADINGS[sec]

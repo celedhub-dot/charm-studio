@@ -170,6 +170,7 @@ got = txt([{"product_name": FB}], "Catchy Customized Keychain Metal pack of 5")
 check(got == [("metal", [f"SP Living 9000000000     {f}"]) for f in ("Ground Floor", "1st Floor", "2nd Floor")], "a line per keychain: front, then back", got)
 check(txt([{"product_name": "Front: Asha, Back: Ravi"}], "Metal Keychain") == txt([{"product_name": "Front - Asha | Back - Ravi", "quantity": "2"}], "Metal Keychain", 1)[:1]
       == txt([{"product_name": "Asha (one side) | Ravi (other side)"}], "Metal Keychain") == [("metal", ["Asha     Ravi"])], "one keychain with two sides, however it was written")
+check(txt([{"product_name": FB}], "") == [("unknown", x[1]) for x in got], "the words Front and Back are never engraved, also when the product isn't known")
 check(txt([{"product_name": "Asha | Ravi"}], "Metal Keychain pack of 2") == [("metal", ["Asha"]), ("metal", ["Ravi"])], "two keychains with a name each")
 check(server.name_parts("Front: Asha, Back: Ravi") == ["Front: Asha, Back: Ravi"] and len(server.name_parts(FB)) == 3, "a comma between two sides doesn't make two pieces")
 box = [x for x in server.order_stamp({"product_name": FB, "quantity": "3"})[1]]
