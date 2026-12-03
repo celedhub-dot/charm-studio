@@ -2009,6 +2009,8 @@ def name_parts(value: str) -> List[str]:
     """The separate names saved in one order ("A | B | C", one per line, or with commas). A combo's
     "Wallet: A | Keychain: B" stays whole: those are items, not pieces of a bulk order."""
     value = (value or "").strip()
+    if engraving.front_back(value):
+        return [value]  # the two sides of one piece
     for sep in (r"\|", r"\n", ","):
         parts = [p.strip() for p in re.split(sep, value) if p.strip()]
         if len(parts) > 1:
@@ -2235,9 +2237,16 @@ def one_line(value: Any) -> str:
 def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
     """The customisation box for one order: the name (large), its caption lines (passport covers), charm, notes.
     check: a bulk order whose names and labels don't add up, so all names are shown for the packer to check."""
+    names = engraving.piece_names(order)
+    each = [x.strip() for x in (order.get("charm") or "").split("|")]
+    if 1 < len(names) <= 10:  # several pieces under one label: a line for each, with its own charm
+        big = [Big(f"{i}. {one_line(x)}" + (f"  ·  {one_line(each[i - 1])}" if len(each) == len(names) and each[i - 1] not in ("", "-") else ""))
+               for i, x in enumerate(names, 1)]
+    else:
+        big = [Big(one_line(order.get("product_name")) or "-")]
     return (
         f"{'CHECK: ALL NAMES OF THIS ORDER' if check else 'CUSTOMISATION'}\tQty: {one_line(order.get('quantity')) or '1'}",
-        [Big(one_line(order.get("product_name")) or "-")]
+        big
         + caption_lines(order)
         + [
             f"Charm: {one_line(order.get('charm')) or '-'}" + (f" · Colour: {one_line(order['colour'])}" if order.get("colour") else ""),
@@ -2251,8 +2260,8 @@ def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
     """A combo's box: each item with its own name (large), charm(s) and caption lines."""
     lines: List[str] = []
     for o in items:
-        m = re.search(r"Item: ([^;]+)", o.get("notes") or "")
-        lines.append(Big(f"{m.group(1).strip() if m else 'Item'}: {one_line(o.get('product_name')) or '-'}"))
+        what = " + ".join(dict.fromkeys(t.strip() for t in re.findall(r"Item: ([^;]+)", o.get("notes") or "")))
+        lines.append(Big(f"{what or 'Item'}: {one_line(o.get('product_name')) or '-'}"))
         lines += caption_lines(o)
         if o.get("charm"):
             lines.append(f"Charm: {one_line(o['charm'])}")
@@ -3719,6 +3728,8 @@ BOT_TURN_SYSTEM = (
     "Return ONLY a JSON object with these keys (empty string when not given in the NEW messages):\n"
     "- order_id: the marketplace order/sub-order ID exactly as written (e.g. 123456789012_1, OD4321...).\n"
     "- product_name: the name/text to print or emboss (not the customer's own name unless they want it printed), "
+    "Both sides of a keychain: 'Front: SP Living / 98765, Back: Ground Floor' (' / ' for a new line on that side); "
+    "several pieces each with their own sides: 'Front: A, Back: B | Front: A, Back: C', never only in notes. Write it "
     "exactly as written, keeping emojis, hearts and symbols (\"Prashanth ❤️‍\U0001FA79\" stays as it is).\n"
     "- colour: the colour they chose.\n"
     "- charm: the charm they chose exactly as given; if it's a number keep just the number (\"charm no. 12\" -> \"12\"). "
@@ -4546,15 +4557,40 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
             v = clean_caption(v)
         if v and v != current[k]:
             changes[k] = v[:2000]  # a bulk order can have many names
-    note = (understood.get("notes") or "").strip()
+    note, added = (understood.get("notes") or "").strip(), []
+    rows = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3",
+                            order["channel"], customer, order["order_id"])
+    tags = re.findall(r"Item:\s*([^;]+)", note, re.I)
+    if tags:  # "Passport cover is also there": another item of the combo gets its own row, never a note on this one
+        note = "; ".join(x for x in (p.strip() for p in note.split(";")) if x and not re.match(r"Item:", x, re.I))
+        have = [i for r in rows for i in engraving.items_of(dict(r))]
+        for item in dict.fromkeys(i for t in tags for i in cat.items_in(t)):
+            if any(engraving.same_item(item, h) for h in have):
+                continue
+            if len(rows) < 2:
+                note = "; ".join(filter(None, (note, f"Also: {item_label(item)}")))
+                continue
+            charm = next((r["charm"] for r in rows if r["charm"]), "") if cat.takes_charm(item) else ""
+            await insert_order({"order_id": order["order_id"], "product_name": current["product_name"], "charm": charm, "colour": order["colour"],
+                                "notes": f"Item: {item_label(item)}", "source": "whatsapp", "channel": order["channel"], "customer_phone": customer,
+                                "order_date": order["order_date"].isoformat() if order["order_date"] else None})
+            have.append(item)
+            added.append(f"{item_label(item)}: {current['product_name'] or '-'}" + (f", charm {charm}" if charm else ""))
+    if changes.get("quantity") and len(rows) > 1 and changes["quantity"].strip() == str(len(rows) + len(added)):
+        changes.pop("quantity")  # "4 items" in a 4-in-1 combo counts its items, not how many of this one
     if note and note.lower() not in current["notes"].lower():
         changes["notes"] = (f"{current['notes']}; {note}" if current["notes"] else note)[:300]
+    if added and not changes:
+        head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
+        await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, head + "\n" + "\n".join(added), out_note))))
+        return
     if changes:
         cols = list(changes)
         await db().execute(f"UPDATE orders SET {', '.join(f'{c} = ${i + 2}' for i, c in enumerate(cols))} WHERE id = $1",
                            order["id"], *[changes[c] for c in cols])
         head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
         lines = "\n".join(f"{_FIELD_TITLES[c]}: {charms_by_name(names_now, changes[c]) if c == 'charm' else changes[c]}" for c in cols)
+        lines = "\n".join([lines, *added])
         await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, f"{head}\n{lines}", out_note))))
         return
     if out_note:
@@ -4588,7 +4624,8 @@ def product_context(fields: Dict[str, str]) -> str:
 CHAT_EXTRACT_SYSTEM = (
     "You read WhatsApp messages that one customer sent to a shop selling customised charms. "
     "Return ONLY a JSON array with one object per distinct order, keys order_id (the marketplace order or "
-    "sub-order ID exactly as written), product_name (the name to print on the product), colour, charm (as written, e.g. a charm number), quantity, notes, "
+    "sub-order ID exactly as written), product_name (the name to print on the product; a numbered list of pieces is ONE order: "
+    "'Asha | Ravi'; with two sides each: 'Front: A, Back: B | Front: A, Back: C', ' / ' for a new line on a side), colour, charm (as written, e.g. a charm number), quantity, notes, "
     "order_date (the date the order was placed on Meesho/Flipkart as YYYY-MM-DD, only if the customer says it; "
     "relative dates like 'kal'/'yesterday' use the 'Today' line). "
     "Use empty strings for unknown fields. Keep incomplete orders even when the order ID is missing. Merge corrections for the same order. If there are no order details, return []. No prose."

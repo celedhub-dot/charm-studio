@@ -139,6 +139,47 @@ server.apply_charm(f)
 check(f["charm"] == "46 (Red heart), 5 (Infinity love)", "two charms on one item: the good one stays", f)
 check("out of stock now, never offer these: 9, 20" in server.chart_for_ai(), "the AI knows too")
 
+print("Engraving file: combos and couple sets")
+E = server.engraving
+SET4 = "Premium Customized Gift Set of Wallet, Sunglasses Cover, Keychain & Passporrt Cover 4 in one Combo Pack (Tan)"
+
+
+def txt(rows, title, qty=1):
+    return [(sec, [x for x in lines if x]) for sec, lines in E.txt_blocks_for_page([{"order_id": "1", "quantity": "", "notes": "", **r} for r in rows], title, qty, "1")]
+
+
+one_each = [("combo", [f"[{h}]", "Asha"]) for h in ("PASSPORT COVER", "WALLET", "SUNGLASSES COVER", "METAL KEYCHAIN")]
+check(set(server.cat.items_in(SET4)) == {"passport cover", "wallet", "sunglasses cover", "metal keychain"}, "'Passporrt Cover' in a listing is still a passport cover")
+got = txt([{"product_name": "Asha", "quantity": "4", "notes": "Item: Keychain; Item: Passport cover"}, {"product_name": "Asha", "notes": "Item: Sunglasses cover"},
+           {"product_name": "Asha", "notes": "Item: Wallet"}], SET4)
+check(got == one_each, "4-in-1 set where the customer said '4 items': one of each, not 4 keychains", got)
+check(len(txt([{"product_name": "Asha", "notes": "Item: Wallet"}], SET4, 2)) == 8, "two sets ordered: two of each")
+got = txt([{"product_name": "Asha", "notes": "Item: Diary"}], "Trendy Customised Name Diary & Pen Combo Set")
+check(sorted(x[1][0] for x in got) == ["[DIARY]", "[PEN (TYPE NOT CLEAR)]"], "an item the order forgot is listed with the same name", got)
+got = txt([{"product_name": "Asha", "notes": "Item: Wallet"}, {"product_name": "Ravi", "notes": "Item: Keychain"}], SET4)
+check([x for x in got if x[0] == "missing"] == [("missing", ["1 (passport cover)"]), ("missing", ["1 (sunglasses cover)"])], "different names: the forgotten items are listed as missing, never guessed", got)
+PAIR = "Premium 2-in-1 Gift Set for Men & Women | Engraved Leather Wallet with Stylish Pouch"
+check(txt([{"product_name": "Man: Ustak | Woman: Roshu"}], PAIR) == [("leather", ["Ustak"]), ("leather", ["Roshu"])], "couple set: a line per piece, without 'Man:'")
+check(txt([{"product_name": "Mr. Joydeb | Mrs. Suparna", "quantity": "1"}], "Couple Passport Cover Combo") == [("leather", ["Mr. Joydeb"]), ("leather", ["Mrs. Suparna"])], "'Mr.' and 'Mrs.' belong to the name")
+check(txt([{"product_name": "Asha | Ravi", "quantity": "2"}], "Name Diary", 2) == [("diary", ["Asha"]), ("diary", ["Ravi"])], "two diaries with two names: each once")
+check(txt([{"product_name": "Asha", "quantity": "2"}], "Name Diary", 2) == [("diary", ["Asha"])] * 2 and txt([{"product_name": "Front: A | Back: B"}], "Metal Keychain") == [("metal", ["A     B"])],
+      "one name for two; a keychain's two sides stay together")
+print("Two-sided pieces: a pack of keychains, each with its own front and back")
+FB = " | ".join(f"Front: SP Living / 9000000000, Back: {f}" for f in ("Ground Floor", "1st Floor", "2nd Floor"))
+got = txt([{"product_name": FB}], "Catchy Customized Keychain Metal pack of 5")
+check(got == [("metal", [f"SP Living 9000000000     {f}"]) for f in ("Ground Floor", "1st Floor", "2nd Floor")], "a line per keychain: front, then back", got)
+check(txt([{"product_name": "Front: Asha, Back: Ravi"}], "Metal Keychain") == txt([{"product_name": "Front - Asha | Back - Ravi", "quantity": "2"}], "Metal Keychain", 1)[:1]
+      == txt([{"product_name": "Asha (one side) | Ravi (other side)"}], "Metal Keychain") == [("metal", ["Asha     Ravi"])], "one keychain with two sides, however it was written")
+check(txt([{"product_name": "Asha | Ravi"}], "Metal Keychain pack of 2") == [("metal", ["Asha"]), ("metal", ["Ravi"])], "two keychains with a name each")
+check(server.name_parts("Front: Asha, Back: Ravi") == ["Front: Asha, Back: Ravi"] and len(server.name_parts(FB)) == 3, "a comma between two sides doesn't make two pieces")
+box = [x for x in server.order_stamp({"product_name": FB, "quantity": "3"})[1]]
+check(box[0] == "1. Front: SP Living / 9000000000, Back: Ground Floor" and box[2].startswith("3. ") and "2nd Floor" in box[2], "the label's box has a line for each", box)
+box = server.order_stamp({"product_name": "Asha | Ravi", "charm": "11 (Camera) | -"})[1]
+check(box[0] == "1. Asha  ·  11 (Camera)" and box[1] == "2. Ravi", "with its own charm", box)
+
+lines = server.combo_stamp([{"product_name": "Asha", "notes": "Item: Keychain; Item: Passport cover"}])[1]
+check(lines[0] == "Keychain + Passport cover: Asha", "the label's box names both items", lines)
+
 try:
     with TestClient(server.app) as c:
         tok = c.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]
@@ -176,6 +217,26 @@ try:
         kept = says("Prem: 9 | Sailee: 1")
         check(kept.split(" | ")[3] == "14 (Pirate skull)" and kept.split(" | ")[4] == "1 (Aeroplane)", "a change to an out-of-stock charm keeps the old one; the other change is saved", kept)
         check(len(SENT) == n + 1 and "for: Prem." in SENT[-1], "one reply, asking for Prem's", SENT[-1])
+
+        print("'Passport cover is also there' after a combo is saved")
+        for item, charm in (("Wallet", "4 (Crown)"), ("Keychain", "")):
+            c.post("/api/orders", headers=H(tok), json={"order_id": "357000000000000301", "product_name": "Asha", "charm": charm, "notes": f"Item: {item}", "colour": "Tan",
+                                                        "channel": "Shop", "customer_phone": "919000000013", "source": "whatsapp"})
+
+        def combo(understood):
+            rows = asyncio.run(sql("SELECT * FROM orders WHERE order_id='357000000000000301' ORDER BY created_at"))
+            TURNS.append((understood, "collect", ""))
+            c.portal.call(server.follow_up, {"logical_id": "Shop"}, "919000000013", rows[-1], "Passport cover is also there", [], "English")
+            return {r["notes"]: (r["product_name"], r["charm"], r["quantity"]) for r in asyncio.run(sql("SELECT * FROM orders WHERE order_id='357000000000000301'"))}
+
+        rows = combo({"notes": "Item: Keychain; Item: Passport cover"})
+        check(rows == {"Item: Wallet": ("Asha", "4 (Crown)", ""), "Item: Keychain": ("Asha", "", ""), "Item: Passport cover": ("Asha", "4 (Crown)", "")},
+              "the passport cover gets its own row with the name and charm", rows)
+        check("Passport cover: Asha, charm 4 (Crown)" in SENT[-1], "and the customer is told", SENT[-1])
+        rows = combo({"quantity": "3"})
+        check(all(r[2] == "" for r in rows.values()) and len(rows) == 3, "'3 items' isn't 3 of one item", rows)
+        rows = combo({"notes": "Item: Passport cover; gift wrap"})
+        check(len(rows) == 3 and any("gift wrap" in n and n.count("Item:") == 1 for n in rows), "an item already there isn't added again; other notes are kept", rows)
 
         print("The setting")
         bot = c.get("/api/settings", headers=H(tok)).json()["bot"]

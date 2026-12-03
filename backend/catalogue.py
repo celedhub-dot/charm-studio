@@ -28,7 +28,7 @@ LOGO_OK = {"metal keychain", "keychain", "leather keychain"}
 COLOUR_CHANGE_OK = {"wallet", "purse", "clutch", "passport cover"}
 
 _RX = [
-    ("passport cover", r"passport"),
+    ("passport cover", r"pas+\s*por+t"),  # listings also spell it "Passporrt", "Pasport"
     ("clutch", r"clutch"),
     ("purse", r"\bpurse\b|(?:ladies|women'?s?|womens)\b[^|]{0,30}\bwallet|wallet for (?:ladies|women)"),
     ("wallet", r"wallet"),

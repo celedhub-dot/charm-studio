@@ -414,22 +414,40 @@ const splitList = (v) => (v || "").split(/\s*[|\n]\s*/).map((x) => x.trim());
 
 /** A bulk order (several names under one Order ID): one line per piece with its own name and charm, in label order.
  *  Saved as "A | B" and "11 (Camera) | 44 (Bow)". Returns null when the order isn't one. */
+const SIDES = /^\s*front\s*(?:side)?\s*[:-]\s*(.*?)\s*[,;]\s*back\s*(?:side)?\s*[:-]\s*(.*?)\s*$/i; // "Front: A, Back: B"
 function bulkPieces(form) {
   const names = splitList(form.product_name);
-  if (names.length < 2 || names.some((n) => COMBO_LABEL.test(n))) return null;
+  const sided = names.some((n) => SIDES.test(n));
+  if ((names.length < 2 && !sided) || names.some((n) => COMBO_LABEL.test(n))) return null;
+  if (sided && !form.charm) return { names, charms: null, sides: names.map((n) => (n.match(SIDES) || [n, n, ""]).slice(1, 3)) };
   const charms = splitList(form.charm);
   if (charms.length !== names.length && form.charm) return { names, charms: null }; // one charm for all pieces
   return { names, charms: names.map((_, i) => (charms[i] === "-" ? "" : charms[i] || "")) };
 }
 
 function BulkPieces({ id, pieces, onChange }) {
-  const { names, charms } = pieces;
+  const { names, charms, sides } = pieces;
   const put = (n, c) => onChange({ product_name: n.join(" | "), ...(c && { charm: c.some((x) => x.trim()) ? c.map((x) => x || "-").join(" | ") : "" }) });
   const set = (list, i, v) => list.map((x, k) => (k === i ? v.replace(/[|\n]/g, " ") : x));
   return (
     <div className="space-y-1" data-testid={`order-pieces-${id}`}>
       <Label className="text-[10px]">Pieces ({names.length}): label 1 gets the first line, label 2 the second…</Label>
-      {names.map((name, i) => (
+      {sides && <p className="text-[11px] text-muted">Front and back of each piece. Use " / " for a new line on one side.</p>}
+      {sides && sides.map((two, i) => (
+        // eslint-disable-next-line react/no-array-index-key
+        <div key={i} className="flex items-center gap-1">
+          <span className="w-5 shrink-0 text-right text-[11px] tabular-nums text-muted">{i + 1}</span>
+          {["Front", "Back"].map((side, k) => (
+            <Input key={side} aria-label={`${side} of piece ${i + 1}`} placeholder={side} value={two[k]} title={two[k]}
+              onChange={(e) => {
+                const next = sides.map((x, at) => (at === i ? x.map((y, q) => (q === k ? e.target.value.replace(/[|\n]/g, " ") : y)) : x));
+                onChange({ product_name: next.map(([f, b]) => `Front: ${f}, Back: ${b}`).join(" | ") });
+              }}
+              className="h-8 min-w-0 flex-1 text-sm" data-testid={`piece-${side.toLowerCase()}-${id}-${i + 1}`} />
+          ))}
+        </div>
+      ))}
+      {!sides && names.map((name, i) => (
         // eslint-disable-next-line react/no-array-index-key
         <div key={i} className="flex items-center gap-1">
           <span className="w-5 shrink-0 text-right text-[11px] tabular-nums text-muted">{i + 1}</span>
@@ -531,7 +549,7 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
         ["quantity", "Quantity", ""],
         ["notes", "Notes", ""],
         ["buyer_name", "Customer name (on the order)", ""],
-      ].filter(([k]) => !(pieces?.charms && k === "charm" && !order.extra_charms)).map(([k, l, cls]) => (
+      ].filter(([k]) => !((pieces?.charms || pieces?.sides) && k === "charm" && !order.extra_charms)).map(([k, l, cls]) => (
         k === "product_name" && pieces ? (
           <BulkPieces key={k} id={order.id} pieces={pieces} onChange={(v) => setForm({ ...form, ...v })} />
         ) :
