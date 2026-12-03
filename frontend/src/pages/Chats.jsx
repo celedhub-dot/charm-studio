@@ -105,9 +105,26 @@ const CHATS_STEP = 60; // chats loaded at a time
 const CHATS_MAX = 1000; // the server's limit
 
 /* ---------- Conversation list ---------- */
+// Sits at the end of the list and asks for more chats just before you scroll to it.
+function LoadMore({ onMore }) {
+  const ref = useRef(null);
+  const more = useRef(onMore);
+  more.current = onMore;
+  useEffect(() => {
+    const el = ref.current;
+    const seen = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && more.current(), {
+      root: el.closest("[data-testid=chats-list]"),
+      rootMargin: "0px 0px 800px 0px",
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
+  return <div ref={ref} className="h-px" data-testid="chats-load-more" />;
+}
+
 function ConversationList({
   items, loading, selected, onSelect, query, setQuery, numbers, number, setNumber,
-  archivedView, setArchivedView, archivedInfo, onChatChanged, onChatDeleted, limit, onMore, unreadOnly, setUnreadOnly,
+  archivedView, setArchivedView, archivedInfo, onChatChanged, onChatDeleted, limit, onMore, onTop, loadingMore, unreadOnly, setUnreadOnly,
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -149,7 +166,7 @@ function ConversationList({
           ))}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto" data-testid="chats-list">
+      <div className="min-h-0 flex-1 overflow-y-auto" data-testid="chats-list" onScroll={(e) => e.currentTarget.scrollTop <= 0 && onTop()}>
         {archivedView ? (
           <button
             type="button"
@@ -255,12 +272,14 @@ function ConversationList({
             );
           })
         )}
-        {items.length >= limit && limit < CHATS_MAX && (
-          <div className="border-t border-line p-3 text-center">
-            <Button size="sm" variant="outline" onClick={onMore} data-testid="chats-show-more">
-              Show older chats
-            </Button>
+        {items.length >= limit && limit < CHATS_MAX && <LoadMore key={limit} onMore={onMore} />}
+        {items.length > 0 && items.length < limit && loadingMore && (
+          <div className="flex justify-center py-4 text-muted" data-testid="chats-loading-more">
+            <Spinner />
           </div>
+        )}
+        {items.length >= CHATS_MAX && (
+          <p className="p-4 text-center text-xs text-muted">Showing the newest {CHATS_MAX.toLocaleString()} chats. Search to find older ones.</p>
         )}
       </div>
     </div>
@@ -1178,6 +1197,7 @@ export default function Chats() {
   const [archivedInfo, setArchivedInfo] = useState({ archived: 0, archived_unread: 0 });
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [limit, setLimit] = useState(CHATS_STEP);
+  const [loadingMore, setLoadingMore] = useState(false);
   useEffect(() => setLimit(CHATS_STEP), [query, number, archivedView, unreadOnly]);
   const sel = useMemo(() => (params.get("phone") && params.get("number") ? { label: params.get("number"), phone: params.get("phone") } : null), [params]);
 
@@ -1196,6 +1216,7 @@ export default function Chats() {
         return at < 0 ? list : [...list.slice(0, at), { ...old[at], unread: 0, team_unread: 0 }, ...list.slice(at)];
       });
       setArchivedInfo(counts);
+      setLoadingMore(false);
     } catch (e) {
       /* keep the last list while polling */
     } finally {
@@ -1205,12 +1226,12 @@ export default function Chats() {
 
   useEffect(() => {
     const t = setTimeout(load, 250);
-    const i = setInterval(load, 5000);
+    const i = setInterval(load, limit > 300 ? 15000 : 5000); // a long list is heavy to fetch: refresh it less often
     return () => {
       clearTimeout(t);
       clearInterval(i);
     };
-  }, [load]);
+  }, [load, limit]);
 
   useEffect(() => {
     chatNumbers()
@@ -1276,7 +1297,12 @@ export default function Chats() {
                 setUnreadOnly(v);
               }}
               limit={limit}
-              onMore={() => setLimit((n) => Math.min(CHATS_MAX, n + 2 * CHATS_STEP))}
+              loadingMore={loadingMore}
+              onMore={() => {
+                setLoadingMore(true);
+                setLimit((n) => Math.min(CHATS_MAX, n + 2 * CHATS_STEP));
+              }}
+              onTop={() => setLimit(CHATS_STEP)} // back at the top: refresh only the newest chats again
             />
           </div>
         </div>
