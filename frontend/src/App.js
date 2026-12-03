@@ -15,25 +15,29 @@ import Login from "./pages/Login";
 import AccountSetup from "./pages/AccountSetup";
 import ResetPassword from "./pages/ResetPassword";
 import { Spinner } from "./components/ui/primitives";
+import { Button } from "./components/ui/button";
 import { getMe, getSettings } from "./lib/api";
 import { getToken, signalLogout, LOGOUT_EVENT } from "./lib/auth";
 import { SessionContext } from "./lib/session";
+import { withWakeUp } from "./lib/wake";
 
-// state: "checking" (verifying a saved token) | "out" | "setup" | "password" | "in"
+// state: "checking" (verifying a saved token) | "unreachable" (no answer; the login is kept) | "out" | "setup" | "password" | "in"
 function useAuth() {
   const [state, setState] = useState(() => (getToken() ? "checking" : "out"));
   const [me, setMe] = useState(null);
   const [notice, setNotice] = useState("");
+  const [waking, setWaking] = useState(false);
 
   const loadMe = useCallback(async () => {
     try {
-      const data = await getMe();
+      const data = await withWakeUp(getMe, setWaking);
       setMe(data);
       setState(data.scope === "full" ? "in" : data.scope);
     } catch (err) {
       // 401 is handled by the axios interceptor (fires LOGOUT_EVENT).
       if (err?.response?.status === 503) setNotice(err.response.data?.detail || "Login is not set up on the server.");
-      else if (!err?.response) setNotice("Can't reach the server right now.");
+      // No answer: keep the saved login. A page that is already open stays open.
+      if (!err?.response) return setState((prev) => (prev === "in" ? prev : "unreachable"));
       setState("out");
     }
   }, []);
@@ -69,12 +73,12 @@ function useAuth() {
     signalLogout();
   }, []);
 
-  return { state, me, notice, loadMe, loggedIn, logout };
+  return { state, me, notice, waking, loadMe, loggedIn, logout };
 }
 
 function AppRoutes() {
   const location = useLocation();
-  const { state, me, notice, loadMe, loggedIn, logout } = useAuth();
+  const { state, me, notice, waking, loadMe, loggedIn, logout } = useAuth();
   const [settings, setSettings] = useState(null);
 
   useEffect(() => {
@@ -89,8 +93,21 @@ function AppRoutes() {
 
   if (state === "checking") {
     return (
-      <div className="grid min-h-screen place-items-center bg-cream text-forest">
-        <Spinner className="h-6 w-6" />
+      <div className="grid min-h-screen place-items-center bg-cream px-6 text-forest">
+        <div className="flex flex-col items-center gap-3 text-center" role="status">
+          <Spinner className="h-6 w-6" />
+          {waking && <p className="text-sm text-muted" data-testid="waking-message">Waking up the server… this can take up to a minute.</p>}
+        </div>
+      </div>
+    );
+  }
+  if (state === "unreachable") {
+    return (
+      <div className="grid min-h-screen place-items-center bg-cream px-6">
+        <div className="flex flex-col items-center gap-4 text-center" data-testid="unreachable">
+          <p className="text-sm text-muted">Can't reach the server. Check your internet connection and try again.</p>
+          <Button onClick={loggedIn} data-testid="retry-server-btn">Try again</Button>
+        </div>
       </div>
     );
   }

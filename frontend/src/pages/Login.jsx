@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
 import { SignIn, EnvelopeSimple, ArrowLeft, PaperPlaneTilt } from "@phosphor-icons/react";
 import { login, getAuthConfig, forgotPassword, errorMessage } from "../lib/api";
+import { withWakeUp } from "../lib/wake";
 import { Input, Label, Spinner } from "../components/ui/primitives";
 import { Button } from "../components/ui/button";
 import PasswordInput from "../components/PasswordInput";
 import AuthShell, { FormError, Notice } from "../components/AuthShell";
 
-const unreachable = "Can't reach the server. It may be waking up; wait a few seconds and try again.";
+const unreachable = "Can't reach the server. Check your internet connection and try again.";
+const wakingUp = "Waking up the server… this can take up to a minute. No need to click again.";
 
 export default function Login({ onLoggedIn, notice }) {
   const [config, setConfig] = useState(null);
@@ -16,9 +18,10 @@ export default function Login({ onLoggedIn, notice }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sentMessage, setSentMessage] = useState("");
+  const [waking, setWaking] = useState(false);
 
   useEffect(() => {
-    getAuthConfig()
+    withWakeUp(getAuthConfig, setWaking)
       .then(setConfig)
       .catch(() => setConfig({ setup_required: false, password_reset_email: false, problem: null, unreachable: true }));
   }, []);
@@ -32,7 +35,7 @@ export default function Login({ onLoggedIn, notice }) {
     setBusy(true);
     setError("");
     try {
-      const res = await login(email.trim(), password);
+      const res = await withWakeUp(() => login(email.trim(), password), setWaking);
       onLoggedIn(res.scope);
     } catch (err) {
       setError(err?.response ? errorMessage(err) : unreachable);
@@ -47,7 +50,7 @@ export default function Login({ onLoggedIn, notice }) {
     setBusy(true);
     setError("");
     try {
-      const res = await forgotPassword(email.trim());
+      const res = await withWakeUp(() => forgotPassword(email.trim()), setWaking);
       setSentMessage(res.message);
       setMode("sent");
     } catch (err) {
@@ -67,6 +70,7 @@ export default function Login({ onLoggedIn, notice }) {
           </div>
         ) : config?.password_reset_email ? (
           <form onSubmit={sendReset} data-testid="forgot-form">
+            <Notice>{waking ? wakingUp : ""}</Notice>
             <div className="space-y-1.5">
               <Label htmlFor="forgot-email">Your account email</Label>
               <div className="relative">
@@ -98,7 +102,7 @@ export default function Login({ onLoggedIn, notice }) {
   return (
     <AuthShell subtitle={firstTime ? "Welcome! Let's set up your account." : "Log in to manage your orders and labels."}>
       <form onSubmit={submit} data-testid="login-form">
-        <Notice testId="login-notice">{notice || config?.problem || (config?.unreachable ? unreachable : "")}</Notice>
+        <Notice testId="login-notice">{waking ? wakingUp : notice || config?.problem || (config?.unreachable && !error ? unreachable : "")}</Notice>
         {firstTime && (
           <Notice tone="success" testId="first-time-hint">
             First time? Enter the <span className="font-mono">ADMIN_PASSWORD</span> you set on the server. Next you'll choose your name, email and a new password.
