@@ -283,6 +283,33 @@ async def check_language_switch():
 asyncio.run(check_language_switch())
 print("ALL OK (reply language follows the customer when they switch)")
 
+
+async def check_language_request():
+    L = server.language_request
+    hin, dev = [{"direction": "in", "body": "Hii"}], [{"direction": "in", "body": "एक काला कलर में बनाना है"}]
+    assert L("Hindi me send kero", hin) == "Roman Hinglish" and L("Hindi me send kero", dev) == "Hindi (Devanagari)"
+    assert L("English please", hin) == L("please reply in english", hin) == "English" and L("हिंदी में भेजो", hin) == "Hindi (Devanagari)"
+    assert not any(L(t, hin) for t in ("Hindi", "Rahul", "Hindi me name likhna hai Ramesh", "English font me Rahul likhna", "My name is English"))
+    # the AI thinks before it answers: the language question has room for that (128 tokens cut its answer off)
+    db = AsyncMock()
+    db.fetch.return_value = [{"body": "Hii"}, {"body": "Passport cover 1 aayga ya 2"}]
+    db.fetchval.return_value = "English"
+    model = AsyncMock(return_value='{"language":"Roman Hinglish"}')
+    with patch.object(server, "db", return_value=db), patch.object(server, "ai_ready", return_value=True), patch.object(server, "claude_text", model):
+        assert await real_chat_language("desk", "customer", "Passport cover 1 aayga ya 2") == "Roman Hinglish"
+    assert model.await_args.kwargs["max_tokens"] >= 1000
+    # "Hindi me send kero" right after the bot's question: the question again in Hindi, never saved as the charm
+    server._reply_translations.clear()
+    with patch.object(server, "chat_language", AsyncMock(return_value="English")), \
+            patch.object(server, "claude_text", AsyncMock(return_value='["Aapko kaunsa charm chahiye?"]')):
+        messages, fields, orders = await run(["Hindi me send kero"], [{"direction": "out", "source": "bot", "body": "Which charm would you like?"}])
+    assert messages == ["Aapko kaunsa charm chahiye?"], messages
+    assert not fields.get("charm") and not any(o.get("charm") for o in orders), (fields, orders)
+
+
+asyncio.run(check_language_request())
+print("ALL OK (an asked-for language switches at once and is never an order detail)")
+
 async def check_ack_and_translation():
     with patch.object(server, "chat_language", AsyncMock(return_value="")) as language:
         messages, fields, orders = await run(["Okay", "OK, thanks! 👍", "🙏"])

@@ -38,6 +38,8 @@ import {
   sendInboxMedia,
   readOrdersAgain,
   deleteChat,
+  deleteChats,
+  deleteMessages,
   getUnread,
   updateOrder,
   deleteOrder,
@@ -50,7 +52,7 @@ import {
   errorMessage,
 } from "../lib/api";
 import { Input, Label, Textarea, Badge, Spinner } from "../components/ui/primitives";
-import { SimpleSelect } from "../components/ui/overlays";
+import { SimpleSelect, ConfirmDialog } from "../components/ui/overlays";
 import { Button } from "../components/ui/button";
 import { EmptyState, SourceBadge } from "../components/common";
 import { cn, timeAgo } from "../lib/utils";
@@ -104,6 +106,41 @@ function hoursLeft(iso) {
 const CHATS_STEP = 60; // chats loaded at a time
 const CHATS_MAX = 1000; // the server's limit
 
+/** The tick circle shown on chats and messages while choosing several to delete. */
+function Tick({ on }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "grid h-5 w-5 shrink-0 place-items-center rounded-full border-2 transition-colors",
+        on ? "border-[#1DAA61] bg-[#1DAA61] text-white" : "border-[#8696A0] bg-white"
+      )}
+    >
+      {on && <Check size={12} weight="bold" />}
+    </span>
+  );
+}
+
+/** The bar at the top of the list or bottom of a chat while choosing: "3 selected · Select all · Delete · Cancel". */
+function SelectBar({ count, total, onAll, onDelete, onCancel, testId, what }) {
+  return (
+    <div className="flex items-center gap-2 border-b border-line bg-[#F0F2F5] px-3 py-2 text-[13px]" data-testid={testId}>
+      <button type="button" onClick={onCancel} className="rounded p-1 text-[#54656F] hover:bg-black/5" aria-label="Stop selecting" title="Cancel">
+        <X size={18} />
+      </button>
+      <span className="flex-1 font-medium text-[#111b21]">{count} selected</span>
+      {onAll && total > 0 && (
+        <button type="button" onClick={onAll} className="rounded px-2 py-1 font-medium text-forest hover:bg-forest-50" data-testid={`${testId}-all`}>
+          {count === total ? "Select none" : `Select all ${total}`}
+        </button>
+      )}
+      <Button size="sm" variant="destructive" disabled={!count} onClick={onDelete} data-testid={`${testId}-delete`}>
+        <Trash size={15} /> Delete {what}
+      </Button>
+    </div>
+  );
+}
+
 /* ---------- Conversation list ---------- */
 // Sits at the end of the list and asks for more chats just before you scroll to it.
 function LoadMore({ onMore }) {
@@ -125,6 +162,7 @@ function LoadMore({ onMore }) {
 function ConversationList({
   items, loading, selected, onSelect, query, setQuery, numbers, number, setNumber,
   archivedView, setArchivedView, archivedInfo, onChatChanged, onChatDeleted, limit, onMore, onTop, loadingMore, unreadOnly, setUnreadOnly,
+  picked, onPick,
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -206,16 +244,22 @@ function ConversationList({
         ) : (
           items.map((c) => {
             const active = selected && selected.label === c.number_label && selected.phone === c.customer_phone;
+            const key = `${c.number_label}|${c.customer_phone}`;
+            const on = picked?.has(key);
+            const open = () => (picked ? onPick(c) : onSelect({ label: c.number_label, phone: c.customer_phone }));
             return (
               <div
-                key={`${c.number_label}|${c.customer_phone}`}
-                role="button"
+                key={key}
+                role={picked ? "checkbox" : "button"}
+                aria-checked={picked ? !!on : undefined}
                 tabIndex={0}
                 data-testid={`chat-item-${c.customer_phone}`}
-                onClick={() => onSelect({ label: c.number_label, phone: c.customer_phone })}
-                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && onSelect({ label: c.number_label, phone: c.customer_phone })}
-                className={cn("group flex w-full cursor-pointer items-center gap-3 pl-3 text-left transition-colors", active ? "bg-[#F0F2F5]" : "hover:bg-[#F5F6F6]")}
+                onClick={open}
+                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && e.target === e.currentTarget && open()}
+                className={cn("group flex w-full cursor-pointer items-center gap-3 pl-3 text-left transition-colors",
+                  on ? "bg-[#E7F8EE]" : active ? "bg-[#F0F2F5]" : "hover:bg-[#F5F6F6]")}
               >
+                {picked && <Tick on={on} />}
                 <Avatar name={c.name} phone={c.customer_phone} size={46} />
                 <div className="min-w-0 flex-1 border-b border-[#E9EDEF] py-3 pr-3">
                   <div className="flex items-center justify-between gap-2">
@@ -252,12 +296,14 @@ function ConversationList({
                         {c.unread}
                       </span>
                     )}
-                    <ChatMenu
-                      chat={c}
-                      onChanged={onChatChanged}
-                      onDeleted={() => onChatDeleted(c)}
-                      onMarkedUnread={active ? () => onSelect(null) : undefined}
-                    />
+                    {!picked && (
+                      <ChatMenu
+                        chat={c}
+                        onChanged={onChatChanged}
+                        onDeleted={() => onChatDeleted(c)}
+                        onMarkedUnread={active ? () => onSelect(null) : undefined}
+                      />
+                    )}
                   </div>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {numbers.length > 1 && <Badge variant="outline">{c.number_label}</Badge>}
@@ -312,7 +358,7 @@ const sameGroup = (a, b) =>
   fmtDay(a.created_at) === fmtDay(b.created_at) &&
   new Date(b.created_at) - new Date(a.created_at) < 5 * 60 * 1000;
 
-function MessageList({ messages, namePrefix, contactName }) {
+function MessageList({ messages, namePrefix, contactName, picked, onPick }) {
   const endRef = useRef(null);
   const [viewing, setViewing] = useState(null); // message id open in the picture viewer
   const lastId = messages.length ? messages[messages.length - 1].id : null;
@@ -337,7 +383,16 @@ function MessageList({ messages, namePrefix, contactName }) {
                 <span className="rounded-lg bg-white px-3 py-1 text-[12.5px] text-[#54656F] shadow-[0_1px_0.5px_rgba(11,20,26,0.13)]">{dayLabel(m.created_at)}</span>
               </div>
             )}
-            <div className={cn("flex", out ? "justify-end pr-2" : "justify-start pl-2")} data-testid={`msg-${m.id}`}>
+            <div
+              className={cn("flex items-center gap-2", out ? "justify-end pr-2" : "justify-start pl-2", picked && "-mx-2 cursor-pointer rounded px-2 py-0.5",
+                picked?.has(m.id) && "bg-[#1DAA61]/15")}
+              data-testid={`msg-${m.id}`}
+              role={picked ? "checkbox" : undefined}
+              aria-checked={picked ? picked.has(m.id) : undefined}
+              // while choosing, a tap anywhere on the message ticks it (never opens a photo or a link)
+              onClickCapture={picked ? (e) => { e.preventDefault(); e.stopPropagation(); onPick(m.id); } : undefined}
+            >
+              {picked && <span className={out ? "mr-auto" : ""}><Tick on={picked.has(m.id)} /></span>}
               <div
                 className={cn(
                   "bubble max-w-[85%] sm:max-w-[65%]",
@@ -847,6 +902,8 @@ function Thread({ sel, onBack, onSent, onDeleted }) {
   const [pausing, setPausing] = useState(false);
   const [panel, setPanel] = useState(null); // null (orders on wide screens) | "orders" | "info"
   const [tplFor, setTplFor] = useState(null); // { order, confirmation } while the template dialog is open
+  const [pickedMsgs, setPickedMsgs] = useState(null); // null, or a Set of message ids while choosing (owner only)
+  const [askDeleteMsgs, setAskDeleteMsgs] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -875,6 +932,23 @@ function Thread({ sel, onBack, onSent, onDeleted }) {
     return <EmptyState icon={ChatsTeardrop} title="Chat not found" text="This customer hasn't messaged that number yet." />;
 
   const { contact, messages, number } = thread;
+  const owner = me?.role !== "employee";
+  const pickMsg = (id) => setPickedMsgs((old) => {
+    const next = new Set(old);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
+  const deletePickedMsgs = async () => {
+    try {
+      const r = await deleteMessages(sel.label, sel.phone, [...pickedMsgs]);
+      toast.success(`${r.deleted} message${r.deleted === 1 ? "" : "s"} deleted. Orders were kept.`);
+      setPickedMsgs(null);
+      await load();
+      onSent(); // the Chats list shows the newest message that's left
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't delete these messages"));
+    }
+  };
   const left = hoursLeft(contact.window_closes_at);
   const lateReply = !contact.window_open && !!number.late_reply; // typed replies go out as the late-reply template
   const group = contact.customer_phone?.startsWith("g-");
@@ -1009,6 +1083,18 @@ function Thread({ sel, onBack, onSent, onDeleted }) {
               <span className="absolute right-0.5 top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-forest px-1 text-[9px] font-bold text-white">{thread.orders.length}</span>
             )}
           </button>}
+          {owner && messages.length > 0 && (
+            <button
+              type="button"
+              className={cn("rounded-full p-2 text-[#54656F] hover:bg-black/5", pickedMsgs && "bg-black/5")}
+              onClick={() => setPickedMsgs((p) => (p ? null : new Set()))}
+              title="Select messages to delete"
+              aria-label="Select messages"
+              data-testid="select-messages-btn"
+            >
+              <Checks size={21} />
+            </button>
+          )}
           <button
             type="button"
             className={cn("rounded-full p-2 text-[#54656F] hover:bg-black/5", panel === "info" && "bg-black/5")}
@@ -1022,10 +1108,30 @@ function Thread({ sel, onBack, onSent, onDeleted }) {
         </div>
 
         <div className="chat-wallpaper min-h-0 flex-1 overflow-y-auto">
-          <MessageList messages={messages} namePrefix={thread.orders[0]?.order_id || ""} contactName={contact.name || fmtPhone(contact.customer_phone)} />
+          <MessageList messages={messages} namePrefix={thread.orders[0]?.order_id || ""} contactName={contact.name || fmtPhone(contact.customer_phone)}
+            picked={pickedMsgs} onPick={pickMsg} />
         </div>
 
-        {group ? (
+        <ConfirmDialog
+          open={askDeleteMsgs}
+          onOpenChange={setAskDeleteMsgs}
+          testId="delete-messages"
+          title={`Delete ${pickedMsgs?.size || 0} message${pickedMsgs?.size === 1 ? "" : "s"}?`}
+          description="They will be removed from Custom Label and the database for everyone on the team, with their photos and files. This can't be undone. Saved orders are kept, and the customer's own WhatsApp is not affected."
+          confirmLabel="Delete forever"
+          onConfirm={deletePickedMsgs}
+        />
+        {pickedMsgs ? (
+          <SelectBar
+            testId="messages-select-bar"
+            what={pickedMsgs.size === 1 ? "message" : "messages"}
+            count={pickedMsgs.size}
+            total={messages.length}
+            onAll={() => setPickedMsgs(pickedMsgs.size === messages.length ? new Set() : new Set(messages.map((m) => m.id)))}
+            onDelete={() => setAskDeleteMsgs(true)}
+            onCancel={() => setPickedMsgs(null)}
+          />
+        ) : group ? (
           <TeamComposer
             contact={contact}
             canPost={me?.role !== "employee" || (me.permissions || []).includes("team")}
@@ -1276,19 +1382,72 @@ export default function Chats() {
     load();
   };
 
+  // Owner only: choose several chats and delete them together
+  const { me } = useSession();
+  const owner = me?.role !== "employee";
+  const [picked, setPicked] = useState(null); // null, or a Set of "number|phone" while choosing
+  const [askDelete, setAskDelete] = useState(false);
+  const keyOf = (c) => `${c.number_label}|${c.customer_phone}`;
+  const pick = (c) => setPicked((old) => {
+    const next = new Set(old);
+    next.has(keyOf(c)) ? next.delete(keyOf(c)) : next.add(keyOf(c));
+    return next;
+  });
+  const deletePicked = async () => {
+    const chats = items.filter((c) => picked.has(keyOf(c))).map((c) => ({ label: c.number_label, phone: c.customer_phone }));
+    try {
+      const r = await deleteChats(chats);
+      toast.success(`${r.deleted} chat${r.deleted === 1 ? "" : "s"} deleted (${r.messages} message${r.messages === 1 ? "" : "s"}). Orders were kept.`);
+      setItems((list) => list.filter((c) => !picked.has(keyOf(c))));
+      if (sel && picked.has(`${sel.label}|${sel.phone}`)) select(null);
+      setPicked(null);
+      load();
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't delete these chats"));
+    }
+  };
+
   return (
     <div className="-mx-4 -my-6 sm:-mx-6 lg:-mx-10 lg:-my-10">
       <div className="flex h-[calc(100vh-57px)] min-h-[480px] overflow-hidden border-line bg-white lg:h-screen">
         <div className={cn("w-full shrink-0 border-r border-line lg:w-80", sel ? "hidden lg:block" : "block")}>
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
             <h1 className="font-heading text-lg font-extrabold">Chats</h1>
-            {numbers.every((n) => n.history) && (
-              <Link to="/settings?tab=whatsapp" className="text-xs font-medium text-forest hover:underline">
-                Add a number
-              </Link>
-            )}
+            <div className="flex items-center gap-3">
+              {numbers.every((n) => n.history) && (
+                <Link to="/settings?tab=whatsapp" className="text-xs font-medium text-forest hover:underline">
+                  Add a number
+                </Link>
+              )}
+              {owner && !picked && items.length > 0 && (
+                <button type="button" onClick={() => setPicked(new Set())} className="text-xs font-medium text-forest hover:underline" data-testid="chats-select"
+                  title="Choose several chats to delete">
+                  Select
+                </button>
+              )}
+            </div>
           </div>
-          <div className="h-[calc(100%-53px)]">
+          {picked && (
+            <SelectBar
+              testId="chats-select-bar"
+              what={picked.size === 1 ? "chat" : "chats"}
+              count={picked.size}
+              total={items.length}
+              onAll={() => setPicked(picked.size === items.length ? new Set() : new Set(items.map(keyOf)))}
+              onDelete={() => setAskDelete(true)}
+              onCancel={() => setPicked(null)}
+            />
+          )}
+          <ConfirmDialog
+            open={askDelete}
+            onOpenChange={setAskDelete}
+            testId="delete-chats"
+            title={`Delete ${picked?.size || 0} chat${picked?.size === 1 ? "" : "s"} permanently?`}
+            description="All their messages, photos and files will be removed from Custom Label and the database for everyone on the team, and the chats disappear from your list. They cannot be recovered. Saved orders are kept, and the customers' own WhatsApp is not affected. If a customer messages again, a new chat starts."
+            confirmLabel="Delete forever"
+            onConfirm={deletePicked}
+          />
+          <div className={picked ? "h-[calc(100%-101px)]" : "h-[calc(100%-53px)]"}>
             <ConversationList
               items={items}
               loading={loading}
@@ -1321,6 +1480,8 @@ export default function Chats() {
                 setLimit((n) => Math.min(CHATS_MAX, n + 2 * CHATS_STEP));
               }}
               onTop={() => setLimit(CHATS_STEP)} // back at the top: refresh only the newest chats again
+              picked={picked}
+              onPick={pick}
             />
           </div>
         </div>

@@ -223,6 +223,27 @@ try:
         check(kept.split(" | ")[3] == "14 (Pirate skull)" and kept.split(" | ")[4] == "1 (Aeroplane)", "a change to an out-of-stock charm keeps the old one; the other change is saved", kept)
         check(len(SENT) == n + 1 and "for: Prem." in SENT[-1], "one reply, asking for Prem's", SENT[-1])
 
+        print("A bulk enquiry after a single order is saved")
+        one = c.post("/api/orders", headers=H(tok), json={"order_id": "357000000000000401", "product_name": "Cmde Test Singh", "colour": "Black", "quantity": "1",
+                                                           "channel": "Shop", "customer_phone": "919000000014", "source": "whatsapp"}).json()
+        chat = [{"direction": "in", "body": "I have bulk order"}, {"direction": "in", "body": "Cdr A Test\nCdr B Test"}, {"direction": "in", "body": "Total 27 piece hai..."}]
+
+        def later(text, understood, history):
+            row = asyncio.run(sql("SELECT * FROM orders WHERE id=$1", one["id"]))[0]
+            TURNS.append((understood, "collect", ""))
+            c.portal.call(server.follow_up, {"logical_id": "Shop"}, "919000000014", row, text, history, "English")
+            return asyncio.run(sql("SELECT colour, product_name, quantity FROM orders WHERE id=$1", one["id"]))[0]
+
+        n = len(SENT)
+        got = later("Mix colours kar dena diary ke", {"colour": "Mixed colours"}, chat)
+        check(dict(got) == {"colour": "Black", "product_name": "Cmde Test Singh", "quantity": "1"}, "the saved order keeps its colour", dict(got))
+        check(len(SENT) == n + 1 and "team will reply" in SENT[-1] and "357000000000000401 stays" in SENT[-1], "the customer is told the team answers the bulk order", SENT[-1:])
+        flag = asyncio.run(sql("SELECT inquiry_status, inquiry_reason FROM wa_contacts WHERE customer_phone='919000000014'"))
+        check(not flag or flag[0]["inquiry_reason"] == "additional_quantity", "and staff see it as a bulk enquiry", flag)
+        check(later("Is order ka colour Brown kar do", {"colour": "Brown"}, chat)["colour"] == "Brown", "a change that names their order still works")
+        check(later("Green", {"colour": "Green"}, [{"direction": "in", "body": "Which colours do you have?"}])["colour"] == "Green", "no bulk talk: changes work as before")
+        check("|" in says("Prem: 14 | Rehan: 29 | Christophoni: 37 | Neeraja: 11 | Aishwarya: 3 | Vrushalo: 44 | Sailee: 16"), "the 7-name bulk order itself can still be changed")
+
         print("'Passport cover is also there' after a combo is saved")
         for item, charm in (("Wallet", "4 (Crown)"), ("Keychain", "")):
             c.post("/api/orders", headers=H(tok), json={"order_id": "357000000000000301", "product_name": "Asha", "charm": charm, "notes": f"Item: {item}", "colour": "Tan",

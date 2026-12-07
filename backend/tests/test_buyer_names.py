@@ -149,6 +149,27 @@ try:
         csv = c.get("/api/orders/export.csv", headers=H(tok), params={"q": "ravi"}).content.decode("utf-8-sig")
         check("buyer_name" in csv and "Ravi Test" in csv, "CSV has the name")
 
+        print("Deleting several chats or messages (owner only)")
+        import employees
+        check("inbox_delete_chats" not in employees.ENDPOINTS and "inbox_delete_messages" not in employees.ENDPOINTS, "staff can't use them")
+        for i, (p, body, d) in enumerate((("919000000021", "hello one", "in"), ("919000000021", "reply one", "out"), ("919000000021", "last one", "in"),
+                                          ("919000000022", "hi two", "in"), ("919000000023", "hi three", "in"))):
+            asyncio.run(sql("INSERT INTO wa_messages (id, number_label, customer_phone, direction, kind, body, created_at) "
+                            "VALUES ($1,'Shop',$2,$3,'text',$4, now() - make_interval(mins => $5))", f"del{i}", p, d, body, 10 - i))
+            asyncio.run(sql("INSERT INTO wa_contacts (number_label, customer_phone, last_preview, unread) VALUES ('Shop',$1,$2,2) "
+                            "ON CONFLICT (number_label, customer_phone) DO UPDATE SET last_preview=EXCLUDED.last_preview", p, body))
+        mk(order_id="357000000000000221", product_name="KEEP ME", customer_phone="919000000022")
+        r = c.post("/api/inbox/messages/delete", headers=H(tok), json={"label": "Shop", "phone": "919000000021", "ids": ["del2", "del3"]}).json()
+        left = [x["id"] for x in asyncio.run(sql("SELECT id FROM wa_messages WHERE id LIKE 'del%' ORDER BY id"))]
+        check(r["deleted"] == 1 and left == ["del0", "del1", "del3", "del4"], "only that chat's chosen messages go (another chat's ID is ignored)", (r, left))
+        prev = asyncio.run(sql("SELECT last_preview, unread FROM wa_contacts WHERE customer_phone='919000000021'"))[0]
+        check(prev["last_preview"] == "You: reply one" and prev["unread"] == 1, "the Chats list shows the newest message that's left", dict(prev))
+        r = c.post("/api/inbox/conversations/delete", headers=H(tok), json={"chats": [{"label": "Shop", "phone": "919000000022"},
+                                                                                   {"label": "Shop", "phone": "919000000023"}, {"label": "Shop", "phone": "919999999999"}]}).json()
+        check(r == {"deleted": 2, "messages": 2}, "several chats deleted together; a chat that's already gone is skipped", r)
+        check(not asyncio.run(sql("SELECT 1 FROM wa_contacts WHERE customer_phone IN ('919000000022','919000000023')")), "they leave the Chats list")
+        check([o["product_name"] for o in c.get("/api/orders", headers=H(tok)).json() if o["customer_phone"] == "919000000022"] == ["KEEP ME"], "saved orders are kept")
+
         print("Imported chats without a connected number")
         asyncio.run(sql("INSERT INTO wa_contacts (number_label, customer_phone, name) VALUES ('Old Shop','919000000009','')"))
         check(c.get("/api/inbox/history-labels", headers=H(tok)).json() == ["Old Shop"], "its name is in the number filter")
