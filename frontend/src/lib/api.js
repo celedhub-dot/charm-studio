@@ -198,6 +198,10 @@ export const setChatState = (label, phone, state) => api.patch(threadPath(label,
 export const rereadImage = (id) => api.post(`/inbox/messages/${encodeURIComponent(id)}/reread`).then((r) => r.data);
 export const setBotPaused =(label, phone, paused) => api.post(`${threadPath(label, phone)}/bot-pause`, { paused }).then((r) => r.data);
 export const clearChat = (label, phone) => api.post(`${threadPath(label, phone)}/clear`).then((r) => r.data);
+// Owner only: what the bot could learn from chats (suggested answers, open questions, order corrections)
+export const getLearning = () => api.get("/bot-learning").then((r) => r.data);
+export const updateLearning = (id, patch) => api.patch(`/bot-learning/${encodeURIComponent(id)}`, patch).then((r) => r.data);
+export const scanLearning = (days = 7) => api.post("/bot-learning/scan", null, { params: { days }, timeout: 5 * 60 * 1000 }).then((r) => r.data);
 // Owner only: delete several chats ([{ label, phone }]) or chosen messages of one chat, from Custom Label only
 export const deleteChats = (chats) => api.post("/inbox/conversations/delete", { chats }).then((r) => r.data);
 export const deleteMessages = (label, phone, ids) => api.post("/inbox/messages/delete", { label, phone, ids }).then((r) => r.data);

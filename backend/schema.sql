@@ -281,3 +281,19 @@ ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_updated_at timestamptz;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_clarified boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS wa_contacts_inquiry_idx ON wa_contacts (inquiry_status, inquiry_updated_at DESC)
     WHERE inquiry_status IS NOT NULL;
+
+-- The bot learns from chats: staff answers and open questions found each night, and staff corrections to orders the
+-- bot saved. Nothing reaches the bot until the owner approves it (kind 'answer', status 'approved').
+CREATE TABLE IF NOT EXISTS bot_learning (
+    id          text PRIMARY KEY,
+    kind        text NOT NULL,                  -- 'answer' | 'question' | 'correction'
+    key         text NOT NULL UNIQUE,           -- the same suggestion found again updates its row
+    question    text NOT NULL DEFAULT '',
+    answer      text NOT NULL DEFAULT '',
+    example     text NOT NULL DEFAULT '',
+    times       integer NOT NULL DEFAULT 1,
+    status      text NOT NULL DEFAULT 'new',    -- 'new' | 'approved' | 'ignored' | 'done'
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    updated_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS bot_learning_list_idx ON bot_learning (kind, status, updated_at DESC);

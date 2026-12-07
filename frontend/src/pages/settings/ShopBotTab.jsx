@@ -6,6 +6,7 @@ import { useSession } from "../../lib/session";
 import { Input, Label, Textarea, Spinner } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/button";
 import SettingsCard from "./SettingsCard";
+import LearningCard from "./LearningCard";
 
 const BOT_FIELDS = [
   { key: "ask_order_id", label: "1. Greeting and Order ID question", help: "Sent when a customer first messages you, or types hi / start / restart." },
@@ -174,6 +175,7 @@ export default function ShopBotTab() {
     <div className="grid gap-6">
       <ShopCard />
       <BotCard />
+      <LearningCard />
     </div>
   );
 }

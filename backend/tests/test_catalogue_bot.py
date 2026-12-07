@@ -229,10 +229,15 @@ try:
         o = [x for x in c.get("/api/orders", headers=H(tok)).json() if x.get("customer_phone") == A]
         check(len(o) == 1 and o[0]["order_id"] == "357100000000000336" and o[0]["product_name"] == "Test Doctor Name" and not o[0]["charm"]
               and o[0]["source"] == "whatsapp", "the same order filled in with the name (no duplicate)", o)
-        ocr_before = len(ocr_calls)
         msg("a3", A, image="MEDIA-A2")
-        time.sleep(3)
-        check(len(ocr_calls) == ocr_before, "photo after the order is saved: not read")
+        end = time.time() + 15
+        while "MEDIA-A2" not in ocr_calls and time.time() < end:
+            time.sleep(0.5)
+        time.sleep(1)
+        o = [x for x in c.get("/api/orders", headers=H(tok)).json() if x.get("customer_phone") == A]
+        # Rule (30 Nov): every photo is read, also after an order is saved; one without another Order ID changes nothing
+        check("MEDIA-A2" in ocr_calls and len(o) == 1 and o[0]["product_name"] == "Test Doctor Name",
+              "photo after the order is saved: read, and the saved order stays as it is", o)
 
         print("OCR finds nothing -> AI vision")
         B = "919000000202"
