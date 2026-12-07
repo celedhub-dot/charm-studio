@@ -160,6 +160,28 @@ try:
         check(rr["order_id"] == "357000000000000110" and rr["saved"], "Read again works on its photos", rr)
         check(not th["number"]["exists"] and not th["number"]["can_send"], "readable, but nobody can reply from it")
 
+        print("Order numbers cut off in the screenshot (Meesho ORDER DETAILS page)")
+        CUT, FULL, P6, P7 = "361086168985", "361086168985123456", "919000000006", "919000000007"
+        READS.update({"mCut": page(CUT + "...", "Cut Customer"), "mShort": page("3614018...", "Short Customer"),
+                      "mCut7": page(FULL[:13] + "…", "Full First")})
+        for m, p in (("mCut", P6), ("mShort", P6), ("mCut7", P7)):
+            asyncio.run(sql("INSERT INTO wa_messages (id, number_label, customer_phone, direction, kind, body, media_id, ai_note, created_at) "
+                            "VALUES ($1,'Shop',$2,'in','image','',$1,'', now())", m, p))
+        mk(order_id=FULL, product_name="ENGRAVE SEVEN", customer_phone=P7)
+        cfg = server.WA_ALL[0]
+        for p in (P6, P7):
+            c.portal.call(server.read_new_screenshots, cfg, "Shop", p, server.now_utc() - server.timedelta(hours=1))
+        mine = lambda p: [(o["order_id"], o["buyer_name"], o["product_name"]) for o in c.get("/api/orders", headers=H(tok)).json() if o["customer_phone"] == p]  # noqa: E731
+        check(mine(P6) == [(CUT, "Cut Customer", "")], "10+ digits are saved as the order's ID; 7 digits aren't", mine(P6))
+        notes = {r["id"]: r["ai_note"] for r in asyncio.run(sql("SELECT id, ai_note FROM wa_messages WHERE id LIKE 'mCut%' OR id='mShort'"))}
+        check("cut off in the screenshot" in notes["mCut"] and "isn't readable" in notes["mShort"], "the chat says the number was cut off", notes)
+        check(mine(P7) == [(FULL, "Full First", "ENGRAVE SEVEN")], "a cut-off screenshot of an order already saved in full adds nothing new", mine(P7))
+        c.portal.call(server.save_extracted_order, "Shop", P6, {"order_id": FULL + "_1", "product_name": "Asha", "source": "whatsapp"})
+        check(mine(P6) == [(FULL + "_1", "Cut Customer", "Asha")], "the full number typed later completes that order (no second order)", mine(P6))
+        mk(order_id=CUT + "77", product_name="OTHER", customer_phone="919000000008")
+        c.portal.call(server.save_extracted_order, "Shop", "919000000008", {"order_id": "36108616898599", "source": "whatsapp"})
+        check(len(mine("919000000008")) == 2, "two different full numbers never merge, however many digits they share")
+
         print("Labels")
         d = mk(order_id="357000000000000104", product_name="ENGRAVE D", customer_phone="919000000005")
         doc = pymupdf.open()

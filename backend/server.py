@@ -2905,9 +2905,12 @@ def apply_product(fields: Dict[str, str], title: str, from_words: bool = False) 
 SCREENSHOT_SYSTEM = (
     "You look at one picture a customer sent to a shop on WhatsApp. Decide whether it is a screenshot of a "
     "Meesho or Flipkart order: an order details page, order list, order confirmation or invoice. "
+    "A Meesho page titled ORDER DETAILS with 'Order #...' near the top IS an order page, even when the number is cut off. "
     'Return ONLY JSON: {"order_page": true or false, "order_id": "", "product": "", "quantity": "", "customer_name": ""}. '
     "order_id: the order or sub-order ID exactly as printed (Meesho: a long number, sometimes ending _1; "
-    "Flipkart: OD followed by digits). Never a tracking/AWB number, phone number, pincode or amount. "
+    "Flipkart: OD followed by digits). If the app cuts the number off with '...', return only the digits you can "
+    "see followed by '...' (e.g. 361086168985...); never guess hidden digits. "
+    "Never a tracking/AWB number, phone number, pincode or amount. "
     "product: the product title as shown (it may be cut off). quantity: only if shown. "
     "customer_name: the person the parcel is delivered to, exactly as printed with the delivery or shipping address; "
     "empty if no address is visible. Never the seller, the delivery person or a name to print on the product. "
@@ -2926,6 +2929,7 @@ def without_buyer(text: str) -> str:
     return re.sub(r"(?m)^(\U0001F4F7[^\n]*?) \| Customer: [^|\n]*", r"\1", text or "")
 
 
+CUT_ID_DIGITS = 10  # Meesho's ORDER DETAILS page cuts the ID off ("Order #361086168985..."): fewer digits aren't saved
 OCR_URL = os.environ.get("OCR_URL", "").strip().rstrip("/")  # the free OCR service (its own Render web service)
 OCR_KEY = os.environ.get("OCR_KEY", "").strip()
 _OCR_ID = re.compile(r"(?:sub\s*order|order)\s*(?:id|no\.?|number)?\s*[#:.\-]?\s*(OD\s*\d{15,21}|\d{15,20}(?:\s*_\s*\d{1,2})?)", re.I)
@@ -3096,12 +3100,13 @@ async def read_screenshot(cfg: Dict[str, Any], media_id: str) -> Optional[Dict[s
     if not isinstance(got, dict) or got.get("order_page") is not True:
         return {"order_page": ""}
     raw_id = str(got.get("order_id") or "").strip()
-    ids = detect_ids(raw_id)
-    oid = ids[0] if ids else (raw_id if re.fullmatch(r"(?:OD)?\d{10,22}(?:_\d{1,2})?", raw_id, re.I) else "")
+    cut = re.fullmatch(r"#?\s*(?:OD)?\s*(\d{%d,17})\s*(?:\.{2,}|…)" % CUT_ID_DIGITS, raw_id, re.I)
+    ids = [] if cut else detect_ids(raw_id)
+    oid = cut.group(1) if cut else ids[0] if ids else (raw_id if re.fullmatch(r"(?:OD)?\d{10,22}(?:_\d{1,2})?", raw_id, re.I) else "")
     product = re.sub(r"\s+", " ", str(got.get("product") or "")).strip()[:200]
     product = re.sub(r"(?:\u20b9|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", "", product, flags=re.I).strip(" ,|-")  # never keep a price
     qty = str(got.get("quantity") or "").strip()
-    return {"order_page": "yes", "order_id": oid, "product": product,
+    return {"order_page": "yes", "order_id": oid, "product": product, "cut": "yes" if cut else "",
             "quantity": qty if re.fullmatch(r"\d{1,3}", qty) else "", "customer_name": clean_buyer_name(got.get("customer_name"))}
 
 
@@ -3113,7 +3118,8 @@ def screenshot_note(got: Optional[Dict[str, str]]) -> str:
         return "not an order screenshot"
     who = f" | Customer: {got['customer_name']}" if got.get("customer_name") else ""
     if got.get("order_id"):
-        return (f"{SCREENSHOT_NOTE}: Order ID {got['order_id']}" + who + (f" | Product: {got['product']}" if got.get("product") else "")
+        return (f"{SCREENSHOT_NOTE}: Order ID {got['order_id']}" + (" (cut off in the screenshot: first digits only, "
+                "the label gives the rest)" if got.get("cut") else "") + who + (f" | Product: {got['product']}" if got.get("product") else "")
                 + (f" | Quantity: {got['quantity']}" if got.get("quantity") else "")
                 + (" | read by free OCR" if got.get("via") == "ocr" else ""))
     return f"{SCREENSHOT_NOTE}: order page, but the Order ID isn't readable" + who + (f" | Product: {got['product']}" if got.get("product") else "")
@@ -4645,6 +4651,29 @@ def ai_ready() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY", "").strip())
 
 
+async def same_order_cut_off(label: str, customer: str, order_id: str):
+    """This customer's order whose ID is the other one cut off (Meesho's ORDER DETAILS page shows "Order #3610861689..."),
+    or None. Rule: every digit of the shorter ID (10 or more) starts the longer one, on the same number, within 60
+    days, and only one order fits. The full ID replaces the cut-off one; a cut-off one never replaces a full one."""
+    new = id_digits(re.sub(r"[_-]\d{1,2}$", "", clean_order_id(order_id)))
+    if len(new) < CUT_ID_DIGITS:
+        return None
+    rows = await db().fetch(
+        f"SELECT {ORDER_SELECT} FROM orders WHERE customer_phone=$1 AND channel=$2 AND order_id NOT LIKE 'wa-%' "
+        "AND created_at > now() - interval '60 days'", customer, label)
+    fits = []
+    for r in rows:
+        old = id_digits(re.sub(r"[_-]\d{1,2}$", "", r["order_id"] or ""))
+        if len(old) >= CUT_ID_DIGITS and old != new and (new.startswith(old) or old.startswith(new)):
+            fits.append((r, old))
+    if len(fits) != 1:
+        return None
+    r, old = fits[0]
+    if len(new) > len(old):
+        r = await db().fetchrow(f"UPDATE orders SET order_id=$2 WHERE id=$1 RETURNING {ORDER_SELECT}", r["id"], clean_order_id(order_id))
+    return r
+
+
 async def save_extracted_order(label: str, customer: str, row: Dict[str, str]) -> Optional[Dict[str, Any]]:
     """Create the order, or fill blank fields of an existing one with the same order ID (never overwrite)."""
     if not row.get("order_id"):
@@ -4658,6 +4687,8 @@ async def save_extracted_order(label: str, customer: str, row: Dict[str, str]) -
         norm_id(row["order_id"]),
         customer,
     )
+    if not existing and customer:
+        existing = await same_order_cut_off(label, customer, row["order_id"])
     if not existing:
         return await insert_order(
             {"source": "whatsapp", **row, "channel": label, "customer_phone": customer}
