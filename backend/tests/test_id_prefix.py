@@ -58,7 +58,8 @@ try:
     b = server.build_order
     check(b({"order_id": "Order#347600000000000304"})["order_id"] == "347600000000000304", "'Order#' removed")
     check(b({"order_id": "order id: 3476 0000 0000 0003 04"})["order_id"] == "347600000000000304", "'order id:' and spaces removed")
-    check(b({"order_id": "OD123400000000000100"})["order_id"] == "123400000000000100", "Flipkart: saved without OD")
+    check(b({"order_id": "OD123400000000000100"})["order_id"] == "123400000000000100", "other numbers: saved without OD")
+    check(b({"order_id": "123400000000000100", "channel": "Meestuffs Flipkart"})["order_id"] == "OD123400000000000100", "Flipkart numbers: saved with OD")
 
     print("Label Studio matching")
     M, S, P = server.match_orders, server.label_status, server.partial_digits

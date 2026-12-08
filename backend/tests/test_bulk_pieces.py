@@ -78,7 +78,10 @@ IN_ORDER = "11 (Camera) | 44 (Bow) | 3 (Crown) | 14 (Pirate skull) | 16 (Horse) 
 
 print("Order IDs are saved as numbers only")
 I = server.clean_order_id
-check(I("OD439166639879601100") == I("od 439166639879601100") == I("Order #OD439166639879601100") == "439166639879601100", "Flipkart's OD is left out")
+check(I("OD439166639879601100") == I("od 439166639879601100") == I("Order #OD439166639879601100") == "439166639879601100", "other numbers: digits only")
+F = "CELED HUB Flipkart"
+check(I("OD439166639879601100", F) == I("439166639879601100", F) == I("Order #od 439166639879601100", F) == "OD439166639879601100"
+      and I("357444445555666677_1", F) == "357444445555666677_1", "a Flipkart number: always with OD (8 Dec rule)")
 check(I("357444445555666677_1") == "357444445555666677_1" and I("wa-1a2b") == "wa-1a2b" and I("S-400") == "S-400", "Meesho IDs and placeholders as before")
 check(server.norm_id("OD439166639879601100") == server.norm_id("#439166639879601100"), "the same order with and without OD")
 row = [{"id": "x", "order_id": "439166639879601100", "product_name": "Asha"}]
@@ -199,19 +202,22 @@ try:
             return asyncio.run(sql("SELECT charm FROM orders WHERE id=$1", o["id"]))[0]["charm"]
 
         print("Flipkart orders in the app")
-        fk = c.post("/api/orders", headers=H(tok), json={"order_id": "OD439166639879601100", "product_name": "Asha", "channel": "Shop", "customer_phone": "919000000012"}).json()
-        check(fk["order_id"] == "439166639879601100", "saved without OD")
+        fk = c.post("/api/orders", headers=H(tok), json={"order_id": "439166639879601100", "product_name": "Asha", "channel": F, "customer_phone": "919000000012"}).json()
+        check(fk["order_id"] == "OD439166639879601100", "a Flipkart order sent without OD is saved with OD")
         for q in ({"q": "OD439166639879601100"}, {"q": "4391666398"}, {"order_id": "OD4391666398"}, {"order_id": "od4391"}, {"q": "OD4391"}):
             got = [x["id"] for x in c.get("/api/orders", headers=H(tok), params=q).json()]
             check(got == [fk["id"]], f"found by {q}", got)
-        check([r["details"]["order_id"] for r in c.get("/api/customer-data", headers=H(tok), params={"order_id": "OD439166639879601100"}).json()["rows"]] == ["439166639879601100"], "Customer Data too")
-        again = c.portal.call(server.save_extracted_order, "Shop", "919000000012", {"order_id": "OD439166639879601100", "charm": "11"})
-        check(again["id"] == fk["id"], "the same ID typed with OD fills the same order, no second one")
-        late = c.portal.call(lambda: server.fill_late_details("Shop", "919000000012", {"order_id": "OD439166639879601100", "colour": "Black"}))
-        check(late and late["colour"] == "Black", "late details sent with OD reach it")
-        asyncio.run(sql("INSERT INTO orders (id, order_id, product_name, created_at) VALUES ('old1','OD439166639879601177','Old', now())"))
+        check([r["details"]["order_id"] for r in c.get("/api/customer-data", headers=H(tok), params={"order_id": "439166639879601100"}).json()["rows"]] == ["OD439166639879601100"], "Customer Data too")
+        again = c.portal.call(server.save_extracted_order, F, "919000000012", {"order_id": "439166639879601100", "charm": "11"})
+        check(again["id"] == fk["id"], "the same ID typed without OD fills the same order, no second one")
+        late = c.portal.call(lambda: server.fill_late_details(F, "919000000012", {"order_id": "439166639879601100", "colour": "Black"}))
+        check(late and late["colour"] == "Black", "late details sent without OD reach it")
+        for oid, ch, name in (("439166639879601177", F, "old1"), ("OD357144445555666677", "CELED HUB Meesho", "old2"), ("357144445555666678", "CELED HUB Meesho", "old3")):
+            asyncio.run(sql("INSERT INTO orders (id, order_id, product_name, channel, created_at) VALUES ($1,$2,'Old',$3, now())", name, oid, ch))
         c.portal.call(server.clean_saved_order_ids)
-        check(asyncio.run(sql("SELECT order_id FROM orders WHERE id='old1'"))[0]["order_id"] == "439166639879601177", "orders saved before are converted when the server starts")
+        got = {r["id"]: r["order_id"] for r in asyncio.run(sql("SELECT id, order_id FROM orders WHERE id LIKE 'old%'"))}
+        check(got == {"old1": "OD439166639879601177", "old2": "357144445555666677", "old3": "357144445555666678"},
+              "at start-up saved Flipkart orders get OD back; other numbers stay digits only", got)
 
         print("The customer sends charms after the order is saved")
         check(says("Prem: 14 | Rehan: 29 | Christophoni: 37 | Neeraja: 11 | Aishwarya: 3 | Vrushalo: 44 | Sailee: 16") == IN_ORDER, "saved in the order of the names")

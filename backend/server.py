@@ -912,9 +912,15 @@ class TestSendIn(BaseModel):
     text: str
 
 
-def clean_order_id(value: Any) -> str:
-    """The order ID as it's saved. Rule: numbers only, so Flipkart's "OD439..." is saved as "439..."."""
-    return re.sub(r"^OD(?=\d{8})", "", _order_id_itself(value), flags=re.I)
+def is_flipkart(channel: Any) -> bool:
+    return "flipkart" in str(channel or "").casefold()
+
+
+def clean_order_id(value: Any, channel: Any = "") -> str:
+    """The order ID as it's saved. Rule (8 Dec): on a Flipkart number it always starts with OD ("439..." -> "OD439..."),
+    as Flipkart and its labels print it; elsewhere numbers only. Comparing ignores OD either way (norm_id)."""
+    v = re.sub(r"^OD(?=\d{8})", "", _order_id_itself(value), flags=re.I)
+    return "OD" + v if is_flipkart(channel) and re.fullmatch(r"\d{10,21}", v) else v
 
 
 def _order_id_itself(value: Any) -> str:
@@ -940,15 +946,18 @@ def _order_id_itself(value: Any) -> str:
 async def clean_saved_order_ids() -> int:
     """Order ID cleaner for orders already saved: "1-#3560...", "-3476...", "Order#3476..." -> the ID itself.
     Runs at startup; new and edited orders are cleaned when saved."""
-    od = int((await db().execute("UPDATE orders SET order_id = substr(order_id, 3) WHERE order_id ~* '^OD[0-9]{8,}$'")).split()[-1])
+    od = int((await db().execute(  # Rule (8 Dec): Flipkart orders start with OD; other numbers keep digits only
+        "UPDATE orders SET order_id = 'OD' || order_id WHERE order_id ~ '^[0-9]{10,21}$' AND channel ILIKE '%flipkart%'")).split()[-1])
+    od += int((await db().execute(
+        "UPDATE orders SET order_id = substr(order_id, 3) WHERE order_id ~* '^OD[0-9]{8,}$' AND channel NOT ILIKE '%flipkart%'")).split()[-1])
     if od:
-        log.info("Order ID cleaner: removed OD from %d saved Flipkart order(s).", od)
-    rows = await db().fetch("SELECT id, order_id FROM orders WHERE order_id <> '' AND order_id NOT LIKE 'wa-%' "
-                            "AND order_id !~ '^[0-9]+(_[0-9]+)?$'")
+        log.info("Order ID cleaner: OD set as the rule says on %d saved order(s).", od)
+    rows = await db().fetch("SELECT id, order_id, channel FROM orders WHERE order_id <> '' AND order_id NOT LIKE 'wa-%' "
+                            "AND order_id !~ '^(OD)?[0-9]+(_[0-9]+)?$'")
     fixed = 0
     for r in rows:
-        clean = clean_order_id(r["order_id"])
-        if clean and clean != r["order_id"] and re.fullmatch(r"\d+(_\d+)?", clean):
+        clean = clean_order_id(r["order_id"], r["channel"])
+        if clean and clean != r["order_id"] and re.fullmatch(r"(OD)?\d+(_\d+)?", clean):
             result = await db().execute("UPDATE orders SET order_id = $2 WHERE id = $1 AND order_id = $3",
                                         r["id"], clean, r["order_id"])
             fixed += result == "UPDATE 1"
@@ -980,7 +989,7 @@ def build_order(data: Dict[str, Any]) -> Dict[str, Any]:
     name = str(data.get("product_name") or "").strip()
     return {
         "id": str(uuid.uuid4()),
-        "order_id": clean_order_id(data.get("order_id")),  # "#3571 2345..." / "Order#3571..." -> "35712345..."
+        "order_id": clean_order_id(data.get("order_id"), data.get("channel")),  # "#3571 2345..." / "Order#3571..." -> "35712345..."
         "product_name": capitalize_engraving_name(name) if source in ("whatsapp", "pending", "screenshot") else name,
         "charm": piece_charms(name, str(data.get("charm") or "")),
         "notes": str(data.get("notes") or "").strip(),
@@ -1022,7 +1031,7 @@ def order_base(order_id: str) -> str:
     return norm_id(re.sub(r"[_-]\d{1,2}$", "", (order_id or "").strip()))
 
 
-ORDER_BASE_SQL = "regexp_replace(regexp_replace(upper(order_id),'[_-][0-9]{1,2}$',''),'[^A-Z0-9]','','g')"
+ORDER_BASE_SQL = "regexp_replace(regexp_replace(regexp_replace(upper(order_id),'[_-][0-9]{1,2}$',''),'[^A-Z0-9]','','g'),'^OD(?=[0-9])','')"
 
 
 async def save_buyer_name(customer: str, order_id: str, name: str) -> int:
@@ -1158,8 +1167,8 @@ def _like(text: str) -> str:
 
 
 def id_like(typed: str) -> str:
-    """LIKE pattern for part of an order ID. "OD4321" is the start of a Flipkart ID (saved without OD)."""
-    return ("" if re.match(r"\W*od\s*\d", typed, re.I) else "%") + norm_id(typed) + "%"
+    """LIKE pattern for part of an order ID (with or without Flipkart's OD: the digits are looked for anywhere)."""
+    return "%" + norm_id(typed) + "%"
 
 
 def order_filters(
@@ -1483,7 +1492,8 @@ async def update_order(oid: str, patch: OrderPatch):
     if "customer_phone" in changes:
         changes["customer_phone"] = re.sub(r"\D", "", changes["customer_phone"])
     if "order_id" in changes:
-        changes["order_id"] = clean_order_id(changes["order_id"])  # Rule: order IDs are always saved clean
+        channel = changes.get("channel") or await db().fetchval("SELECT channel FROM orders WHERE id = $1", oid)
+        changes["order_id"] = clean_order_id(changes["order_id"], channel)  # Rule: order IDs are always saved clean
     if "caption" in changes:
         changes["caption"] = clean_caption(changes["caption"])
     if "order_date" in changes:
@@ -3084,7 +3094,7 @@ async def screenshots_test(limit: int = 12, compare: bool = False):
                 oid = (found or {}).get("order_id", "")
                 if oid and out["haiku"] and out["haiku"].get("order_id") and norm_id(oid) == norm_id(out["haiku"]["order_id"]):
                     had = await db().fetchval(
-                        "SELECT 1 FROM orders WHERE upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g'))=$1 AND customer_phone=$2",
+                        "SELECT 1 FROM orders WHERE regexp_replace(upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g')),'^OD(?=[0-9])','')=$1 AND customer_phone=$2",
                         norm_id(oid), r["customer_phone"])
                     if had:
                         out["saved"] = "already saved"
@@ -4082,7 +4092,7 @@ DO UPDATE SET step = EXCLUDED.step, fields = EXCLUDED.fields, updated_at = now()
 
 async def fill_late_details(label, customer, fields, *, corrections=()):
     """Fill blanks on a uniquely identified order; without an ID conflicting details need clarification."""
-    oid = re.sub(r"^OD(?=\d{8})", "", (fields.get("order_id") or "").strip(), flags=re.I)  # saved without Flipkart's OD
+    oid = re.sub(r"^OD(?=\d{8})", "", (fields.get("order_id") or "").strip(), flags=re.I)  # compared without Flipkart's OD
     columns = ("product_name", "charm", "colour", "quantity", "notes", "order_date")
     supplied = {k: fields[k] for k in columns if fields.get(k)}
     if "product_name" in supplied:
@@ -4096,7 +4106,7 @@ async def fill_late_details(label, customer, fields, *, corrections=()):
     async with db().acquire() as conn, conn.transaction():
         rows = await conn.fetch(
             f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND source NOT IN ('screenshot','pending') "
-            "AND ($3='' OR upper(replace(trim(order_id),'-','_'))=upper(replace($3,'-','_'))) "
+            "AND ($3='' OR regexp_replace(upper(replace(trim(order_id),'-','_')),'^OD(?=[0-9])','')=upper(replace($3,'-','_'))) "  # OD or not
             "ORDER BY id LIMIT 2 FOR UPDATE", label, customer, oid)
         if len(rows) != 1:
             return None
@@ -4506,7 +4516,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         }
         pre_id = await db().fetchval(
             "SELECT id FROM orders WHERE channel=$1 AND customer_phone=$2 AND source IN ('screenshot','pending') "
-            "AND upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g'))=$3 ORDER BY created_at LIMIT 1",
+            "AND regexp_replace(upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g')),'^OD(?=[0-9])','')=$3 ORDER BY created_at LIMIT 1",
             biz, customer, norm_id(base["order_id"]))
 
         async def save_row(data):
@@ -4542,7 +4552,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
                            f"Names given for {len(shot_ids)} orders: {fields.get('product_name', '')}", base["notes"])))}
                 pid = await db().fetchval(
                     "SELECT id FROM orders WHERE channel=$1 AND customer_phone=$2 AND source IN ('screenshot','pending') "
-                    "AND upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g'))=$3 LIMIT 1", biz, customer, oid)
+                    "AND regexp_replace(upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g')),'^OD(?=[0-9])','')=$3 LIMIT 1", biz, customer, oid)
                 if pid:
                     row = row_dict(await db().fetchrow(
                         f"UPDATE orders SET product_name=$2, charm=$3, notes=$4, source='whatsapp' WHERE id=$1 RETURNING {ORDER_SELECT}",
@@ -4904,7 +4914,7 @@ async def same_order_cut_off(label: str, customer: str, order_id: str):
         return None
     r, old = fits[0]
     if len(new) > len(old):
-        r = await db().fetchrow(f"UPDATE orders SET order_id=$2 WHERE id=$1 RETURNING {ORDER_SELECT}", r["id"], clean_order_id(order_id))
+        r = await db().fetchrow(f"UPDATE orders SET order_id=$2 WHERE id=$1 RETURNING {ORDER_SELECT}", r["id"], clean_order_id(order_id, label))
     return r
 
 
@@ -4916,7 +4926,7 @@ async def save_extracted_order(label: str, customer: str, row: Dict[str, str]) -
         row = {**row, "product_name": capitalize_engraving_name(row["product_name"])}
     existing = await db().fetchrow(
         f"SELECT {ORDER_SELECT} FROM orders "
-        "WHERE upper(regexp_replace(order_id, '[^A-Za-z0-9]', '', 'g')) = $1 AND customer_phone IN ($2, '') "
+        "WHERE regexp_replace(upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g')),'^OD(?=[0-9])','') = $1 AND customer_phone IN ($2, '') "
         "ORDER BY (customer_phone = $2) DESC, created_at DESC LIMIT 1",
         norm_id(row["order_id"]),
         customer,
@@ -6168,7 +6178,7 @@ async def reread_image(mid: str):
     saved = already = False
     if got and got.get("order_id") and row["direction"] == "in" and not await bot_stays_out(row["customer_phone"]):
         already = bool(await db().fetchval(
-            "SELECT 1 FROM orders WHERE customer_phone=$1 AND upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g'))=$2 LIMIT 1",
+            "SELECT 1 FROM orders WHERE customer_phone=$1 AND regexp_replace(upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g')),'^OD(?=[0-9])','')=$2 LIMIT 1",
             row["customer_phone"], norm_id(got["order_id"])))
         if not already:
             await save_extracted_order(row["number_label"], row["customer_phone"],
