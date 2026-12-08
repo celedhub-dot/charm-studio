@@ -1898,7 +1898,7 @@ async def extract_bulk_file(file: UploadFile = File(...), model: str = Form(""),
 # ---------------------------------------------------------------------------
 ID_PATTERNS = [
     re.compile(r"\b\d{10,}[_-]\d{1,}\b"),  # Meesho
-    re.compile(r"\bOD\d{15,}\b", re.IGNORECASE),  # Flipkart
+    re.compile(r"OD\d{15,}(?!\d)", re.IGNORECASE),  # Flipkart, also stuck to a word: "Order id_OD339...", "orderOD439..."
     re.compile(r"\b\d{13,}\b"),  # fallback long numeric
 ]
 

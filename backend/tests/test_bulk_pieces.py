@@ -84,6 +84,10 @@ check(I("OD439166639879601100", F) == I("439166639879601100", F) == I("Order #od
       and I("357444445555666677_1", F) == "357444445555666677_1", "a Flipkart number: always with OD (8 Dec rule)")
 check(I("357444445555666677_1") == "357444445555666677_1" and I("wa-1a2b") == "wa-1a2b" and I("S-400") == "S-400", "Meesho IDs and placeholders as before")
 check(server.norm_id("OD439166639879601100") == server.norm_id("#439166639879601100"), "the same order with and without OD")
+D = server.detect_ids
+check(D("Order ID _OD339348192703315100") == D("1-Order id_OD339348192703315100 / 2-Name _ Sakshi") == D("My orderOD339348192703315100")
+      == D("1.IOD339348192703315100 / 2 resmi") == D("Order ID : OD339348192703315100Name on wallet") == ["OD339348192703315100"]
+      and D("GOOD morning") == [], "a Flipkart ID stuck to a word or underscore is found, without the word")
 row = [{"id": "x", "order_id": "439166639879601100", "product_name": "Asha"}]
 check([m["id"] for m in server.match_orders(["OD439166639879601100"], row)] == ["x"] and server.partial_digits(["OD439166639879601100"], row) == 0
       and server.match_orders(["OD439166639879601101"], row) == [], "a label that prints OD finds it; one wrong digit doesn't")
