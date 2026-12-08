@@ -357,3 +357,21 @@ async def check_context_decisions():
         assert len(messages) == 1 and messages[0].startswith("Yes, a star") and orders[0]["product_name"] == "Riya"
 
 asyncio.run(check_context_decisions())
+
+
+async def check_phone_is_not_an_id():
+    server.claude_text = fake_claude
+    with patch.object(server, "chat_language", AsyncMock(return_value="")):
+        replies[:] = [{"order_id": "9000012345", "product_name": "AG"}]  # the AI took "AB9000012345" for an ID and a name
+        messages, fields, orders = await run(["AB9000012345"], [{"direction": "out", "source": "bot", "body": "What name should we print on the product?"}])
+    assert not fields.get("order_id") and not any(server.id_digits(o.get("order_id", "")) == "9000012345" for o in orders) and not saved_ids(), (fields, orders)
+    assert server.too_short_for_id("9000012345") and server.too_short_for_id("OD9000012345") and not server.too_short_for_id("OD439000000000000100") \
+        and not server.too_short_for_id("357444445555666677_1") and not server.too_short_for_id("wa-1a2b")
+
+
+def saved_ids():
+    return [x for x in saved if server.id_digits(x.get("order_id", "")) == "9000012345"]
+
+
+asyncio.run(check_phone_is_not_an_id())
+print("ALL OK (a phone number typed with a name is never saved as an Order ID)")

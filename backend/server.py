@@ -2903,6 +2903,11 @@ EXTRA_CHARM_NOTE = ("Extra charms are ₹20 each. Our team will share the paymen
 
 
 S_CODE_RE = re.compile(r"\b[sS]\s*-\s*\d{6,}\b")
+
+
+def too_short_for_id(value: str) -> bool:
+    """Meesho and Flipkart Order IDs have 15+ digits: 11 or fewer is a phone number or something else."""
+    return not (value or "").startswith("wa-") and len(id_digits(value)) < 12
 S_CODE_REPLY = ("This number (starting with S-) is not your Order ID. Please send the Order ID shown in your "
                 "Meesho order details, as in this picture.")
 
@@ -4470,6 +4475,8 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             else:
                 fields[current] = line
 
+    if fields.get("order_id") and too_short_for_id(fields["order_id"]):
+        fields.pop("order_id")  # Rule: a phone number ("AB9000012345") is never an Order ID; the bot asks for it again
     if (ids or not re.search(r"\b(?:new|another|second)\s+order\b", cleaned, re.I)) and (
             not conv or fields.get("order_id") or not any((conv["fields"] or {}).get(k) for k in DETAIL_KEYS)):
         late, out_note = dict(fields), ""
