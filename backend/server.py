@@ -5263,8 +5263,12 @@ CHAT_EXTRACT_SYSTEM = (
     "'Asha | Ravi'; with two sides each: 'Front: A, Back: B | Front: A, Back: C', ' / ' for a new line on a side), colour, charm (as written, e.g. a charm number), quantity, notes, "
     "order_date (the date the order was placed on Meesho/Flipkart as YYYY-MM-DD, only if the customer says it; "
     "relative dates like 'kal'/'yesterday' use the 'Today' line). "
-    "Use empty strings for unknown fields. Keep incomplete orders even when the order ID is missing. Merge corrections for the same order. If there are no order details, return []. No prose."
+    "Use empty strings for unknown fields. Keep incomplete orders even when the order ID is missing. Merge corrections for the same order. If there are no order details, return []. No prose. "
+    "Lines starting 'Shop staff said:' are the shop's own messages, not the customer's: use them only to understand the "
+    "customer's answers (the shop asked for the name, so the customer's next line is the name; the shop asked 'charm 22, "
+    "right?' and the customer said yes, so the charm is 22). Never take a detail from a shop line alone."
 )
+STAFF_ACTIVE_HOURS = 6  # a staff reply this recent means staff are handling the chat
 READ_DEBOUNCE_S = float(os.environ.get("READ_DEBOUNCE_SECONDS", "20"))
 # Ask-questions bot: wait this long after the customer's last message, then read everything they sent together
 # (customers often split the details over several quick messages). 0 = reply to each message straight away.
@@ -5372,7 +5376,15 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
              AND (m.id IN (SELECT id FROM recent) OR m.created_at >=
                   coalesce(c.details_read_at,now() - make_interval(days => $3)))
            ORDER BY m.created_at,m.id""", label, customer, days, limit)
-    transcript = without_buyer("\n".join(r["body"] for r in rows))
+    lines = [(r["created_at"], r["body"]) for r in rows]
+    if rows:  # the shop staff's messages in between: what they asked tells what the customer's answers are
+        staff = await db().fetch(
+            "SELECT body, created_at FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' "
+            "AND source IN ('staff','phone_app') AND body<>'' AND created_at >= $3::timestamptz - interval '2 hours' AND created_at <= $4::timestamptz "
+            "ORDER BY created_at, id", label, customer, rows[0]["created_at"], rows[-1]["created_at"])
+        lines += [(s["created_at"], "Shop staff said: " + " ".join(s["body"].split())[:400]) for s in staff]
+        lines.sort(key=lambda x: x[0])
+    transcript = without_buyer("\n".join(body for _, body in lines))
     if rows and rows[0]["pending_details"]:
         transcript = "Previously collected incomplete orders: " + json.dumps(rows[0]["pending_details"]) + "\n" + transcript
     if not transcript.strip():
@@ -5403,6 +5415,15 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
             "WHERE number_label = $1 AND customer_phone = $2 AND (details_read_at IS NULL OR details_read_at <= $4)",
             label, customer, [r for r in found if not r.get("order_id")], rows[-1]["created_at"])
     return {"orders": saved, "used_ai": used_ai}
+
+
+async def staff_handling(label: str, customer: str) -> bool:
+    """Staff are looking after this chat: the bot is paused in it, or staff replied in the last few hours."""
+    return bool(await db().fetchval(
+        "SELECT coalesce((SELECT bot_paused_at IS NOT NULL FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2), false) "
+        "OR EXISTS (SELECT 1 FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' "
+        "AND source IN ('staff','phone_app') AND created_at > now() - make_interval(hours => $3))",
+        label, customer, STAFF_ACTIVE_HOURS))
 
 
 async def schedule_read(label: str, customer: str) -> None:
@@ -5532,6 +5553,10 @@ async def process_value(cfg: Dict[str, Any], value: Dict[str, Any]) -> None:
             continue
         if kind not in ("text", "image", "video", "document") or not text.strip():
             continue
+        if mode == "ask" and await staff_handling(label, customer):
+            # Rule: in a chat staff are handling, names and details the customer gives are still saved (read quietly,
+            # nobody is messaged); the bot itself only replies where it isn't paused
+            await schedule_read(label, customer)
         try:
             if mode == "ask" and BOT_WAIT_S > 0:
                 await schedule_bot_reply(label, customer, _msg_time(msg))  # replies once the customer pauses
