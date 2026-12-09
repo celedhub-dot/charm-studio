@@ -4463,6 +4463,9 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         return
     conv_id = (conv["fields"] or {}).get("order_id") if conv else ""
     other_ids = [i for i in detect_ids(cleaned) if not bad_od_id(i) and (not known or norm_id(i) != norm_id(known["order_id"]))]
+    if known and len(other_ids) == 1 and ORDER_ID_CHANGED_RE.search(cleaned) and not conv_id:
+        await move_to_new_id(cfg, customer, known, other_ids[0], language)
+        return
     if known and not other_ids and not conv_id and not s_code and not NEW_ORDER_RE.search(cleaned):
         if conv:  # a half-started intake after the order was saved: drop it
             await db().execute("DELETE FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2", biz, customer)
@@ -4831,6 +4834,40 @@ def not_a_charm(value: str) -> bool:
         return True
     items = cat.items_in(v)
     return bool(items) and not re.search(r"\d|charm|logo", v, re.I)  # a product name, not a charm
+
+
+# "my order was cancelled, the new order ID is ...": the same details go on the new ID (not a second, empty order)
+ORDER_ID_CHANGED_RE = re.compile(
+    r"\bcancel+(?:l?ed|led)?\b|\bcancel\s*ho|\b(?:id|order)\b[^\n]{0,40}\b(?:chang(?:ed|e)|replac(?:ed|e)|badal)\b|"
+    r"\b(?:re-?order(?:ed)?|placed\s+(?:it\s+)?again|order(?:ed)?\s+again|instead\s+of)\b|\bnew\s+order\s+id\b[^\n]{0,60}\b(?:same|previous|old|earlier)\b",
+    re.I)
+
+
+async def move_to_new_id(cfg: Dict[str, Any], customer: str, known: asyncpg.Record, new_id: str, language: str) -> None:
+    """Rule: the customer's order was cancelled and re-placed: the saved details move to the new Order ID.
+    The old order stays (marked cancelled) so staff can see what happened; nothing is asked again."""
+    biz = cfg["logical_id"]
+    new_id = clean_order_id(new_id, biz)
+    old_rows = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 "
+                                "ORDER BY created_at", biz, customer, known["order_id"])
+    async with db().acquire() as conn, conn.transaction():
+        # an empty "in progress" row for the new ID (the bot saw the ID first) is replaced by the copied details
+        await conn.execute("DELETE FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 AND product_name='' "
+                           "AND source IN ('pending','screenshot','whatsapp')", biz, customer, new_id)
+        await conn.execute("UPDATE orders SET notes = trim(BOTH '; ' FROM notes || '; Cancelled: replaced by ' || $4) "
+                           "WHERE channel=$1 AND customer_phone=$2 AND order_id=$3", biz, customer, known["order_id"], new_id)
+    for r in old_rows:
+        d = row_dict(r)
+        await insert_order({**{k: d.get(k) or "" for k in ("product_name", "charm", "colour", "quantity", "caption", "extra_charms",
+                                                           "buyer_name")},
+                            "order_id": new_id, "channel": biz, "customer_phone": customer, "source": "whatsapp",
+                            "notes": "; ".join(filter(None, (d.get("notes") or "", f"Replaces cancelled order {known['order_id']}")))})
+    first = row_dict(old_rows[0]) if old_rows else row_dict(known)
+    text = (f"Updated: your new Order ID {new_id} has the same details as before.\n\n"
+            f"Name: {first.get('product_name') or '-'}\nCharm: {first.get('charm') or '-'}"
+            + (f"\nColour: {first['colour']}" if first.get("colour") else "")
+            + "\n\nIf anything should change, just tell us here.")
+    await send_wa(cfg, customer, await localize_reply(text, language))
 
 
 NEW_ORDER_RE = re.compile(r"\b(?:new|another|second|2nd|one more|ek aur|dusra)\s+order\b", re.I)

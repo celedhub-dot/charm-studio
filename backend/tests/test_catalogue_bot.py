@@ -297,6 +297,23 @@ try:
               and by["Item: Pen"]["product_name"] == "Dev" and not by["Item: Pen"]["charm"], "each item's name; charm only where it applies", by)
         check(server.label_status(["357111111111111111"], rows) == "matched", "one label for the combo")
 
+        print("Order cancelled and placed again: the details move to the new Order ID")
+        G = "919000000310"
+        BOT_TURNS.append({"order_id": "357122222222222222", "product_name": "Kiran", "charm": "5", "action": "collect"})
+        msg("g-1", G, "Order 357122222222222222, Name Kiran, charm 5")
+        wait_reply(G, 1, timeout=60)
+        before = len([t for p_, t in sent if p_ == G])
+        msg("g-2", G, "My previous order was cancelled. My new order ID is 357133333333333334, please use the same details")
+        replies = wait_reply(G, before + 1, timeout=60)
+        rows = {x["order_id"]: x for x in c.get("/api/orders", headers=H(tok)).json() if x.get("customer_phone") == G}
+        check("357133333333333334" in rows and rows["357133333333333334"]["product_name"] == "Kiran"
+              and rows["357133333333333334"]["charm"] == rows["357122222222222222"]["charm"], "same name and charm on the new ID", rows)
+        check("Cancelled: replaced by 357133333333333334" in rows["357122222222222222"]["notes"], "the old order is marked cancelled", rows)
+        check(replies and "same details" in replies[-1] and "Kiran" in replies[-1], "the customer is told, nothing asked again", replies)
+        check(server.ORDER_ID_CHANGED_RE.search("my order id has changed") and server.ORDER_ID_CHANGED_RE.search("order cancel ho gaya")
+              and not server.ORDER_ID_CHANGED_RE.search("this is my second order") and not server.ORDER_ID_CHANGED_RE.search("Order 357100000000000001"),
+              "the words that mean a replaced order")
+
         print("Keychain logo sent as a photo")
         G = "919000000207"
         OCR_TEXT["MEDIA-G"] = "Order #357122222222222222\nSpecial Customised Doctor keychain with name\nmeesho"
