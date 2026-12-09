@@ -82,6 +82,10 @@ check("saved Qty 2 on a Qty 1 label: printed once, with a check line",
       sum("Name - Dr Sam" in l for l in st[1]) == 1 and any(l.startswith("Check: order saved as Qty 2") for l in st[1]), st[1])
 st = server.product_stamp([{"product_name": "Dr Sam", "quantity": "4"}], "Name Pen Pack of 4", 1, None)
 check("pack of 4 with one name keeps 4", sum("Name - Dr Sam" in l for l in st[1]) == 4, st[1])
+for item, title, want in [("pen", "Customised Ball Pen", "ST Pen"), ("metal keychain", "Metal Keyring", "Metal Keychain"),
+                         ("passport cover", "Imported passport cover", "Imported Passport Cover"), ("chain", "Name chain", "Chain Pendant"),
+                         ("wallet", "Genuine Leather Wallet", "Wallet")]:
+    check(f"no product names saved: {item} -> {want}", cat.default_product_name(item, title, T) == want, cat.default_product_name(item, title, T))
 check("instruction on the older boxes too", server.order_stamp({"product_name": "Riya"})[1][0] == server.PANEL_NOTE)
 
 print("Label order")

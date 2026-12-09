@@ -2408,7 +2408,7 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
 
     def pname_for(item: str, k: int) -> str:
         names = next((v for i, v in by_item.items() if engraving.same_item(i, item)), [])
-        return names[k % len(names)] if names else (item_label(item) if item else "Product")
+        return names[k % len(names)] if names else cat.default_product_name(item, title, table)
 
     sets: List[List[str]] = [[] for _ in range(max(1, qty))]
     totals: Dict[str, int] = {}

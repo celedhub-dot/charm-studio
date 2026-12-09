@@ -408,3 +408,28 @@ def answer_facts(text: str, products: Iterable[Dict[str, str]]) -> Dict[str, obj
         facts["exact_listing_title"] = distinct[0][:250]
         facts["exact_listing_items"] = items_in(distinct[0])
     return facts
+
+
+# The shop's name for an item when the listing has no product names saved ("pen" -> "ST Pen")
+DEFAULT_PRODUCT = {"wallet": "Wallet", "purse": "Ladies Wallet", "clutch": "Clutch", "passport cover": "Passport Cover",
+                   "diary": "Diary", "pen": "ST Pen", "glitter pen": "Glitter Pen", "metal pen": "Metal Pen",
+                   "leather keychain": "Leather Keychain", "metal keychain": "Metal Keychain", "keychain": "House Keychain",
+                   "chain": "Chain Pendant", "sunglasses cover": "Sunglasses Cover", "luggage tag": "Luggage Tag",
+                   "kada": "Kada", "rakhi": "Rakhi", "bracelet": "Bracelet", "bottle": "Bottle", "belt": "Belt",
+                   "card holder": "Card Holder", "rose": "Rose", "card": "Card", "heart box": "Heart Box"}
+# a word in the listing title that says which product of the item it is
+_TITLE_PRODUCT = [(r"\bimported\b|\bpremium\b|\bgrain\b", "Imported"), (r"\btextur", "Texture"), (r"\bcroco", "Croco"),
+                  (r"\bgli?tt?er\b|\bgliter\b", "Glitter"), (r"\bcaption\b", "Caption"), (r"\bhorn\s*bull\b", "Hornbull"),
+                  (r"\bleh[ae]r\b|\bchanger\b", "Changer"), (r"\b3\s*fold\b", "3 Fold"), (r"\b4\s*fold\b", "4 Fold"),
+                  (r"\bminimal\b", "Minimal"), (r"\bdoctor\b|\bca\b|\badvocate\b", "CA")]
+
+
+def default_product_name(item: str, title: str, table: Dict[str, Tuple[str, str]]) -> str:
+    """'Imported Passport Cover' when the title says imported, else the item's usual name ('Passport Cover')."""
+    low = (title or "").lower()
+    for rx, word in _TITLE_PRODUCT:
+        if re.search(rx, low):
+            hit = next((name for name, it in table.values() if it == item and name.lower().startswith(word.lower() + " ")), "")
+            if hit:
+                return hit
+    return DEFAULT_PRODUCT.get(item, item.title() if item else "Product")
