@@ -51,8 +51,22 @@ _RX = [
 ]
 
 
+_SET = re.compile(r"^\s*\[set:\s*([^\]]*)\]", re.I)
+
+
+def product_text(p: Dict[str, str]) -> str:
+    """A listing's title, led by the contents the shop checked for it: '[set: wallet, metal keychain, pen] celedhub
+    Men ... Wallet (Pack of 3)'. Flipkart combo titles often name only the wallet; the set says what's in the box."""
+    fixed = [i.strip() for i in (p.get("items_fixed") or "").split(",") if i.strip() in NEEDS]
+    title = p.get("title") or ""
+    return f"[set: {', '.join(fixed)}] {title}" if fixed else title
+
+
 def items_in(title: str) -> List[str]:
     """Item types a product title names, e.g. 'Wallet, Keychain & Pen Combo' -> [wallet, metal keychain, pen]."""
+    fixed = _SET.match(title or "")
+    if fixed:  # the shop's checked contents win over the title's words
+        return [i for i in ITEM_ORDER if i in {s.strip().lower() for s in fixed.group(1).split(",")}]
     t = (title or "").lower()
     found: List[str] = []
     for item, rx in _RX:
@@ -179,7 +193,7 @@ def sku_match(sku: str, products: Iterable[Dict[str, str]], marketplace: str) ->
     key = _norm(sku).casefold()
     hits = [p for p in products if key and _norm(p.get("sku")).casefold() == key
             and p.get("marketplace", marketplace) == marketplace]
-    signatures = {tuple(items_in(p["title"])) for p in hits}
+    signatures = {tuple(items_in(product_text(p))) for p in hits}
     return hits[0] if len(signatures) == 1 else None
 
 
@@ -189,16 +203,34 @@ def _title_key(title: str) -> str:
 
 def best_match(title: str, products: Iterable[Dict[str, str]]) -> Optional[Dict[str, str]]:
     """The catalogue product a (possibly cut-off) screenshot title refers to, if one fits well."""
+    best, score = _ranked(title, products)
+    signatures = {tuple(items_in(product_text(p))) for p in best}
+    return best[0] if score >= 0.6 and len(signatures) == 1 else None
+
+
+def set_choices(title: str, products: Iterable[Dict[str, str]]) -> List[List[str]]:
+    """A cut-off screenshot title that starts like several listings holding different sets ("celedhub Men Casual,
+    Trendy..." is a wallet + pen and a wallet + pen + keychain): the sets to ask the customer about, else []."""
+    best, score = _ranked(title, products, penalise=False)  # a single wallet is one of the choices too
+    sets: List[List[str]] = []
+    for p in best:
+        items = items_in(product_text(p))
+        if items and items not in sets:
+            sets.append(items)
+    return sets if score >= 1.6 and 2 <= len(sets) <= 4 else []  # 1.6: the listings begin with the screenshot's words
+
+
+def _ranked(title: str, products: Iterable[Dict[str, str]], penalise: bool = True) -> Tuple[List[Dict[str, str]], float]:
     products = list(products)
     title_key = _title_key(title)
     if not title_key:
-        return None
-    exact = next((p for p in products if _title_key(p["title"]) == title_key), None)
+        return [], 0.0
+    exact = [p for p in products if _title_key(p["title"]) == title_key]
     if exact:
-        return exact
+        return exact[:1], 9.0
     want = _tokens(title)
     if len(want) < 2:
-        return None
+        return [], 0.0
     # A screenshot shows the start of the real title, cut off ("Customised Glitered Pen with Na..."): a listing that
     # begins with the same words wins over one that only shares words ("...wallet & Glitered Pen..." is a combo).
     words = re.findall(r"[a-z0-9]+", (title or "").lower().replace("...", " ").replace("…", " "))
@@ -218,17 +250,16 @@ def best_match(title: str, products: Iterable[Dict[str, str]]) -> Optional[Dict[
         flat = " ".join(re.findall(r"[a-z0-9]+", p["title"].lower()))
         if len(start) >= 8 and flat.startswith(start):
             s += 1.0
-        have_items = set(items_in(p["title"]))
+        have_items = set(items_in(product_text(p)))
         if "diary" in want_items and "diary" not in have_items:
             continue
-        if want_items and have_items - want_items:
+        if penalise and want_items and have_items - want_items:
             s -= 0.25  # the listing adds items the screenshot doesn't show
         if s > score:
             best, score = [p], s
         elif s == score:
             best.append(p)
-    signatures = {tuple(items_in(p["title"])) for p in best}
-    return best[0] if score >= 0.6 and len(signatures) == 1 else None
+    return best, score
 
 
 def answer_facts(text: str, products: Iterable[Dict[str, str]]) -> Dict[str, object]:

@@ -222,6 +222,9 @@ CREATE TABLE IF NOT EXISTS catalogue_products (
     PRIMARY KEY (shop, marketplace, product_id)
 );
 ALTER TABLE catalogue_products ENABLE ROW LEVEL SECURITY;
+-- what a combo / "Pack of" listing really contains, checked by the shop (e.g. "wallet,metal keychain,pen");
+-- a catalogue file upload never overwrites it
+ALTER TABLE catalogue_products ADD COLUMN IF NOT EXISTS items_fixed text NOT NULL DEFAULT '';
 
 -- Faster "contains" searches in Chats, Orders and Customer Data (trigram indexes; skipped if the extension isn't allowed)
 DO $$

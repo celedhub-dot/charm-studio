@@ -2565,10 +2565,14 @@ def missing_questions(fields: Dict[str, str]) -> str:
     for key in STEP_KEYS:
         if key == "notes" or step_filled(fields, key):
             continue
-        if key == "product_name" and fields.get("_items"):
+        if key == "product_name" and fields.get("_set_choices"):
+            lines.append(set_question(fields))
+        elif key == "product_name" and fields.get("_items"):
             names = combo_names(fields)
             missing = [i for i in fields["_items"].split(",") if not names.get(i)]
             lines.append(COMBO_NAME_QUESTION + "\n" + "\n".join(f"{item_label(i)} -" for i in missing))
+        elif key == "charm" and fields.get("_set_choices"):
+            continue  # asked after the set is known (a pen-only set takes no charm)
         elif key == "charm" and not fields.get("_product") and not fields.get("charm"):
             # product unknown: a kada, pen or metal keychain takes no charm, so find the product first.
             # While the Order ID is missing, the first question already asks for the order screenshot (it shows the product).
@@ -2617,9 +2621,9 @@ async def chat_product(biz: str, customer: str) -> Dict[str, str]:
         "ORDER BY created_at DESC LIMIT 60", biz, customer)
     found: Dict[str, str] = {}
     for r in rows:
-        m = re.search(r"Product: ([^|\n]+)", r["ai_note"] or "")
+        m = PRODUCT_NOTE_RE.search(r["ai_note"] or "")
         if m:
-            apply_product(found, m.group(1).strip())
+            apply_product(found, m.group(1).strip(), seen=m.group(2) or "")
             return found
     for r in rows:
         txt = r["body"] or ""
@@ -2926,17 +2930,73 @@ def product_needs(title: str, from_words: bool = False):
     from_words: the title is the customer's own words ("on keychain"). A catalogue listing may then only be
     used if it names the same items; it never adds an item the customer didn't mention (a wallet combo)."""
     match = cat.best_match(title, catalogue_for_chat())
-    if match and from_words and set(cat.items_in(match["title"])) - set(cat.items_in(title)):
+    if match and from_words and set(cat.items_in(cat.product_text(match))) - set(cat.items_in(title)):
         match = None
-    name = match["title"] if match else title
+    name = cat.product_text(match) if match else title
     return cat.needs_for(name), name
 
 
 ONLY_ITEMS_RE = re.compile(r"\bonly\b|\bsirf\b|\bjust\b|\bnot\s+(?:a\s+)?(?:wallet|purse|pen|combo)|\bno\s+(?:wallet|purse|pen|combo)", re.I)
 
 
-def apply_product(fields: Dict[str, str], title: str, from_words: bool = False) -> None:
+SET_QUESTION = "Which set did you order?"
+SET_ONLY_RE = re.compile(r"\s*(?:option|opt|set|no\.?|number|num)?\s*#?\s*([1-4])\s*(?:st|nd|rd|th)?\s*(?:one|wala|vala|set)?\s*[.!]?\s*", re.I)
+
+
+def set_question(fields: Dict[str, str]) -> str:
+    sets = [s.split(",") for s in fields["_set_choices"].split("|")]
+    options = "\n".join(f"{n}. {' + '.join(item_label(i) for i in s)}" for n, s in enumerate(sets, 1))
+    return f"{SET_QUESTION}\n{options}\nPlease reply with the number."
+
+
+def pick_set(said: str, fields: Dict[str, str]) -> Optional[List[str]]:
+    """The set the customer chose: its number ("2") or its items ("wallet keychain pen")."""
+    sets = [s.split(",") for s in (fields.get("_set_choices") or "").split("|") if s]
+    m = SET_ONLY_RE.fullmatch(said or "")
+    if m:
+        n = int(m.group(1))
+        return sets[n - 1] if n <= len(sets) else None
+    norm = lambda items: {"metal keychain" if i == "keychain" else i for i in items}  # noqa: E731
+    named = norm(cat.items_in(said)) if said and len(said) < 300 else set()
+    if not named:
+        return None
+    exact = [s for s in sets if norm(s) == named]
+    if len(exact) == 1:
+        return exact[0]
+    holding = [s for s in sets if named <= norm(s)]
+    return holding[0] if len(named) >= 2 and len(holding) == 1 else None
+
+
+def choose_set(fields: Dict[str, str], items: List[str]) -> None:
+    """Apply the set the customer chose to a cut-off screenshot title."""
+    title = fields.pop("_set_title", "") or fields.get("_product", "")
+    fields.pop("_set_choices", None)
+    name = f"[set: {', '.join(items)}] {title}"
+    set_needs(fields, cat.needs_for(name), name)
+
+
+PRODUCT_NOTE_RE = re.compile(r"Product: ([^|\n]+)(?:[^\n]*?\| In picture: ([^|\n]+))?")
+
+
+def apply_product(fields: Dict[str, str], title: str, from_words: bool = False, seen: str = "") -> None:
+    fields.pop("_set_choices", None)
+    fields.pop("_set_title", None)
+    if not from_words:
+        sets = cat.set_choices(title, catalogue_for_chat())
+        if sets:  # the title is cut off and fits listings with different sets: ask once which one
+            fields["_set_choices"] = "|".join(",".join(s) for s in sets)
+            fields["_set_title"] = title[:200]
+            picked = pick_set(seen.strip(), fields) if seen.strip() else None
+            if picked:  # the product picture on the screenshot shows which set it is
+                choose_set(fields, picked)
+            else:
+                set_needs(fields, {"known": False}, title)
+            return
     needs, name = product_needs(title, from_words)
+    set_needs(fields, needs, name)
+
+
+def set_needs(fields: Dict[str, str], needs: Dict[str, object], name: str) -> None:
     fields["_product"] = name[:200]
     for k in ("_no_name", "_no_charm", "_items", "_logo_ok", "_colour_ok"):
         fields.pop(k, None)
@@ -2958,12 +3018,15 @@ SCREENSHOT_SYSTEM = (
     "You look at one picture a customer sent to a shop on WhatsApp. Decide whether it is a screenshot of a "
     "Meesho or Flipkart order: an order details page, order list, order confirmation or invoice. "
     "A Meesho page titled ORDER DETAILS with 'Order #...' near the top IS an order page, even when the number is cut off. "
-    'Return ONLY JSON: {"order_page": true or false, "order_id": "", "product": "", "quantity": "", "customer_name": ""}. '
+    'Return ONLY JSON: {"order_page": true or false, "order_id": "", "product": "", "quantity": "", "customer_name": "", "items_seen": []}. '
     "order_id: the order or sub-order ID exactly as printed (Meesho: a long number, sometimes ending _1; "
     "Flipkart: OD followed by digits). If the app cuts the number off with '...', return only the digits you can "
     "see followed by '...' (e.g. 361086168985...); never guess hidden digits. "
     "Never a tracking/AWB number, phone number, pincode or amount. "
     "product: the product title as shown (it may be cut off). quantity: only if shown. "
+    "items_seen: the separate items you can see in the small product picture, using only these words: wallet, purse, "
+    "clutch, passport cover, keychain, leather keychain, pen, belt, diary, sunglasses cover (e.g. [\"wallet\", \"pen\", "
+    "\"keychain\"] for a combo box); [] if there is no product picture or you are unsure. "
     "customer_name: the person the parcel is delivered to, exactly as printed with the delivery or shipping address; "
     "empty if no address is visible. Never the seller, the delivery person or a name to print on the product. "
     "If it is not an order screenshot (a product photo, selfie, logo, design, payment screen...), return "
@@ -3019,7 +3082,7 @@ def ocr_order(text: str) -> Optional[Dict[str, str]]:
     for ln in lines:
         hit = cat.best_match(ln, CATALOGUE)
         if hit:
-            product = hit["title"]
+            product = cat.product_text(hit)
             break
     if not product:  # Meesho lists the product title on the line(s) right after the order number
         raw = text.splitlines()
@@ -3149,7 +3212,8 @@ async def read_screenshot(cfg: Dict[str, Any], media_id: str) -> Optional[Dict[s
     if isinstance(got, list):
         got = got[0] if got else {}
     if free:  # the ID and product from the free OCR stay; only the name is added
-        return {**free, "customer_name": clean_buyer_name(got.get("customer_name")) if isinstance(got, dict) else ""}
+        return {**free, "customer_name": clean_buyer_name(got.get("customer_name")) if isinstance(got, dict) else "",
+                "items_seen": items_seen(got.get("items_seen")) if isinstance(got, dict) else ""}
     if not isinstance(got, dict) or got.get("order_page") is not True:
         return {"order_page": ""}
     raw_id = str(got.get("order_id") or "").strip()
@@ -3160,7 +3224,15 @@ async def read_screenshot(cfg: Dict[str, Any], media_id: str) -> Optional[Dict[s
     product = re.sub(r"(?:\u20b9|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", "", product, flags=re.I).strip(" ,|-")  # never keep a price
     qty = str(got.get("quantity") or "").strip()
     return {"order_page": "yes", "order_id": oid, "product": product, "cut": "yes" if cut else "",
-            "quantity": qty if re.fullmatch(r"\d{1,3}", qty) else "", "customer_name": clean_buyer_name(got.get("customer_name"))}
+            "quantity": qty if re.fullmatch(r"\d{1,3}", qty) else "", "customer_name": clean_buyer_name(got.get("customer_name")),
+            "items_seen": items_seen(got.get("items_seen"))}
+
+
+def items_seen(value: object) -> str:
+    """The items the AI saw in the product picture, as known item words ("wallet, pen, keychain")."""
+    words = value if isinstance(value, list) else []
+    known = [str(w).strip().lower() for w in words if str(w).strip().lower() in cat.NEEDS]
+    return ", ".join(dict.fromkeys(known)) if len(known) >= 2 else ""  # one item says nothing about a set
 
 
 def screenshot_note(got: Optional[Dict[str, str]]) -> str:
@@ -3174,6 +3246,7 @@ def screenshot_note(got: Optional[Dict[str, str]]) -> str:
         return (f"{SCREENSHOT_NOTE}: Order ID {got['order_id']}" + (" (cut off in the screenshot: first digits only, "
                 "the label gives the rest)" if got.get("cut") else "") + who + (f" | Product: {got['product']}" if got.get("product") else "")
                 + (f" | Quantity: {got['quantity']}" if got.get("quantity") else "")
+                + (f" | In picture: {got['items_seen']}" if got.get("items_seen") else "")
                 + (" | read by free OCR" if got.get("via") == "ocr" else ""))
     return f"{SCREENSHOT_NOTE}: order page, but the Order ID isn't readable" + who + (f" | Product: {got['product']}" if got.get("product") else "")
 
@@ -3722,6 +3795,8 @@ def numbered_reply(text: str, menu: List[str]) -> Dict[str, str]:
 
 
 def step_filled(fields: Dict[str, str], key: str) -> bool:
+    if key == "product_name" and fields.get("_set_choices"):
+        return False  # which set was ordered decides how many names to ask for
     if key == "charm" and fields.get("_no_charm"):
         return True  # pens, bracelets, rakhis, chains, metal keychains: no charm number
     if key == "product_name" and fields.get("_no_name"):
@@ -4347,8 +4422,8 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
 
     is_new = conv is None
     fields: Dict[str, str] = dict(conv["fields"] or {}) if conv else {}
-    for m in re.finditer(r"Product: ([^|\n]+)", cleaned):  # read from an order screenshot
-        apply_product(fields, m.group(1).strip())
+    for m in PRODUCT_NOTE_RE.finditer(cleaned):  # read from an order screenshot
+        apply_product(fields, m.group(1).strip(), seen=m.group(2) or "")
     logo_now = False
     if any(line.strip() == "[photo]" for line in cleaned.splitlines()) and fields.get("order_id")             and fields.get("_logo_ok") and not fields.get("charm"):
         fields["charm"] = "logo: sent as image"  # a keychain logo sent as a photo (alone or with other messages)
@@ -4376,6 +4451,16 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             if staff_ids:  # only a complete ID (staff sometimes type part of it first)
                 fields["order_id"] = staff_ids[0]
                 break
+    # Rule: a cut-off screenshot title that fits several sets: the customer's reply picks one ("2", "wallet and pen")
+    if fields.get("_set_choices") and said:
+        picked = pick_set(said, fields)
+        if picked:
+            choose_set(fields, picked)
+            if SET_ONLY_RE.fullmatch(said):  # the whole message was the choice: never read "2" as a charm or name
+                step = next_step(fields)
+                await db().execute(UPSERT_CONV_SQL, biz, customer, step, fields)
+                await prompt_for_details(cfg, customer, fields, step, language)
+                return
     # Rule: the product can also come from the customer's own words ("CA keychain", "wallet")
     if not fields.get("_product"):
         for txt in [said] + [m["body"] for m in reversed(history) if m["direction"] == "in"]:
@@ -7029,7 +7114,7 @@ CATALOGUE: List[Dict[str, str]] = []
 
 
 async def load_catalogue() -> None:
-    rows = await db().fetch("SELECT shop, marketplace, product_id, sku, title, items FROM catalogue_products WHERE active")
+    rows = await db().fetch("SELECT shop, marketplace, product_id, sku, title, items, items_fixed FROM catalogue_products WHERE active")
     CATALOGUE[:] = [dict(r) for r in rows]
 
 

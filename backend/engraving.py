@@ -34,7 +34,7 @@ def label_product(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[str, 
                 qty = max(1, min(int(vals[2]), 50))
             hit = cat.sku_match(sku, products, "meesho")
             if hit:
-                title = hit["title"]
+                title = cat.product_text(hit)
     except ValueError:
         pass
     # Meesho invoice: the product description sits under the Description...Total headers, until the HSN code
@@ -58,7 +58,7 @@ def label_product(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[str, 
                 qty = max(1, min(int(m.group(1)), 50))
                 sku, printed = m.group(2).split("|", 1)
                 hit = cat.sku_match(sku, products, "flipkart")
-                title = hit["title"] if hit else printed.strip()
+                title = cat.product_text(hit) if hit else printed.strip()
                 break
     return title[:300], qty
 
