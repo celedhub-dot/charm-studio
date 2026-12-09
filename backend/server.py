@@ -332,6 +332,10 @@ async def lifespan(_: FastAPI):
         if schema:
             assert await conn.fetchval("SELECT current_schema()") == schema, "search_path not applied"
         await conn.execute(SCHEMA_SQL)
+        global TRGM_SCHEMA  # where pg_trgm lives (public on Supabase); typo-tolerant search is off without it
+        TRGM_SCHEMA = await conn.fetchval(
+            "SELECT n.nspname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            "WHERE p.proname = 'strict_word_similarity' ORDER BY n.nspname = 'public' DESC LIMIT 1") or ""
         await conn.execute("INSERT INTO employee_access (username, permissions) VALUES ($1,$2) ON CONFLICT DO NOTHING",
                            employees.USERNAME, list(employees.PERMISSIONS))
     await load_account()
@@ -1170,6 +1174,31 @@ def _like(text: str) -> str:
     return "%" + re.sub(r"([\\%_])", r"\\\1", text) + "%"
 
 
+FUZZY_MIN = 0.4  # strict word similarity (pg_trgm) for a name with a typo: "abhisek" finds "Abhishek", "anurg" finds "Anurag"
+
+
+TRGM_SCHEMA = ""  # set at startup
+
+
+def fuzzy_text(q: Optional[str]) -> List[str]:
+    """The words of a search to match with typos allowed (3+ letters each, 4+ letters in all); [] for IDs, phones
+    and other mostly-digit searches, which stay exact. Every word must match: "ravi test" doesn't find "Priya Test"."""
+    if not TRGM_SCHEMA:
+        return []
+    text = " ".join((q or "").split()).lower()[:60]
+    letters = sum(ch.isalpha() for ch in text)
+    if letters < 4 or letters < 2 * sum(ch.isdigit() for ch in text):
+        return []
+    return [w for w in re.findall(r"[^\W\d_]{3,}", text)][:5]
+
+
+def fuzzy_score(ref: str, cols: List[str]) -> str:
+    """SQL for how close the search words ($ref, a text[]) are to these columns (0..1): the weakest word's best column."""
+    fn = f'"{TRGM_SCHEMA}".strict_word_similarity'
+    best = "GREATEST(" + ", ".join(f"{fn}(w, lower(coalesce({c}, '')))" for c in cols) + ")"
+    return f"(SELECT coalesce(min({best}), 0) FROM unnest({ref}::text[]) AS w)"
+
+
 def id_like(typed: str) -> str:
     """LIKE pattern for part of an order ID (with or without Flipkart's OD: the digits are looked for anywhere)."""
     return "%" + norm_id(typed) + "%"
@@ -1200,6 +1229,12 @@ def order_filters(
         if id_prefix(q):  # Rule: an order ID matches on its first 8 digits (the rest may be mistyped)
             args.append(id_prefix(q) + "%")
             extra += f" OR regexp_replace(order_id, '[^0-9]', '', 'g') LIKE ${len(args)}"
+        if fuzzy_text(q):  # Rule: names match with a typo too (closest first in the list)
+            args.append(fuzzy_text(q))
+            f = f"${len(args)}"
+            extra += (f" OR {fuzzy_score(f, ['product_name', 'buyer_name'])} >= {FUZZY_MIN}"
+                      f" OR (customer_phone <> '' AND EXISTS (SELECT 1 FROM wa_contacts wc WHERE wc.customer_phone = orders.customer_phone"
+                      f" AND {fuzzy_score(f, ['wc.name'])} >= {FUZZY_MIN}))")
         conds.append(f"(order_id ILIKE ${i} OR product_name ILIKE ${i} OR charm ILIKE ${i} OR notes ILIKE ${i} OR colour ILIKE ${i} OR customer_phone ILIKE ${i} OR buyer_name ILIKE ${i}"
                      f" OR (customer_phone <> '' AND EXISTS (SELECT 1 FROM wa_contacts wc WHERE wc.customer_phone = orders.customer_phone AND wc.name ILIKE ${i})){extra})")
     if phone and phone.strip():
@@ -1241,7 +1276,13 @@ async def list_orders(
     tz: int = 330,
 ):
     where, args = order_filters(q, phone, order_id, start, end, tz)
-    rows = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders{where} ORDER BY created_at DESC", *args)
+    order = "created_at DESC"
+    if fuzzy_text(q):  # exact matches first, then the closest names, newest first within each
+        args += [_like(q.strip()), fuzzy_text(q)]
+        e, f = f"${len(args) - 1}", f"${len(args)}"
+        order = (f"(order_id ILIKE {e} OR product_name ILIKE {e} OR buyer_name ILIKE {e} OR charm ILIKE {e} OR notes ILIKE {e}) DESC, "
+                 f"round({fuzzy_score(f, ['product_name', 'buyer_name'])}::numeric, 1) DESC, created_at DESC")
+    rows = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders{where} ORDER BY {order}", *args)
     return [row_dict(r) for r in rows]
 
 
@@ -6010,6 +6051,7 @@ async def inbox_conversations(
 ):
     conds: List[str] = []
     args: List[Any] = []
+    ranking = ""  # a typo-tolerant search puts direct matches first
     if not (q and q.strip()):  # searching looks through archived chats too
         conds.append("c.archived" if archived else "NOT c.archived")
     if number:
@@ -6042,6 +6084,15 @@ async def inbox_conversations(
             args.append(id_text_regex(id_prefix(query)))
             cond += (f" OR EXISTS (SELECT 1 FROM wa_messages m WHERE m.number_label = c.number_label"
                      f" AND m.customer_phone = c.customer_phone AND (m.body ~ ${len(args)} OR m.ai_note ~ ${len(args)}))")
+        if fuzzy_text(query):  # Rule: a name with a typo finds the chat (profile name, or the name / buyer on its orders)
+            args.append(fuzzy_text(query))
+            f = f"${len(args)}"
+            fuzzy_order = f"{fuzzy_score(f, ['c.name'])}"
+            cond += (f" OR {fuzzy_score(f, ['c.name'])} >= {FUZZY_MIN}"
+                     f" OR EXISTS (SELECT 1 FROM orders o WHERE o.customer_phone = c.customer_phone AND c.customer_phone <> ''"
+                     f" AND {fuzzy_score(f, ['o.product_name', 'o.buyer_name'])} >= {FUZZY_MIN})")
+            ranking = (f"(c.name ILIKE ${i} OR c.last_preview ILIKE ${i} OR c.customer_phone ILIKE ${i}) DESC, "
+                       f"round({fuzzy_order}::numeric, 1) DESC, ")
         conds.append(cond + ")")
     args.append(current_user.get())
     me = len(args)
@@ -6052,7 +6103,7 @@ async def inbox_conversations(
         f"""SELECT c.*, EXISTS (SELECT 1 FROM saved_contacts s WHERE s.phone = c.customer_phone) AS saved_contact, (SELECT count(*) FROM orders o WHERE o.customer_phone = c.customer_phone
                           AND c.customer_phone <> '') AS order_count, {TEAM_UNREAD_SQL.format(me=me)} AS team_unread
             FROM wa_contacts c {"WHERE " + " AND ".join(conds) if conds else ""}
-            ORDER BY (c.pinned_at IS NOT NULL AND NOT c.archived) DESC, c.pinned_at DESC NULLS LAST,
+            ORDER BY {ranking}(c.pinned_at IS NOT NULL AND NOT c.archived) DESC, c.pinned_at DESC NULLS LAST,
                      c.last_message_at DESC LIMIT ${len(args)}""",
         *args,
     )
