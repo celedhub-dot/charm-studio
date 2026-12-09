@@ -136,7 +136,7 @@ try:
     txt = engraving.build_txt(blocks).replace("\r\n", "\n")
     check(txt.startswith("LEATHER STRIP NAMES (4)\nAarav\nRiya\nHappy journey\n\nNoor\nTara\n"), "leather names first, caption under its name, then the diaries' names", txt[:120])
     check("METAL KEYCHAIN (1)\nDev" in txt and "BOTTLE (1)\nIra" in txt, "metal items under their own headings")
-    check("DIARY (2) - ALREADY IN LEATHER STRIP NAMES\nNoor\nTara\n" in txt and "GLITTER PEN (1)\nTara\n" in txt and "COMBO" not in txt and "[" not in txt,
+    check("DIARY" not in txt and "GLITTER PEN (1)\nTara\n" in txt and "COMBO" not in txt and "[" not in txt,
           "a combo's items are listed under their own products, no COMBOS section", txt)
     check("NAME MISSING (1) - DO NOT ENGRAVE, ASK CUSTOMER\n357000000000000001" in txt, "missing names say what to do")
     old = [("leather", ["Aarav"]), ("combo", ["[WALLET]", "Asha", ""]), ("combo", ["[PASSPORT COVER]", "Asha", "Happy journey", ""]), ("combo", ["[PEN (TYPE NOT CLEAR)]", "Asha", ""])]

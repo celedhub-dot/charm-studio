@@ -4,7 +4,7 @@ Both use the same sections (TXT_SECTIONS), so their headings and counts always a
   LEATHER STRIP NAMES - every leather item (wallet, purse, clutch, passport cover, sunglasses cover, leather keychain,
                         luggage tag), also from combos, plus the diaries
   then one section per other product; a combo's keychain or pen is listed with the other keychains or pens
-  DIARY repeats the diary names (for matching), NAME MISSING lists Order IDs that must not be engraved.
+  NAME MISSING lists Order IDs that must not be engraved.
 One line is one piece. The list page also shows the label's page number.
 """
 from __future__ import annotations
@@ -327,8 +327,8 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
 
 
 def with_leather(blocks: List[Tuple[str, Any]]) -> List[Tuple[str, Any]]:
-    """Rule: a diary's name is engraved on a leather strip too, so it's in both sections."""
-    return [x for sec, lines in blocks for x in ([("leather", lines)] if sec == "diary" else []) + [(sec, lines)]]
+    """Rule: a diary's name is engraved on a leather strip: it's listed with the leather strip names only."""
+    return [("leather" if sec == "diary" else sec, lines) for sec, lines in blocks]
 
 
 def out_of_combos(blocks: List[Tuple[str, List[str]]]) -> List[Tuple[str, List[str]]]:
