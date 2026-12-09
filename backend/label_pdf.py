@@ -287,12 +287,6 @@ def _a4_page_with_box(out: fitz.Document, src: fitz.Document, pno: int, stamp: O
     return True
 
 
-def _small_label_fit(w: float, h: float, box_h: float, margin: float = 3.0) -> float:
-    """Scale that fits one small label plus its box in a quarter of an A4 sheet."""
-    cell_w, cell_h = A4_W / 2, A4_H / 2
-    return min(1.0, (cell_w - 2 * margin) / w, (cell_h - 2 * margin - BOX_GAP - box_h) / h)
-
-
 def build_label_pdf(src: fitz.Document, stamps: List[Optional[tuple]], position: str, font_size: float) -> bytes:
     """The PDF to print, made in one go. See label_pdf_steps."""
     out = label_pdf(src, stamps, position, font_size)
@@ -312,48 +306,18 @@ def label_pdf(src: fitz.Document, stamps: List[Optional[tuple]], position: str, 
 
 
 def label_pdf_steps(src: fitz.Document, stamps: List[Optional[tuple]], position: str, font_size: float):
-    """Generator: pauses after each page and returns the PDF to print. A4 label pages get the box right below the label; small labels (e.g. Flipkart 4x6) are laid
-    out 4 per A4 sheet with the box under each; other pages fall back to the corner sticker. stamps[i] is
+    """Generator: pauses after each page and returns the PDF to print. A4 label pages get the box right below the label; small labels (e.g. Flipkart 4x6) go
+    on their own page each, with the box under the label; other pages fall back to the corner sticker. stamps[i] is
     (header, lines, colour) for page i, or None for no box."""
     out, boxes = fitz.open(), Boxes()
     small_fs = min(font_size, 7.5)
-    min_box = 42.0  # labels without a box get the same size as labels with a short one
-    queue: List[tuple] = []  # small labels waiting to be put 4 per sheet: (page number, scale, box)
-
-    def flush() -> None:
-        while queue:
-            group, queue[:] = queue[:4], queue[4:]
-            sheet = out.new_page(width=A4_W, height=A4_H)
-            for k, (pno, scale, box) in enumerate(group):
-                pg = src[pno]
-                w, h = pg.rect.width * scale, pg.rect.height * scale
-                cx, cy = (k % 2) * A4_W / 2, (k // 2) * A4_H / 2
-                x0, y0 = cx + (A4_W / 2 - w) / 2, cy + 3
-                sheet.show_pdf_page(fitz.Rect(x0, y0, x0 + w, y0 + h), src, pno)
-                if box:
-                    boxes.place(sheet, cx + (A4_W / 2 - box[1]) / 2, y0 + h + BOX_GAP, box)
-            # light cut guides between the four labels
-            grey = (0.75, 0.75, 0.75)
-            sheet.draw_line((A4_W / 2, 6), (A4_W / 2, A4_H - 6), color=grey, width=0.4, dashes="[3 3] 0")
-            if len(group) > 2:
-                sheet.draw_line((6, A4_H / 2), (A4_W - 6, A4_H / 2), color=grey, width=0.4, dashes="[3 3] 0")
-
     for pno in range(src.page_count):
         yield
         page = src[pno]
         w, h = page.rect.width, page.rect.height
         stamp = stamps[pno]
-        if w < 400 and h < 650:  # a small shipping label
-            room = A4_H / 2 - 6 - BOX_GAP - h * 0.9  # the box's height when the label is at 90%
-            box = boxes.make(stamp, min(w, A4_W / 2 - 6), small_fs, room) if stamp and room >= min_box else None
-            if box and box[2] > room:  # long details: use the whole quarter's width
-                box = boxes.make(stamp, A4_W / 2 - 10, small_fs, room)
-            scale = _small_label_fit(w, h, max(min_box, box[2] if box else 0))
-            if scale >= 0.9 and bool(box) == bool(stamp):
-                queue.append((pno, scale, box))
-                continue
-            flush()
-            # too big for 4 per sheet: keep it on its own page, box right below where the label's content ends
+        if w < 400 and h < 650:  # a small shipping label (e.g. Flipkart 4x6)
+            # Rule: every label on its own page, box right below where the label's content ends
             # (the page is made taller only when there's no blank space left under the label)
             content = page_content_boxes(page)
             content_bottom = max((b.y1 for b in content), default=h)
@@ -370,13 +334,11 @@ def label_pdf_steps(src: fitz.Document, stamps: List[Optional[tuple]], position:
             if stamp:
                 boxes.place(new, left, (h if extra else content_bottom) + BOX_GAP, box)
             continue
-        flush()
         if _a4_page_with_box(out, src, pno, stamp, font_size, boxes):
             continue
         out.insert_pdf(src, from_page=pno, to_page=pno)
         if stamp:
             place_sticker(boxes, out[-1], position, stamp, font_size)
-    flush()
     yield from boxes.finish(out)
     return out
 

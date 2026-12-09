@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { FloppyDisk } from "@phosphor-icons/react";
 import { saveSettings, errorMessage } from "../../lib/api";
 import { useSession } from "../../lib/session";
-import { Input, Label, Switch, Spinner } from "../../components/ui/primitives";
+import { Label, Switch, Spinner } from "../../components/ui/primitives";
 import { SimpleSelect } from "../../components/ui/overlays";
 import { Button } from "../../components/ui/button";
 import SettingsCard from "./SettingsCard";
@@ -16,13 +16,13 @@ export default function LabelsTab() {
   const [saving, setSaving] = useState(false);
   useEffect(() => setForm(settings?.labels || saved), [settings?.labels]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const dirty = form.position !== saved.position || Number(form.font_size) !== Number(saved.font_size) || form.skip_unmatched !== saved.skip_unmatched;
+  const dirty = form.position !== saved.position || form.skip_unmatched !== saved.skip_unmatched;
 
   const save = async (e) => {
     e.preventDefault();
     setSaving(true);
     try {
-      setSettings(await saveSettings("labels", { ...form, font_size: Number(form.font_size) || 8 }));
+      setSettings(await saveSettings("labels", { ...form, font_size: 8 }));
       toast.success("Label defaults saved");
     } catch (err) {
       toast.error(errorMessage(err));
@@ -43,7 +43,7 @@ export default function LabelsTab() {
           </Button>
         }
       >
-        <div className="grid gap-5 sm:grid-cols-3">
+        <div className="grid gap-5 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label title="Meesho, Flipkart and most labels get the box right below the label. The corner is used only for layouts Custom Label doesn't recognise.">
               Corner (unusual labels only)
@@ -52,20 +52,6 @@ export default function LabelsTab() {
               <StickerPreview position={form.position} />
               <SimpleSelect value={form.position} onValueChange={(v) => setForm({ ...form, position: v })} options={POSITIONS} testId="default-position-select" />
             </div>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="default-font-size">Font size (pt)</Label>
-            <Input
-              id="default-font-size"
-              data-testid="default-font-size-input"
-              type="number"
-              min={5}
-              max={14}
-              step={0.5}
-              value={form.font_size}
-              onChange={(e) => setForm({ ...form, font_size: e.target.value })}
-            />
-            <p className="text-xs text-muted">5 to 14. 8 fits most labels.</p>
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="default-skip">Skip unmatched pages</Label>

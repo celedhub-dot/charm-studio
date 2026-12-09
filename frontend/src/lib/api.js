@@ -132,12 +132,11 @@ export const analyzePdf = (file, model = "", effort = "medium") => {
   return api.post("/pdf/analyze", fd).then((r) => r.data);
 };
 // One label page as it will print (PNG blob). details: order fields, {not_found, id}, or null for no box.
-export const previewLabel = (file, page, { position, fontSize }, details, signal) => {
+export const previewLabel = (file, page, { position }, details, signal) => {
   const fd = new FormData();
   fd.append("file", file);
   fd.append("page", String(page));
   fd.append("position", position);
-  fd.append("font_size", String(fontSize));
   if (details) fd.append("details", JSON.stringify(details));
   // a busy server can refuse a request for a moment: try again before showing an error
   const send = (left) =>
@@ -159,14 +158,13 @@ export const engravingTxtFromFilled = (file) => {
   return api.post("/pdf/engraving-txt", fd, { responseType: "blob" });
 };
 export const confirmExtraCharms = (id, confirm) => api.post(`/orders/${id}/extra-charms`, { confirm }).then((r) => r.data);
-export const annotatePdf = (file, { position, skipUnmatched, fontSize, overrides, engravingList = true, output = "pdf" }) => {
+export const annotatePdf = (file, { position, skipUnmatched, overrides, engravingList = true, output = "pdf" }) => {
   const fd = new FormData();
   fd.append("output", output);
   fd.append("engraving_list", engravingList ? "true" : "false");
   fd.append("file", file);
   fd.append("position", position);
   fd.append("skip_unmatched", skipUnmatched ? "true" : "false");
-  fd.append("font_size", String(fontSize));
   fd.append("overrides", JSON.stringify(overrides || {}));
   return api.post("/pdf/annotate", fd, { responseType: "blob" });
 };

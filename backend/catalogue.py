@@ -424,12 +424,19 @@ _TITLE_PRODUCT = [(r"\bimported\b|\bpremium\b|\bgrain\b", "Imported"), (r"\btext
                   (r"\bminimal\b", "Minimal"), (r"\bdoctor\b|\bca\b|\badvocate\b", "CA")]
 
 
-def default_product_name(item: str, title: str, table: Dict[str, Tuple[str, str]]) -> str:
-    """'Imported Passport Cover' when the title says imported, else the item's usual name ('Passport Cover')."""
-    low = (title or "").lower()
+def default_product_name(item: str, title: str, table: Dict[str, Tuple[str, str]], sku: str = "") -> str:
+    """The product a listing most likely is: a product name written in the title ("Premium Mk Wallet" -> MK Wallet),
+    else a word naming the type in the title or SKU ("imported" -> Imported Passport Cover), else the item's usual name.
+    SKU codes (HB, LW, MK...) are not used: the shop's own corrections show they mean different things."""
+    low = re.sub(r"\s+", " ", (title or "").lower())
+    mine = sorted((name for name, it in table.values() if it == item), key=len, reverse=True)
+    for name in mine:
+        if " " in name and re.search(rf"\b{re.escape(name.lower())}\b", low):
+            return name
+    words = low + " " + " ".join(re.findall(r"[a-z]+", (sku or "").lower()))
     for rx, word in _TITLE_PRODUCT:
-        if re.search(rx, low):
-            hit = next((name for name, it in table.values() if it == item and name.lower().startswith(word.lower() + " ")), "")
+        if re.search(rx, words):
+            hit = next((name for name in mine if name.lower().startswith(word.lower() + " ")), "")
             if hit:
                 return hit
     return DEFAULT_PRODUCT.get(item, item.title() if item else "Product")

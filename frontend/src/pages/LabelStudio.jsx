@@ -148,7 +148,7 @@ function LabelPreview({ file, page, opts, details, className }) {
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file, page, opts.position, opts.fontSize, key]);
+  }, [file, page, opts.position, key]);
   useEffect(() => () => url && URL.revokeObjectURL(url), [url]);
   return (
     <div className={cn("relative grid min-h-48 place-items-center rounded-xl border border-line bg-sand/50 p-2", className)} data-testid="label-preview">
@@ -372,7 +372,6 @@ export default function LabelStudio() {
   const defaults = settings?.labels;
   const [position, setPosition] = useState(defaults?.position || "bottom-right");
   const [skipUnmatched, setSkipUnmatched] = useState(!!defaults?.skip_unmatched);
-  const [fontSize, setFontSize] = useState(defaults?.font_size || 8);
   const [engravingList, setEngravingList] = useState(true);
   // Settings may arrive after this page opens: apply the saved defaults once.
   const appliedDefaults = useRef(!!defaults);
@@ -381,7 +380,6 @@ export default function LabelStudio() {
       appliedDefaults.current = true;
       setPosition(defaults.position);
       setSkipUnmatched(!!defaults.skip_unmatched);
-      setFontSize(defaults.font_size);
     }
   }, [defaults]);
   const [overrides, setOverrides] = useState({}); // page -> order
@@ -434,7 +432,7 @@ export default function LabelStudio() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [analysis, overrides, find]);
-  const opts = useMemo(() => ({ position, fontSize }), [position, fontSize]);
+  const opts = useMemo(() => ({ position }), [position]);
 
   const counts = useMemo(() => {
     const c = { matched: 0, not_found: 0, needs_review: 0, no_id: 0 };
@@ -455,7 +453,7 @@ export default function LabelStudio() {
           ov[page.page] ??= page.status === "matched" || page.check_names ? page.matches[0].id : "__unmatched__";
         }
       }
-      const res = await annotatePdf(file, { position, skipUnmatched, fontSize, overrides: ov, engravingList, output });
+      const res = await annotatePdf(file, { position, skipUnmatched, overrides: ov, engravingList, output });
       if (output === "txt") {
         downloadBlob(res.data, filenameFromDisposition(res.headers["content-disposition"], "engraving.txt"));
         toast.success("Engraving .txt downloaded");
@@ -515,7 +513,7 @@ export default function LabelStudio() {
     <div>
       <PageHeader
         title="Label Studio"
-        subtitle="Upload the day's label PDF from Meesho or Flipkart. We find each Order ID and put the customisation box right below each label. Small 4x6 labels come out 4 per A4 sheet: print at actual size (100%)."
+        subtitle="Upload the day's label PDF from Meesho or Flipkart. We find each Order ID and put the customisation box right below each label. Every label comes out on its own page."
         actions={
           analysis && (
             <Button variant="outline" onClick={reset} data-testid="label-reset-btn">
@@ -587,7 +585,7 @@ export default function LabelStudio() {
         <div className="page-enter grid gap-6">
           <Card>
             <CardContent className="grid gap-5 p-5 lg:grid-cols-[1fr_auto] lg:items-end">
-              <div className="grid gap-4 sm:grid-cols-4">
+              <div className="grid gap-4 sm:grid-cols-3">
                 <div className="space-y-1.5">
                   <Label title="Meesho, Flipkart and most labels get the box right below the label. The corner is used only for layouts Custom Label doesn't recognise.">
                     Corner (unusual labels only)
@@ -596,19 +594,6 @@ export default function LabelStudio() {
                     <StickerPreview position={position} />
                     <SimpleSelect value={position} onValueChange={setPosition} options={POSITIONS} testId="sticker-position-select" />
                   </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="font-size">Font size (pt)</Label>
-                  <Input
-                    id="font-size"
-                    data-testid="font-size-input"
-                    type="number"
-                    min={5}
-                    max={14}
-                    step={0.5}
-                    value={fontSize}
-                    onChange={(e) => setFontSize(Number(e.target.value) || 8)}
-                  />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="skip-unmatched">Skip unmatched pages</Label>

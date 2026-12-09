@@ -2363,6 +2363,7 @@ def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
     return ("CUSTOMISATION", lines, GREEN)
 
 
+LABEL_FONT_SIZE = 8.0  # every label box uses this size
 PANEL_NOTE = "(**check product Name in panel)"  # printed on every label box
 
 
@@ -2408,7 +2409,7 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
 
     def pname_for(item: str, k: int) -> str:
         names = next((v for i, v in by_item.items() if engraving.same_item(i, item)), [])
-        return names[k % len(names)] if names else cat.default_product_name(item, title, table)
+        return names[k % len(names)] if names else cat.default_product_name(item, title, table, (listing or {}).get("sku", ""))
 
     sets: List[List[str]] = [[] for _ in range(max(1, qty))]
     totals: Dict[str, int] = {}
@@ -2459,7 +2460,7 @@ async def pdf_preview(
     """One label page as it will print (PNG): with the given details, a 'not found' box, or no box."""
     if position not in ("bottom-right", "bottom-left", "top-right", "top-left"):
         position = "bottom-right"
-    font_size = max(5.0, min(float(font_size), 14.0))
+    font_size = LABEL_FONT_SIZE  # Rule: one fixed size; the setting was removed
     try:
         d = json.loads(details) if details else None
     except json.JSONDecodeError:
@@ -2599,7 +2600,7 @@ async def pdf_annotate(
 ):
     if position not in ("bottom-right", "bottom-left", "top-right", "top-left"):
         position = "bottom-right"
-    font_size = max(5.0, min(float(font_size), 14.0))
+    font_size = LABEL_FONT_SIZE  # Rule: one fixed size; the setting was removed
     try:
         raw_overrides = json.loads(overrides) if overrides else {}
         override_map: Dict[str, str] = {str(k): str(v) for k, v in raw_overrides.items() if v}

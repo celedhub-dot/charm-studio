@@ -100,20 +100,20 @@ check(order_row and order_row.y1 < box.y0, "box doesn't cover the label")
 check(text_rect(pg, "Tax is not payable") is not None, "invoice still all there")
 check(text_rect(out[1], "CUSTOMISATION").y0 > text_rect(out[1], "Product Details").y1, "label-only page: box below the label")
 
-print("Flipkart 4x6: four per A4 sheet, box under each")
+print("Flipkart 4x6: every label on its own page, box under each")
 src = pymupdf.open()
 for k in range(5):
     flipkart_small(src, f"OD43895092036436910{k}")
 stamps = [STAMP] * 5
 stamps[1] = ("ORDER NOT FOUND", ["ID: OD438950920364369101", "Check the order in Charm.Studio", ""], server.RED)
 out = pymupdf.open(stream=server.build_label_pdf(src, stamps, "bottom-right", 8), filetype="pdf")
-check(out.page_count == 2 and out[0].rect.width == 595 and out[0].rect.height == 842, "5 small labels -> 2 A4 sheets")
-t = out[0].get_text()
-check(t.count("CUSTOMISATION") == 3 and t.count("ORDER NOT FOUND") == 1, "box for each label on the sheet")
-first_box = min(out[0].search_for("CUSTOMISATION"), key=lambda r: (r.y0, r.x0))
-first_printed = min(out[0].search_for("Printed at"), key=lambda r: (r.y0, r.x0))
-check(first_printed.y1 < first_box.y0 and first_box.y0 - first_printed.y1 < 30, "box sits just below its label (with a gap)")
-check(out[1].get_text().count("CUSTOMISATION") == 1, "fifth label on the second sheet")
+check(out.page_count == 5 and all(abs(pg.rect.width - src[0].rect.width) < 1 for pg in out), "5 small labels -> 5 pages, label width kept")
+check([pg.get_text().count("CUSTOMISATION") for pg in out] == [1, 0, 1, 1, 1] and out[1].get_text().count("ORDER NOT FOUND") == 1,
+      "one box on each page")
+check(all(len(pg.search_for("OD43895092036436910")) >= 1 for pg in out), "each page holds its own label")
+first_box = text_rect(out[0], "CUSTOMISATION")
+printed = text_rect(out[0], "Printed at")
+check(printed and first_box and printed.y1 < first_box.y0 and first_box.y0 - printed.y1 < 30, "box sits just below its label (with a gap)")
 
 print("Other layouts")
 src = pymupdf.open()
