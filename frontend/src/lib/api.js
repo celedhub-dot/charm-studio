@@ -234,6 +234,8 @@ export const exportChat = async (label, phone, media) => {
   downloadBlob(res.data, filenameFromDisposition(res.headers["content-disposition"], media ? "WhatsApp Chat.zip" : "WhatsApp Chat.txt"));
 };
 export const readOrdersAgain = (label, phone) => api.post(`${threadPath(label, phone)}/read-orders`).then((r) => r.data);
+export const editPending = (label, phone, index, data) => api.put(`${threadPath(label, phone)}/pending/${index}`, data).then((r) => r.data);
+export const dropPending = (label, phone, index) => api.delete(`${threadPath(label, phone)}/pending/${index}`).then((r) => r.data);
 export const sendInboxMessage = (numberLabel, to, text) =>
   api.post("/inbox/send", { number_label: numberLabel, to, text }).then((r) => r.data);
 // number / archived: what "shown" (the Unread filter's count) covers

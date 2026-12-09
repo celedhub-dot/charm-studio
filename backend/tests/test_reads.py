@@ -7,6 +7,7 @@ starting and stopping it like a deploy would. WhatsApp is faked; no AI key (orde
     .venv/Scripts/python.exe tests/test_reads.py
 """
 import asyncio
+import json
 import os
 import secrets
 import sys
@@ -114,6 +115,28 @@ try:
         tok = c.post("/api/account/setup", headers=H(tok), json={"name": "Owner", "email": "o@x.test", "password": "mango-river-42"}).json()["token"]
         n = c.post("/api/wa/numbers", headers=H(tok), json={"label": "Shop", "provider": "360dialog", "phone_id": "918339039324", "token": "d360-test-key-0123456789ABCD"}).json()
         hook = n["webhook_url"].replace("https://api.example.test", "")
+
+        print("Staff fix a pending entry (details without an Order ID) by hand")
+        P = "919000000009"
+        msg(hook, c, "p0", P, "hello")
+
+        async def set_pending(items):
+            conn = await asyncpg.connect(os.environ["DATABASE_URL"], statement_cache_size=0)
+            await conn.execute(f'SET search_path TO "{SCHEMA}"')
+            await conn.execute("UPDATE wa_contacts SET pending_details=$1::jsonb WHERE customer_phone=$2", json.dumps(items), P)
+            await conn.close()
+        asyncio.run(set_pending([{"order_id": "", "product_name": "Asha", "charm": "5", "notes": "screenshot without an ID"},
+                                 {"order_id": "", "product_name": "Ravi", "charm": "", "notes": ""}]))
+        base = f"/api/inbox/conversations/Shop/{P}/pending"
+        r = c.put(f"{base}/1", headers=H(tok), json={"product_name": "Ravi Kumar", "charm": "12", "colour": "Brown", "quantity": "", "notes": ""})
+        check(r.status_code == 200 and r.json()["pending_orders"][1]["product_name"] == "Ravi Kumar"
+              and r.json()["pending_orders"][1]["charm"] == "12" and r.json()["pending_orders"][0]["product_name"] == "Asha", "edit keeps the other entry", r.text)
+        th = c.get(f"/api/inbox/conversations/Shop/{P}", headers=H(tok)).json()
+        check([x["product_name"] for x in th["pending_orders"]] == ["Asha", "Ravi Kumar"], "the chat shows the fixed details", th["pending_orders"])
+        r = c.delete(f"{base}/0", headers=H(tok))
+        check(r.status_code == 200 and [x["product_name"] for x in r.json()["pending_orders"]] == ["Ravi Kumar"], "a saved entry is dropped", r.text)
+        check(c.put(f"{base}/5", headers=H(tok), json={"product_name": "X"}).status_code == 404, "a gone entry says so")
+        check(c.delete(f"{base}/0").status_code == 401, "needs a login")
 
         print("Normal read")
         msg(hook, c, "w1", "919000000001", "Order 111111111111_1 please")

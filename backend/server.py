@@ -6152,6 +6152,45 @@ async def inbox_read_orders(label: str, phone: str):
     return {**result, "ai_ready": ai_ready(), "days": 14, "saved_total": saved}
 
 
+PENDING_FIELDS = ("product_name", "charm", "colour", "quantity", "notes")
+
+
+class PendingIn(BaseModel):
+    product_name: str = Field("", max_length=300)
+    charm: str = Field("", max_length=200)
+    colour: str = Field("", max_length=100)
+    quantity: str = Field("", max_length=20)
+    notes: str = Field("", max_length=1000)
+
+
+async def _pending(label: str, phone: str) -> List[Dict[str, Any]]:
+    await _thread(label, phone)  # 404 if unknown
+    items = await db().fetchval("SELECT pending_details FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", label, phone)
+    return list(items or [])
+
+
+@api.put("/inbox/conversations/{label}/{phone}/pending/{index}")
+async def inbox_edit_pending(label: str, phone: str, index: int, body: PendingIn):
+    """Fix details the bot collected without an Order ID ("Pending order ID" in the chat's order details)."""
+    items = await _pending(label, phone)
+    if not 0 <= index < len(items):
+        raise HTTPException(404, "That pending entry is gone: refresh the chat")
+    items[index] = {**items[index], **{k: getattr(body, k).strip() for k in PENDING_FIELDS}}
+    await db().execute("UPDATE wa_contacts SET pending_details=$3 WHERE number_label=$1 AND customer_phone=$2", label, phone, items)
+    return {"pending_orders": items}
+
+
+@api.delete("/inbox/conversations/{label}/{phone}/pending/{index}")
+async def inbox_drop_pending(label: str, phone: str, index: int):
+    """Drop a pending entry: it was saved as an order with its Order ID, or it isn't an order."""
+    items = await _pending(label, phone)
+    if not 0 <= index < len(items):
+        raise HTTPException(404, "That pending entry is gone: refresh the chat")
+    items.pop(index)
+    await db().execute("UPDATE wa_contacts SET pending_details=$3 WHERE number_label=$1 AND customer_phone=$2", label, phone, items)
+    return {"pending_orders": items}
+
+
 class ChatStateIn(BaseModel):
     pinned: Optional[bool] = None
     muted: Optional[bool] = None
