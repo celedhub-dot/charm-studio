@@ -184,12 +184,12 @@ check(txt([{"product_name": "Front: Asha, Back: Ravi"}], "Metal Keychain") == tx
 check(txt([{"product_name": FB}], "") == [("unknown", x[1]) for x in got], "the words Front and Back are never engraved, also when the product isn't known")
 check(txt([{"product_name": "Asha | Ravi"}], "Metal Keychain pack of 2") == [("metal", ["Asha"]), ("metal", ["Ravi"])], "two keychains with a name each")
 check(server.name_parts("Front: Asha, Back: Ravi") == ["Front: Asha, Back: Ravi"] and len(server.name_parts(FB)) == 3, "a comma between two sides doesn't make two pieces")
-box = [x for x in server.order_stamp({"product_name": FB, "quantity": "3"})[1]]
+box = [x for x in server.order_stamp({"product_name": FB, "quantity": "3"})[1] if x != server.PANEL_NOTE]
 check(box[0] == "1. Front: SP Living / 9000000000, Back: Ground Floor" and box[2].startswith("3. ") and "2nd Floor" in box[2], "the label's box has a line for each", box)
-box = server.order_stamp({"product_name": "Asha | Ravi", "charm": "11 (Camera) | -"})[1]
+box = [x for x in server.order_stamp({"product_name": "Asha | Ravi", "charm": "11 (Camera) | -"})[1] if x != server.PANEL_NOTE]
 check(box[0] == "1. Asha  ·  11 (Camera)" and box[1] == "2. Ravi", "with its own charm", box)
 
-lines = server.combo_stamp([{"product_name": "Asha", "notes": "Item: Keychain; Item: Passport cover"}])[1]
+lines = [x for x in server.combo_stamp([{"product_name": "Asha", "notes": "Item: Keychain; Item: Passport cover"}])[1] if x != server.PANEL_NOTE]
 check(lines[0] == "Keychain + Passport cover: Asha", "the label's box names both items", lines)
 
 try:

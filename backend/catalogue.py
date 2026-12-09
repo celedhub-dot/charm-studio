@@ -11,7 +11,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 ITEM_ORDER = ["wallet", "purse", "clutch", "passport cover", "leather keychain", "luggage tag", "sunglasses cover",
               "metal keychain", "keychain", "metal pen", "glitter pen", "pen", "diary",
-              "bottle", "bracelet", "kada", "rakhi", "chain", "card holder", "belt"]
+              "bottle", "bracelet", "kada", "rakhi", "chain", "card holder", "belt", "rose", "card", "heart box"]
 
 # what each item type needs (wallet/purse/clutch/passport/leather keychain take a charm number;
 # a metal keychain takes a name and/or a logo image; pens, bracelets, rakhis and chains only a name;
@@ -23,7 +23,98 @@ NEEDS: Dict[str, Tuple[bool, bool]] = {  # item -> (name, charm)
     "pen": (True, False), "metal pen": (True, False), "glitter pen": (True, False), "diary": (True, True),
     "bracelet": (True, False), "kada": (True, False), "rakhi": (True, False), "chain": (True, False),
     "card holder": (False, False), "belt": (False, False),
+    "rose": (False, False), "card": (False, False), "heart box": (False, False),  # gifts packed with a set: no name
 }
+
+# The shop's product names (as staff call them), each with the item type that decides how it is engraved and
+# how many charms it takes. Staff can add more in the dashboard (stored in product_names).
+PRODUCT_NAMES: List[Tuple[str, str]] = [
+    ("MK Wallet", "wallet"), ("Imported Wallet", "wallet"), ("Texture Wallet", "wallet"), ("Changer Wallet", "wallet"),
+    ("Hornbull Wallet", "wallet"), ("Ladies Wallet", "purse"),
+    ("3 Fold Clutch", "clutch"), ("4 Fold Clutch", "clutch"), ("Single Fold Clutch", "clutch"), ("Minimal Clutch", "clutch"),
+    ("MK Passport Cover", "passport cover"), ("Imported Passport Cover", "passport cover"), ("Glitter Passport Cover", "passport cover"),
+    ("Caption Passport Cover", "passport cover"), ("Texture Passport Cover", "passport cover"), ("Croco Passport Cover", "passport cover"),
+    ("Diary", "diary"), ("ST Pen", "pen"), ("Glitter Pen", "glitter pen"), ("Metal Pen", "metal pen"),
+    ("Leather Keychain", "leather keychain"), ("MK Keychain", "leather keychain"), ("Metal Keychain", "metal keychain"),
+    ("House Keychain", "keychain"), ("CA Keychain", "metal keychain"),
+    ("Necklace Chain", "chain"), ("Chain Pendant", "chain"), ("Sunglasses Cover", "sunglasses cover"),
+    ("Luggage Tag", "luggage tag"), ("Imported Luggage Tag", "luggage tag"), ("Kada", "kada"), ("Rakhi", "rakhi"),
+    ("Bracelet", "bracelet"), ("Bottle", "bottle"), ("Belt", "belt"), ("Card Holder", "card holder"),
+    ("Rose", "rose"), ("Card", "card"), ("Heart Box", "heart box"),
+]
+# other spellings staff use: word fixes first, then whole names. Names joined by "/" in the shop's product sheet are one
+# product: "Imported Wallet/Premium Wallet/Grain wallet", "Leather Keychain/L keychain/Lkey/Imported keychain", ...
+PRODUCT_WORD_FIXES = [(r"gliter|gilter|fliter", "glitter"), (r"ladies single fold", "single fold"), (r"textured", "texture"),
+                      (r"lehar", "leher"), (r"spects?|specs", "sunglasses"), (r"keychian|key chain", "keychain"),
+                      (r"teddy heart box", "heart box"), (r"greeting card", "card")]
+PRODUCT_ALIASES = {
+    "wallet": "mk wallet", "mk": "mk wallet", "mkw": "mk wallet",
+    "premium wallet": "imported wallet", "grain wallet": "imported wallet", "iw": "imported wallet", "imw": "imported wallet",
+    "tw": "texture wallet", "leher wallet": "changer wallet", "leher": "changer wallet", "changer": "changer wallet",
+    "hb": "hornbull wallet", "hornbull": "hornbull wallet", "lw": "ladies wallet", "plw": "ladies wallet",
+    "clutch": "3 fold clutch", "3 fold": "3 fold clutch", "3fc": "3 fold clutch", "mclutch": "minimal clutch",
+    "passport cover": "mk passport cover", "passport": "mk passport cover", "mk passport": "mk passport cover", "pc": "mk passport cover",
+    "imported pc": "imported passport cover", "ip": "imported passport cover",
+    "pen": "st pen", "stp": "st pen", "st pen": "st pen", "gp": "glitter pen",
+    "l keychain": "leather keychain", "lkey": "leather keychain", "imported keychain": "leather keychain", "ik": "leather keychain",
+    "imk": "leather keychain",
+    "mkey": "metal keychain", "mkeychain": "metal keychain", "keychain": "metal keychain",
+    "home keychain": "house keychain", "doctor keychain": "ca keychain", "advoc keychain": "ca keychain",
+    "advocate keychain": "ca keychain", "name chain": "necklace chain", "chain": "chain pendant", "cp": "chain pendant",
+    "sunglass cover": "sunglasses cover", "sc": "sunglasses cover", "lt": "luggage tag", "ltag": "luggage tag",
+    "ilt": "imported luggage tag", "greeting": "card", "card/greeting": "card", "gc": "card", "rf": "rose", "k": "kada",
+}
+
+
+def product_table(extra: Iterable[Tuple[str, str]] = ()) -> Dict[str, Tuple[str, str]]:
+    """lower-case product name -> (name as written, item type)."""
+    table = {n.lower(): (n, i) for n, i in PRODUCT_NAMES}
+    table.update({n.strip().lower(): (n.strip(), i) for n, i in extra if n.strip() and i in NEEDS})
+    return table
+
+
+def parse_products(text: str, table: Dict[str, Tuple[str, str]]) -> Tuple[List[Tuple[str, int]], List[str]]:
+    """'2 MK passport cover', 'Leher Wallet, Metal Keychain & Gliter Pen' -> ([(name, count)], [parts not understood])."""
+    found: List[Tuple[str, int]] = []
+    unknown: List[str] = []
+    for raw in re.split(r"\s*(?:,|&|\+|/|\band\b)\s*", text or ""):
+        part = raw.strip(" .-").lower()
+        if not part:
+            continue
+        m = re.match(r"^(\d{1,2})\s*(?:x|nos?\.?|pcs?\.?|pieces?)?\s*(.+)$", part)
+        n, part = (int(m.group(1)), m.group(2).strip()) if m and part not in table and not re.match(r"[34]\s*fold|3fc", part) else (1, part)
+        part = re.sub(r"\s+", " ", part).strip()
+        if part not in table:
+            for a, b in PRODUCT_WORD_FIXES:
+                part = re.sub(rf"\b{a}\b", b, part)
+            part = PRODUCT_ALIASES.get(part, part) if part not in table else part
+        if part.endswith("s") and part[:-1] in table:
+            part = part[:-1]
+        if part in table:
+            name = table[part][0]
+            for k, (have, c) in enumerate(found):
+                if have == name:
+                    found[k] = (have, c + n)
+                    break
+            else:
+                found.append((name, n))
+        else:
+            unknown.append(raw.strip())
+    return found, unknown
+
+
+def products_text(products: List[Tuple[str, int]]) -> str:
+    return ", ".join(f"{n} {name}" if n > 1 else name for name, n in products)
+
+
+def items_from_products(products: List[Tuple[str, int]], table: Dict[str, Tuple[str, str]]) -> str:
+    """The item types (with counts) a list of product names holds: the listing's items_fixed."""
+    counts: Dict[str, int] = {}
+    for name, n in products:
+        item = table.get(name.lower(), ("", ""))[1]
+        if item:
+            counts[item] = counts.get(item, 0) + n
+    return ", ".join(f"{counts[i]} {i}" if counts[i] > 1 else i for i in ITEM_ORDER if i in counts)
 LOGO_OK = {"metal keychain", "keychain", "leather keychain"}
 COLOUR_CHANGE_OK = {"wallet", "purse", "clutch", "passport cover"}
 

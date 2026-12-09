@@ -20,6 +20,13 @@ _SIDE_RE = re.compile(r"(?:other|back|second|another|2nd|dusri|doosri|peeche|pic
 
 def label_product(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[str, int]:
     """(product title, quantity) printed on a Meesho / Flipkart label page ('' / 1 when unclear)."""
+    _, title, qty = label_listing(text, catalogue)
+    return title, qty
+
+
+def label_listing(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[Optional[Dict[str, str]], str, int]:
+    """(the catalogue listing the label's SKU is, or None; product title; quantity)."""
+    hit: Optional[Dict[str, str]] = None
     lines = [ln.strip() for ln in (text or "").splitlines()]
     products = list(catalogue)
     title, qty = "", 1
@@ -60,7 +67,7 @@ def label_product(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[str, 
                 hit = cat.sku_match(sku, products, "flipkart")
                 title = cat.product_text(hit) if hit else printed.strip()
                 break
-    return title[:300], qty
+    return hit, title[:300], qty
 
 
 _FRONT_BACK = re.compile(r"^\s*front\s*(?:side)?\s*[:\-]\s*(.*?)\s*[,;|]\s*back\s*(?:side)?\s*[:\-]\s*(.*?)\s*$", re.I | re.S)

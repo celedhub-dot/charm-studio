@@ -274,3 +274,9 @@ export const downloadOrderSheet = async (start, end, title, extra = {}) => {
   downloadBlob(res.data, filenameFromDisposition(res.headers["content-disposition"], "order_sheet.pdf"));
 };
 export const waTestSend = (data) => api.post("/wa/test-send", data).then((r) => r.data);
+
+// Product names (MK Wallet, Imported Wallet, 3 Fold Clutch...) and what each listing holds
+export const getProductNames = () => api.get("/catalogue/product-names").then((r) => r.data);
+export const addProductName = (name, item) => api.post("/catalogue/product-names", { name, item }).then((r) => r.data);
+export const getListings = (q = "") => api.get("/catalogue/listings", { params: { q } }).then((r) => r.data);
+export const saveListing = (data) => api.put("/catalogue/listing", data).then((r) => r.data);

@@ -1,0 +1,210 @@
+import { useEffect, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { FloppyDisk, Plus } from "@phosphor-icons/react";
+import { getProductNames, addProductName, getListings, saveListing, errorMessage } from "../lib/api";
+import { Input, Label, Spinner } from "./ui/primitives";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, SimpleSelect } from "./ui/overlays";
+import { Button } from "./ui/button";
+
+const KINDS = [
+  { value: "1", label: "Single product" },
+  ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ value: String(n), label: `Combo of ${n} items` })),
+  { value: "new", label: "New product name (not in the list)" },
+];
+const MARKETS = [
+  { value: "meesho", label: "Meesho" },
+  { value: "flipkart", label: "Flipkart" },
+];
+const EMPTY = { sku: "", marketplace: "meesho", shop: "", title: "", product_id: "" };
+
+// Add a new SKU, or change what an existing SKU holds, by the shop's product names (MK Wallet, 3 Fold Clutch...).
+// The label box prints these names with each product's own name and charm.
+export default function ProductListingDialog({ open, onOpenChange }) {
+  const [names, setNames] = useState([]);
+  const [itemTypes, setItemTypes] = useState([]);
+  const [shops, setShops] = useState([]);
+  const [form, setForm] = useState(EMPTY);
+  const [kind, setKind] = useState("1");
+  const [picks, setPicks] = useState([""]);
+  const [found, setFound] = useState(null);
+  const [newName, setNewName] = useState({ name: "", item: "wallet" });
+  const [busy, setBusy] = useState(false);
+
+  const loadNames = () =>
+    getProductNames()
+      .then((d) => {
+        setNames(d.names);
+        setItemTypes(d.items);
+      })
+      .catch((e) => toast.error(errorMessage(e)));
+
+  useEffect(() => {
+    if (!open) return;
+    setForm(EMPTY);
+    setKind("1");
+    setPicks([""]);
+    setFound(null);
+    loadNames();
+    getListings("")
+      .then((d) => setShops(d.shops || []))
+      .catch(() => {});
+  }, [open]);
+
+  const nameOptions = useMemo(() => names.map((n) => ({ value: n.name, label: `${n.name}${n.engraved ? "" : " (no name)"}` })), [names]);
+  const shopNames = useMemo(() => [...new Set(shops.filter((s) => s.marketplace === form.marketplace).map((s) => s.shop))], [shops, form.marketplace]);
+
+  const setCount = (v) => {
+    setKind(v);
+    if (v !== "new") {
+      const n = Number(v);
+      setPicks((p) => Array.from({ length: n }, (_, i) => p[i] || ""));
+    }
+  };
+
+  // an SKU that is already saved: show what it holds now and fill the form
+  const lookUp = async () => {
+    const sku = form.sku.trim();
+    if (!sku) return;
+    try {
+      const d = await getListings(sku);
+      const hit = d.listings.find((l) => l.sku.toLowerCase() === sku.toLowerCase() && l.marketplace === form.marketplace) ||
+        d.listings.find((l) => l.sku.toLowerCase() === sku.toLowerCase());
+      setFound(hit || null);
+      if (hit) {
+        setForm({ sku: hit.sku, marketplace: hit.marketplace, shop: hit.shop, title: "", product_id: hit.product_id });
+        const list = [];
+        (hit.products_fixed || "").split(",").map((s) => s.trim()).filter(Boolean).forEach((p) => {
+          const m = p.match(/^(\d{1,2})\s+(.+)$/);
+          const [n, name] = m ? [Number(m[1]), m[2]] : [1, p];
+          for (let i = 0; i < n; i++) list.push(name);
+        });
+        if (list.length) {
+          setKind(String(Math.min(list.length, 10)));
+          setPicks(list.slice(0, 10));
+        }
+      }
+    } catch (e) {
+      toast.error(errorMessage(e));
+    }
+  };
+
+  const addName = async () => {
+    setBusy(true);
+    try {
+      const d = await addProductName(newName.name.trim(), newName.item);
+      toast.success(`${d.name} added to the product list`);
+      await loadNames();
+      setNewName({ name: "", item: newName.item });
+      setKind("1");
+      setPicks([d.name]);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = async () => {
+    if (!form.sku.trim() || !form.shop.trim()) return toast.error("Fill in the SKU and the shop.");
+    if (picks.some((p) => !p)) return toast.error("Choose a product for every item.");
+    const counts = [];
+    picks.forEach((p) => {
+      const have = counts.find((c) => c.name === p);
+      if (have) have.count += 1;
+      else counts.push({ name: p, count: 1 });
+    });
+    setBusy(true);
+    try {
+      const d = await saveListing({ ...form, products: counts });
+      toast.success(`${d.sku} saved: ${d.products_fixed}`);
+      onOpenChange(false);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-xl" data-testid="listing-dialog">
+        <DialogHeader>
+          <DialogTitle>New SKU / product</DialogTitle>
+          <DialogDescription>Say what the SKU holds by product name. Labels print each product with its own name and charm.</DialogDescription>
+        </DialogHeader>
+        <div className="grid max-h-[65vh] gap-4 overflow-y-auto py-2 pr-1">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="listing-sku">SKU</Label>
+              <Input id="listing-sku" data-testid="listing-sku" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} onBlur={lookUp} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Marketplace</Label>
+              <SimpleSelect value={form.marketplace} onValueChange={(v) => setForm({ ...form, marketplace: v })} options={MARKETS} testId="listing-market" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="listing-shop">Shop</Label>
+              <Input id="listing-shop" list="listing-shops" data-testid="listing-shop" value={form.shop} onChange={(e) => setForm({ ...form, shop: e.target.value })} />
+              <datalist id="listing-shops">
+                {shopNames.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="listing-title">Title / description (optional)</Label>
+              <Input id="listing-title" data-testid="listing-title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            </div>
+          </div>
+          {found && (
+            <p className="rounded-lg bg-forest-50 px-3 py-2 text-xs text-forest" data-testid="listing-found">
+              Already saved: {found.products_fixed || found.reads_as || "nothing set"}. Saving changes it.
+            </p>
+          )}
+          <div className="space-y-1.5">
+            <Label>What it is</Label>
+            <SimpleSelect value={kind} onValueChange={setCount} options={KINDS} testId="listing-kind" />
+          </div>
+          {kind === "new" ? (
+            <div className="grid gap-3 rounded-xl border border-line p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+              <div className="space-y-1.5">
+                <Label htmlFor="new-product-name">Product name</Label>
+                <Input id="new-product-name" data-testid="new-product-name" placeholder="e.g. Royal Wallet" value={newName.name} onChange={(e) => setNewName({ ...newName, name: e.target.value })} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Engraved like</Label>
+                <SimpleSelect value={newName.item} onValueChange={(v) => setNewName({ ...newName, item: v })} options={itemTypes.map((i) => ({ value: i, label: i }))} testId="new-product-item" />
+              </div>
+              <Button type="button" onClick={addName} disabled={busy || newName.name.trim().length < 2} data-testid="new-product-add">
+                {busy ? <Spinner /> : <Plus size={16} />} Add
+              </Button>
+            </div>
+          ) : (
+            <div className="grid gap-2">
+              {picks.map((p, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <span className="w-14 shrink-0 text-xs text-muted">Item {i + 1}</span>
+                  <SimpleSelect
+                    value={p}
+                    onValueChange={(v) => setPicks(picks.map((x, k) => (k === i ? v : x)))}
+                    options={nameOptions}
+                    placeholder="Choose product"
+                    testId={`listing-item-${i}`}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button type="button" onClick={save} disabled={busy || kind === "new"} data-testid="listing-save">
+            {busy ? <Spinner /> : <FloppyDisk size={16} />} Save SKU
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

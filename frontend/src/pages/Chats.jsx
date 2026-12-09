@@ -912,7 +912,7 @@ function OrdersPanel({ thread, onChanged, onConfirm, onClose }) {
             <h3 className="text-sm font-semibold">Pending order ID</h3>
             {pendingOrders.map((order, index) => (
               <PendingEditor key={`${index}-${JSON.stringify(order)}`} order={order} index={index} contact={contact}
-                canEdit={canCreate} onSaved={onChanged} />
+                canEdit={owner} onSaved={onChanged} />
             ))}
           </section>
         )}

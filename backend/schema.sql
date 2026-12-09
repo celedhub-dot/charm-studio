@@ -300,3 +300,15 @@ CREATE TABLE IF NOT EXISTS bot_learning (
     updated_at  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS bot_learning_list_idx ON bot_learning (kind, status, updated_at DESC);
+
+-- the shop's own product names for a listing ("2 MK Passport Cover", "Leher Wallet, Metal Keychain, Glitter Pen"):
+-- printed on the label box; items_fixed is kept in step with it
+ALTER TABLE catalogue_products ADD COLUMN IF NOT EXISTS products_fixed text NOT NULL DEFAULT '';
+-- product names staff added in the dashboard (the built-in ones live in catalogue.PRODUCT_NAMES)
+CREATE TABLE IF NOT EXISTS product_names (
+    name       text PRIMARY KEY,
+    item       text NOT NULL,
+    created_by text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE product_names ENABLE ROW LEVEL SECURITY;

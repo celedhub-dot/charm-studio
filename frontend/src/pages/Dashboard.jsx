@@ -11,6 +11,7 @@ import {
   Tag,
   Robot,
   PencilSimple,
+  Plus,
 } from "@phosphor-icons/react";
 import { getOrders, getStats, errorMessage } from "../lib/api";
 import { useSession } from "../lib/session";
@@ -18,6 +19,8 @@ import { PageHeader, StatCard, SourceBadge, EmptyState } from "../components/com
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/primitives";
 import { Button } from "../components/ui/button";
 import { timeAgo } from "../lib/utils";
+import ProductListingDialog from "../components/ProductListingDialog";
+import LabelOrderCard from "../components/LabelOrderCard";
 
 const ACTIONS = [
   { to: "/orders", label: "Add an order", text: "Record a customisation by hand", icon: PencilSimple, id: "orders" },
@@ -28,7 +31,10 @@ const ACTIONS = [
 
 export default function Dashboard() {
   const { me } = useSession();
-  const viewOrders = me?.role !== "employee" || me.permissions.includes("orders");
+  const owner = me?.role !== "employee";
+  const viewOrders = owner || me.permissions.includes("orders");
+  const canAddSku = owner || me.permissions.includes("create");
+  const [skuOpen, setSkuOpen] = useState(false);
   const [stats, setStats] = useState(null);
   const [recent, setRecent] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -51,7 +57,18 @@ export default function Dashboard() {
 
   return (
     <div>
-      <PageHeader title="Dashboard" subtitle="A quick look at your customised-charm orders." />
+      <PageHeader
+        title="Dashboard"
+        subtitle="A quick look at your customised-charm orders."
+        actions={
+          canAddSku && (
+            <Button onClick={() => setSkuOpen(true)} data-testid="dashboard-new-sku-btn">
+              <Plus size={16} /> New SKU / product
+            </Button>
+          )
+        }
+      />
+      <ProductListingDialog open={skuOpen} onOpenChange={setSkuOpen} />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard testId="stat-total" label="Total orders" value={stats?.total_orders} icon={Package} />
@@ -127,6 +144,11 @@ export default function Dashboard() {
           ))}
         </div>
       </div>
+      {owner && (
+        <div className="mt-8">
+          <LabelOrderCard />
+        </div>
+      )}
     </div>
   );
 }

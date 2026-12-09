@@ -197,6 +197,10 @@ DEFAULT_SETTINGS: Dict[str, Dict[str, Any]] = {
         ),
     },
     "labels": {"position": "bottom-right", "font_size": 8, "skip_unmatched": False},
+    # the order labels come out in when "Sort labels" is on: by courier, then by the first name's start, then set size
+    "label_order": {"enabled": True, "couriers": ["Xpressbees", "Valmo", "Shadowfax", "Delhivery", "Ekart"],
+                    "groups": ["az", "numeric", "misc", "blank"],
+                    "sizes": {"az": list(range(1, 11)), "numeric": list(range(1, 11)), "misc": list(range(1, 11))}},
     # confirmation: the template behind "Send confirmation"; maps: "name|language" -> what fills each blank
     # late_reply: the template typed replies go out as once the 24-hour window has closed
     "templates": {"confirmation": {"name": "", "language": ""}, "late_reply": {"name": "", "language": ""}, "maps": {}},
@@ -2293,7 +2297,7 @@ def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
         big = [Big(one_line(order.get("product_name")) or "-")]
     return (
         f"{'CHECK: ALL NAMES OF THIS ORDER' if check else 'CUSTOMISATION'}\tQty: {one_line(order.get('quantity')) or '1'}",
-        big
+        [PANEL_NOTE] + big
         + caption_lines(order)
         + [
             f"Charm: {one_line(order.get('charm')) or '-'}" + (f" · Colour: {one_line(order['colour'])}" if order.get("colour") else ""),
@@ -2305,7 +2309,7 @@ def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
 
 def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
     """A combo's box: each item with its own name (large), charm(s) and caption lines."""
-    lines: List[str] = []
+    lines: List[str] = [PANEL_NOTE]
     for o in items:
         what = " + ".join(dict.fromkeys(t.strip() for t in re.findall(r"Item: ([^;]+)", o.get("notes") or "")))
         lines.append(Big(f"{what or 'Item'}: {one_line(o.get('product_name')) or '-'}"))
@@ -2316,6 +2320,74 @@ def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
     if notes:
         lines.append(f"Notes: {one_line(notes)}")
     return ("CUSTOMISATION", lines, GREEN)
+
+
+PANEL_NOTE = "(**check product Name in panel)"  # printed on every label box
+
+
+def _piece_charm(o: Dict[str, Any], name: str) -> str:
+    """The charm for one name of an order row ("A | B" with "11 | 44": B -> 44)."""
+    names = engraving.piece_names(o)
+    each = [x.strip() for x in (o.get("charm") or "").split("|")]
+    if len(names) > 1 and len(each) == len(names) and name in names:
+        return each[names.index(name)]
+    return (o.get("charm") or "").strip() if len(each) == 1 or len(names) < 2 else ""
+
+
+def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Optional[Dict[str, Any]]) -> Optional[tuple]:
+    """The box with every product by the shop's product name, each with its own name and charm:
+         MK Wallet  Name - Abhishek  Charm - 22
+         Metal Keychain  Name - Abhishek
+    A label for 2+ sets lists "Quantity 1", its products, then "Quantity 2" and so on (Rule: one set of names given ->
+    the same names on every set). None when it doesn't fit this layout (a big bulk order): the older box is used."""
+    pieces = engraving.label_pieces(rows, title, qty)
+    total = sum(n for *_, n in pieces)
+    if not pieces or total > 20:
+        return None
+    table = product_table()
+    named, _ = cat.parse_products((listing or {}).get("products_fixed") or "", table)
+    # product names of the listing, one entry per piece of a set, by item type: e.g. wallet -> [MK Wallet]
+    by_item: Dict[str, List[str]] = {}
+    for pname, n in named:
+        by_item.setdefault(table[pname.lower()][1], []).extend([pname] * n)
+
+    def pname_for(item: str, k: int) -> str:
+        names = next((v for i, v in by_item.items() if engraving.same_item(i, item)), [])
+        return names[k % len(names)] if names else (item_label(item) if item else "Product")
+
+    sets: List[List[str]] = [[] for _ in range(max(1, qty))]
+    totals: Dict[str, int] = {}
+    for item, _, _, n in pieces:
+        totals[item] = totals.get(item, 0) + n
+    done: Dict[str, int] = {}
+    for item, o, name, n in pieces:
+        per_set = max(1, totals[item] // max(1, qty))  # pieces of this product in one set
+        charm = _piece_charm(o, name)
+        colour = one_line(o.get("colour")) if item in cat.COLOUR_CHANGE_OK else ""
+        caption = caption_lines(o) if item == "passport cover" else []
+        takes_name = not item or cat.NEEDS.get(item, (True, True))[0]
+        for _ in range(n):
+            idx = done.get(item, 0)
+            done[item] = idx + 1
+            k = idx // per_set
+            line = pname_for(item, idx % per_set)
+            if takes_name:
+                line += f"  Name - {one_line(name) or 'MISSING'}"
+                if charm and charm != "-" and (not item or cat.NEEDS.get(item, (True, True))[1] or "logo" in charm.lower()):
+                    line += f"  Charm - {one_line(charm)}"
+                if colour:
+                    line += f"  Colour - {colour}"
+            sets[min(k, len(sets) - 1)] += [Big(line)] + caption
+    lines: List[str] = [PANEL_NOTE]
+    for k, items in enumerate(sets, 1):
+        if qty > 1:
+            lines.append(f"Quantity {k}")
+        lines += items
+    notes = next((n for n in (re.sub(r"(?:^|;\s*)(?:Item:[^;]*|Replaces cancelled order[^;]*)", "", o.get("notes") or "").strip("; ")
+                              for o in rows) if n), "")
+    if notes:
+        lines.append(f"Notes: {one_line(notes)}")
+    return (f"CUSTOMISATION\tQty: {qty}", lines, GREEN)
 
 
 @api.post("/pdf/preview")
@@ -2350,8 +2422,9 @@ async def pdf_preview(
             order = {k: str(d.get(k) or "")[:2000] for k in ("order_id", "product_name", "caption", "charm", "colour", "quantity", "notes")}
             text = single[0].get_text()
             num = lambda key: int(d[key]) if str(d.get(key) or "").isdigit() else 0  # noqa: E731
-            order = label_order(order, detect_ids(text), num("piece"), num("pieces"), engraving.label_product(text, CATALOGUE)[1])
-            stamp = order_stamp(order, bool(d.get("check")))
+            hit, title, qty = engraving.label_listing(text, CATALOGUE)
+            order = label_order(order, detect_ids(text), num("piece"), num("pieces"), qty)
+            stamp = (None if d.get("check") else product_stamp([order], title, qty, hit)) or order_stamp(order, bool(d.get("check")))
         out = fitz.open(stream=build_label_pdf(single, [stamp], position, font_size), filetype="pdf")
         pg = out[0]
         area = fitz.Rect()
@@ -2415,6 +2488,46 @@ async def breathe() -> None:
     await asyncio.sleep(0.01)
 
 
+COURIER_WORDS = {"xpressbees": r"xpress\s*bees", "valmo": r"valmo", "shadowfax": r"shadow\s*fax", "delhivery": r"delhivery",
+                 "ekart": r"e-?\s*kart", "dtdc": r"dtdc", "ecom express": r"ecom\s*express", "amazon": r"amazon\s*shipping"}
+
+
+def label_courier(text: str, couriers: List[str]) -> int:
+    """Where the label's courier comes in the shop's courier order (unknown couriers after all of them)."""
+    low = (text or "").lower()
+    for k, name in enumerate(couriers):
+        rx = COURIER_WORDS.get(name.lower(), re.escape(name.lower()))
+        if re.search(rx, low):
+            return k
+    return len(couriers)
+
+
+def label_sort_key(i: int, text: str, rows: List[Dict[str, Any]], title: str, cfg: Dict[str, Any]) -> tuple:
+    """(courier, name group, set size, name) for the label download order. Groups: names starting A-Z, with a number,
+    misc (photo / logo / emoji / symbol first), blank (no order or no name)."""
+    courier = label_courier(text, cfg.get("couriers") or [])
+    first = ""
+    for o in rows:
+        names = engraving.piece_names(o)
+        if names:
+            first = re.sub(r"^\s*[A-Za-z &]{2,30}:\s*", "", names[0]).strip()  # "Wallet: Asha" -> "Asha"
+            break
+    photo = any(re.search(r"\blogo\b|\bphoto\b|\bimage\b", f"{o.get('charm', '')} {o.get('product_name', '')}", re.I) for o in rows)
+    if not rows or not first:
+        group = "blank"
+    elif photo or not first[0].isalnum():
+        group = "misc"
+    elif first[0].isdigit():
+        group = "numeric"
+    else:
+        group = "az"
+    groups = cfg.get("groups") or list(LABEL_GROUPS)
+    size = max(len(cat.items_in(title)) if title else 0, len({i for o in rows for i in engraving.items_of(o)}), 1)
+    order = (cfg.get("sizes") or {}).get(group) or list(range(1, 11))
+    size_rank = order.index(min(size, 10)) if min(size, 10) in order else len(order)
+    return (courier, groups.index(group) if group in groups else len(groups), size_rank, first.casefold(), i)
+
+
 @api.post("/pdf/annotate")
 async def pdf_annotate(
     file: UploadFile = File(...),
@@ -2424,6 +2537,7 @@ async def pdf_annotate(
     overrides: Optional[str] = Form(None),
     engraving_list: bool = Form(True),
     output: str = Form("pdf"),  # "txt": only the engraving names file for the laser
+    sort_labels: Optional[bool] = Form(None),  # labels in the shop's order (Settings > Label order); default: that setting
 ):
     if position not in ("bottom-right", "bottom-left", "top-right", "top-left"):
         position = "bottom-right"
@@ -2443,11 +2557,16 @@ async def pdf_annotate(
     stamps: List[Optional[tuple]] = []
     engrave: List[tuple] = []  # (section, line) for the engraving list page
     txt_blocks: List[tuple] = []  # (section, lines) for the .txt engraving file
+    page_names: Dict[int, tuple] = {}  # label index -> (orders, title, qty, detected ID) for the engraving list / .txt
+    page_rows: Dict[int, List[Dict[str, Any]]] = {}  # label index -> its orders, for the label order
     try:
         labels = []  # (text, order IDs, product, quantity) of each label
+        listings = []  # the catalogue listing of each label's SKU (None if unknown)
         for page in doc:
             text = page.get_text()
-            labels.append((text, detect_ids(text), *engraving.label_product(text, CATALOGUE)))
+            hit, title, qty = engraving.label_listing(text, CATALOGUE)
+            labels.append((text, detect_ids(text), title, qty))
+            listings.append(hit)
             await breathe()
         plan = await asyncio.to_thread(plan_labels, [(ids, q) for _, ids, _, q in labels], orders)
         for i, (text, detected, title, qty) in enumerate(labels):
@@ -2486,21 +2605,38 @@ async def pdf_annotate(
                                        [o["id"] for o in items or [order]], buyer)
                     order["buyer_name"] = buyer
                 order = label_order(order, detected, plan[i]["piece"], plan[i]["pieces"], qty)
-                engrave += engraving.entries_for_page(i + 1, items or [order], title, qty, "")
-                txt_blocks += engraving.txt_blocks_for_page(items or [order], title, qty, "")
+                page_names[i] = (items or [order], title, qty, "")
+                page_rows[i] = items or [order]
+                box = None if check else product_stamp(items or [order], title, qty, listings[i])
+                if box:  # each product by its name, with its own name and charm (per set when the label has 2+)
+                    stamps.append(box)
+                    continue
                 if items:  # combo: one line per item, each with its own name and charm
                     stamps.append(combo_stamp(items))
                     continue
                 stamps.append(order_stamp(order, check))
             else:
                 not_found += 1
-                engrave += engraving.entries_for_page(i + 1, [], title, qty, detected[0] if detected else "")
-                txt_blocks += engraving.txt_blocks_for_page([], title, qty, detected[0] if detected else "")
+                page_names[i] = ([], title, qty, detected[0] if detected else "")
                 if skip_unmatched:
                     stamps.append(None)
                 else:
                     detail = f"ID: {truncate(detected[0], 34)}" if detected else "No order ID detected"
                     stamps.append(("ORDER NOT FOUND", [detail, "Check the order in Custom Label", ""], RED))
+        # Rule: labels come out in the shop's order (courier, then names A-Z / numbers / misc / blank, then set size)
+        sort_cfg = SETTINGS.get("label_order") or DEFAULT_SETTINGS["label_order"]
+        perm = list(range(len(labels)))
+        if sort_cfg.get("enabled") if sort_labels is None else sort_labels:
+            perm.sort(key=lambda i: label_sort_key(i, labels[i][0], page_rows.get(i, []), labels[i][2], sort_cfg))
+        if perm != sorted(perm):
+            stamps = [stamps[i] for i in perm]
+            doc.select(perm)
+            data = doc.tobytes(garbage=1)
+        for new, i in enumerate(perm):
+            if i in page_names:
+                rows, title, qty, det = page_names[i]
+                engrave += engraving.entries_for_page(new + 1, rows, title, qty, det)
+                txt_blocks += engraving.txt_blocks_for_page(rows, title, qty, det)
     finally:
         doc.close()
     stem = Path(file.filename or "labels.pdf").stem
@@ -7172,7 +7308,7 @@ class LabelSettingsIn(BaseModel):
 @api.get("/settings")
 async def get_settings():
     if employee_permissions.get() is not None:
-        return {key: SETTINGS.get(key, {}) for key in ("shop", "labels")}
+        return {key: SETTINGS.get(key, {}) for key in ("shop", "labels", "label_order")}
     return {**SETTINGS, "defaults": DEFAULT_SETTINGS}
 
 
@@ -7221,6 +7357,27 @@ async def save_ai_settings(payload: AiSettingsIn):
 async def save_label_settings(payload: LabelSettingsIn):
     return await _save_section("labels", payload.model_dump())
 
+
+LABEL_GROUPS = ("az", "numeric", "misc", "blank")
+
+
+class LabelOrderIn(BaseModel):
+    enabled: bool = True
+    couriers: List[str] = Field(default_factory=list, max_length=20)
+    groups: List[Literal["az", "numeric", "misc", "blank"]] = Field(default_factory=lambda: list(LABEL_GROUPS))
+    sizes: Dict[str, List[int]] = Field(default_factory=dict)
+
+
+@api.put("/settings/label-order")
+async def save_label_order(payload: LabelOrderIn):
+    couriers = [" ".join(c.split())[:40] for c in payload.couriers if c.strip()] or DEFAULT_SETTINGS["label_order"]["couriers"]
+    groups = list(dict.fromkeys(payload.groups)) + [g for g in LABEL_GROUPS if g not in payload.groups]
+    sizes = {}
+    for g in ("az", "numeric", "misc"):
+        given = [n for n in payload.sizes.get(g, []) if 1 <= n <= 10]
+        sizes[g] = list(dict.fromkeys(given)) + [n for n in range(1, 11) if n not in given]
+    return await _save_section("label_order", {"enabled": payload.enabled, "couriers": couriers, "groups": groups, "sizes": sizes})
+
 class TemplateRef(BaseModel):
     name: str = Field("", max_length=512)
     language: str = Field("", max_length=20)
@@ -7250,9 +7407,101 @@ async def save_template_settings(payload: TemplateSettingsIn):
 CATALOGUE: List[Dict[str, str]] = []
 
 
+PRODUCT_EXTRA: List[Tuple[str, str]] = []  # product names staff added (name, item type)
+
+
 async def load_catalogue() -> None:
-    rows = await db().fetch("SELECT shop, marketplace, product_id, sku, title, items, items_fixed FROM catalogue_products WHERE active")
+    rows = await db().fetch("SELECT shop, marketplace, product_id, sku, title, items, items_fixed, products_fixed "
+                            "FROM catalogue_products WHERE active")
     CATALOGUE[:] = [dict(r) for r in rows]
+    PRODUCT_EXTRA[:] = [(r["name"], r["item"]) for r in await db().fetch("SELECT name, item FROM product_names ORDER BY name")]
+
+
+def product_table() -> Dict[str, Tuple[str, str]]:
+    return cat.product_table(PRODUCT_EXTRA)
+
+
+@api.get("/catalogue/product-names")
+async def product_names():
+    """Every product name staff can pick for a listing, with its item type (how it is engraved, charms)."""
+    names = sorted(product_table().values(), key=lambda x: (cat.ITEM_ORDER.index(x[1]) if x[1] in cat.ITEM_ORDER else 99, x[0]))
+    return {"names": [{"name": n, "item": i, "charm": cat.NEEDS[i][1], "engraved": cat.NEEDS[i][0]} for n, i in names],
+            "items": [i for i in cat.ITEM_ORDER]}
+
+
+class ProductNameIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=60)
+    item: str
+
+
+@api.post("/catalogue/product-names")
+async def add_product_name(body: ProductNameIn):
+    """A new product name ("Royal Wallet"), engraved like the item type chosen for it."""
+    name = " ".join(body.name.split())
+    if body.item not in cat.NEEDS:
+        raise HTTPException(400, "Choose what kind of item it is.")
+    if name.lower() in product_table():
+        raise HTTPException(409, f"{name} is already in the list.")
+    await db().execute("INSERT INTO product_names (name, item, created_by) VALUES ($1,$2,$3)", name, body.item, current_user.get())
+    await load_catalogue()
+    return {"name": name, "item": body.item}
+
+
+@api.get("/catalogue/listings")
+async def catalogue_listings(q: str = "", limit: int = 50):
+    """Listings by SKU or title words, with what each holds (the shop's product names, when set)."""
+    q = " ".join((q or "").split())[:120]
+    rows = await db().fetch(
+        "SELECT shop, marketplace, product_id, sku, title, items, items_fixed, products_fixed, active FROM catalogue_products "
+        "WHERE ($1 = '' OR sku ILIKE $2 OR title ILIKE $2) ORDER BY (sku ILIKE $3) DESC, active DESC, updated_at DESC LIMIT $4",
+        q, _like(q), q, max(1, min(limit, 200)))
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["reads_as"] = ", ".join(cat.items_in(cat.product_text(d)))
+        out.append(d)
+    shops = await db().fetch("SELECT DISTINCT shop, marketplace FROM catalogue_products ORDER BY 1, 2")
+    return {"listings": out, "shops": [dict(r) for r in shops]}
+
+
+class ListingProduct(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    count: int = Field(1, ge=1, le=20)
+
+
+class ListingIn(BaseModel):
+    shop: str = Field(..., min_length=1, max_length=60)
+    marketplace: str
+    product_id: str = Field("", max_length=120)  # empty: a new listing added by hand
+    sku: str = Field(..., min_length=1, max_length=120)
+    title: str = Field("", max_length=500)
+    products: List[ListingProduct] = Field(..., min_length=1, max_length=10)
+
+
+@api.put("/catalogue/listing")
+async def save_listing(body: ListingIn):
+    """Set what a listing holds by product name (single product or a combo of 2-10 items); a new SKU is added."""
+    if body.marketplace not in ("meesho", "flipkart"):
+        raise HTTPException(400, "Choose Meesho or Flipkart.")
+    table = product_table()
+    products: List[Tuple[str, int]] = []
+    for p in body.products:
+        hit = table.get(" ".join(p.name.split()).lower())
+        if not hit:
+            raise HTTPException(400, f"{p.name} isn't in the product list: add it as a new product name first.")
+        products.append((hit[0], p.count))
+    fixed, items = cat.products_text(products), cat.items_from_products(products, table)
+    sku, shop = body.sku.strip(), " ".join(body.shop.split())
+    pid = body.product_id.strip() or f"manual-{sku}"
+    title = body.title.strip() or ", ".join(f"{n} x {name}" if n > 1 else name for name, n in products)
+    await db().execute(
+        "INSERT INTO catalogue_products (shop, marketplace, product_id, sku, title, items, items_fixed, products_fixed, active, updated_at) "
+        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,now()) ON CONFLICT (shop, marketplace, product_id) DO UPDATE SET "
+        "items_fixed=EXCLUDED.items_fixed, products_fixed=EXCLUDED.products_fixed, sku=EXCLUDED.sku, "
+        "title=CASE WHEN $9 THEN EXCLUDED.title ELSE catalogue_products.title END, updated_at=now()",
+        shop, body.marketplace, pid, sku, title, ",".join(cat.items_in(title)), items, fixed, bool(body.title.strip()))
+    await load_catalogue()
+    return {"shop": shop, "marketplace": body.marketplace, "product_id": pid, "sku": sku, "products_fixed": fixed, "items_fixed": items}
 
 
 @api.get("/catalogue")
