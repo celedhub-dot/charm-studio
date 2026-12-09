@@ -140,7 +140,7 @@ try:
           "a combo's items are listed under their own products, no COMBOS section", txt)
     check("NAME MISSING (1) - DO NOT ENGRAVE, ASK CUSTOMER\n357000000000000001" in txt, "missing names say what to do")
     old = [("leather", ["Aarav"]), ("combo", ["[WALLET]", "Asha", ""]), ("combo", ["[PASSPORT COVER]", "Asha", "Happy journey", ""]), ("combo", ["[PEN (TYPE NOT CLEAR)]", "Asha", ""])]
-    check(engraving.build_txt(old).replace("\r\n", "\n") == "LEATHER STRIP NAMES (3)\nAarav\nAsha\nAsha\nHappy journey\n\nPEN (TYPE NOT CLEAR) (1)\nAsha\n",
+    check(engraving.build_txt(old).replace("\r\n", "\n") == "LEATHER STRIP NAMES (3)\nAarav\nAsha\nAsha\nHappy journey\n\nST PEN (1)\nAsha\n",
           "filled PDFs made before this change give the new file too", engraving.build_txt(old))
     check("A&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;B" in engraving.list_html([("metal", "A     B   p.1")], "x"), "the list page keeps the gap between front and back")
     check("METAL PEN (1)\nMira" in txt, "a pack of one product type keeps its engraving category", txt)

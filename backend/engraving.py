@@ -263,7 +263,7 @@ TXT_SECTIONS = [
     ("home", "HOME KEYCHAIN"),
     ("metal pen", "METAL PEN"),
     ("glitter pen", "GLITTER PEN"),
-    ("pen", "PEN (TYPE NOT CLEAR)"),
+    ("pen", "ST PEN"),
     ("bottle", "BOTTLE"),
     ("bracelet", "BRACELET"),
     ("kada", "KADA"),
@@ -334,6 +334,7 @@ def with_leather(blocks: List[Tuple[str, Any]]) -> List[Tuple[str, Any]]:
 def out_of_combos(blocks: List[Tuple[str, List[str]]]) -> List[Tuple[str, List[str]]]:
     """Filled PDFs made before 3 Dec 2026 hold their combos as ("combo", ["[WALLET]", "Asha", ""]): give each its own section."""
     heads = {f"[{h}]": k for k, h in TXT_SECTIONS} | {f"[{i.upper()}]": "leather" for i in LEATHER_ITEMS}
+    heads["[PEN (TYPE NOT CLEAR)]"] = "pen"  # the ST PEN heading's old name
     out = []
     for sec, lines in blocks:
         if sec == "combo":

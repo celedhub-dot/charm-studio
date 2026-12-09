@@ -352,7 +352,7 @@ try:
         out = pymupdf.open(stream=r.content, filetype="pdf")
         first = out[0].get_text()
         check(out.page_count == 4 and first.startswith("Engraving list"), "list page added in front of the 3 labels", out.page_count)
-        check("LEATHER STRIP NAMES (2)" in first and "PEN (TYPE NOT CLEAR) (2)" in first and "METAL KEYCHAIN (2)" in first, "the same sections as the .txt file", first[:400])
+        check("LEATHER STRIP NAMES (2)" in first and "ST PEN (2)" in first and "METAL KEYCHAIN (2)" in first, "the same sections as the .txt file", first[:400])
         check(first.count("Rohan") == 6, "combo name on the leather strip, pen and keychain, twice each (quantity 2)", first)
         check("AIIMS Delhi" in first and "AIIMS 2026" in first and "p.2" in first, "two-sided keychain on one line, with its label number")
         check("NAME MISSING" in first and "999999999999999999_1" in first, "label without an order listed as missing")
