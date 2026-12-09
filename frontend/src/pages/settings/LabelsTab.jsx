@@ -8,9 +8,10 @@ import { SimpleSelect } from "../../components/ui/overlays";
 import { Button } from "../../components/ui/button";
 import SettingsCard from "./SettingsCard";
 import { POSITIONS, StickerPreview } from "../LabelStudio";
+import LabelOrderCard from "../../components/LabelOrderCard";
 
 export default function LabelsTab() {
-  const { settings, setSettings } = useSession();
+  const { settings, setSettings, me } = useSession();
   const saved = settings?.labels || { position: "bottom-right", font_size: 8, skip_unmatched: false };
   const [form, setForm] = useState(saved);
   const [saving, setSaving] = useState(false);
@@ -62,6 +63,11 @@ export default function LabelsTab() {
           </div>
         </div>
       </SettingsCard>
+      {me?.role !== "employee" && (
+        <div className="mt-6">
+          <LabelOrderCard />
+        </div>
+      )}
     </form>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ArrowUp, ArrowDown, FloppyDisk } from "@phosphor-icons/react";
+import { ArrowCounterClockwise, FloppyDisk } from "@phosphor-icons/react";
 import { saveSettings, errorMessage } from "../lib/api";
 import { useSession } from "../lib/session";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription, Label, Switch, Spinner } from "./ui/primitives";
@@ -17,27 +17,22 @@ const DEFAULT = {
   sizes: { az: SIZES, numeric: SIZES, misc: SIZES },
 };
 
-function move(list, i, by) {
-  const out = [...list];
-  const j = i + by;
-  if (j < 0 || j >= out.length) return out;
-  [out[i], out[j]] = [out[j], out[i]];
-  return out;
-}
+const PLACES = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th"];
 
+// One dropdown per place: picking something already in the list swaps the two places.
 function OrderList({ items, label, onChange, testId }) {
+  const pick = (i, value) => {
+    const out = [...items];
+    const j = out.indexOf(value);
+    [out[i], out[j]] = [out[j], out[i]];
+    onChange(out);
+  };
   return (
     <ol className="grid gap-1.5" data-testid={testId}>
       {items.map((it, i) => (
-        <li key={it} className="flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-1.5 text-sm">
-          <span className="w-5 text-xs text-muted">{i + 1}.</span>
-          <span className="flex-1 text-ink">{label(it)}</span>
-          <button type="button" aria-label="Move up" className="rounded p-1 text-muted hover:bg-forest-50 hover:text-forest disabled:opacity-30" disabled={i === 0} onClick={() => onChange(move(items, i, -1))}>
-            <ArrowUp size={14} />
-          </button>
-          <button type="button" aria-label="Move down" className="rounded p-1 text-muted hover:bg-forest-50 hover:text-forest disabled:opacity-30" disabled={i === items.length - 1} onClick={() => onChange(move(items, i, 1))}>
-            <ArrowDown size={14} />
-          </button>
+        <li key={i} className="flex items-center gap-2">
+          <span className="w-9 shrink-0 text-xs text-muted">{PLACES[i]}</span>
+          <SimpleSelect value={it} onValueChange={(v) => pick(i, v)} options={items.map((x) => ({ value: x, label: label(x) }))} testId={`${testId}-${i}`} />
         </li>
       ))}
     </ol>
@@ -72,7 +67,7 @@ export default function LabelOrderCard() {
       <CardHeader className="flex-row items-start justify-between gap-3">
         <div>
           <CardTitle>Label download order</CardTitle>
-          <CardDescription>Stamped labels come out in this order: courier, then name group, then single orders and combos.</CardDescription>
+          <CardDescription>Stamped labels come out in this order: courier, then name group, then single orders and combos. Default: Xpressbees, Valmo, Shadowfax, Delhivery, Ekart; A-Z, Numbers, Misc / photos, Blank; single orders first.</CardDescription>
         </div>
         <div className="flex items-center gap-2">
           <Switch checked={!!form.enabled} onCheckedChange={(v) => setForm({ ...form, enabled: v })} data-testid="label-order-switch" />
@@ -101,7 +96,10 @@ export default function LabelOrderCard() {
               />
             </div>
           ))}
-          <div className="flex justify-end pt-1">
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <Button type="button" variant="outline" onClick={() => setForm(DEFAULT)} disabled={JSON.stringify(form) === JSON.stringify(DEFAULT)} data-testid="label-order-reset">
+              <ArrowCounterClockwise size={16} /> Reset to default
+            </Button>
             <Button type="button" onClick={save} disabled={saving || !dirty} data-testid="label-order-save">
               {saving ? <Spinner /> : <FloppyDisk size={16} />} Save order
             </Button>
