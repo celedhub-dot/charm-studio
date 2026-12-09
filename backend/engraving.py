@@ -142,8 +142,10 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
     """Everything to engrave for one label: (item, its order row, name, how many). Rules:
     - a combo has each of its items once per set: "4 items" for a 4-in-1 counts the items, it isn't 4 sets;
     - an item the listing names but the order doesn't gets the order's name when that's the same on every item, else no name;
-    - a couple set's or bulk order's names are separate pieces."""
+    - a couple set's or bulk order's names are separate pieces;
+    - a set holding 2 of an item ('[set: 2 passport cover]', from the shop's checked contents) has 2 pieces of it per set."""
     in_title = cat.items_in(title) if title else []
+    counts = cat.set_counts(title)
     tagged = [items_of(o) for o in orders]
     known = [i for t in tagged for i in t]
     distinct: List[str] = []
@@ -160,14 +162,20 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
             n = qty
         if combo and n == max(len(in_title), len(distinct)):
             n = qty
+        base = n
         for item in own or in_title or [""]:
+            per_set = next((c for i, c in counts.items() if same_item(i, item)), 1)
+            n = base * per_set if base == qty else base  # an order quantity already counting the pieces stays as it is
             if not names:
                 out.append((item, o, "", n))
             elif combo:  # "Wallet: Asha | Keychain: Ravi": this item's own name
                 given_for = item_names(names)
                 mine = [x for kinds, x in given_for if any(same_item(i, item) for i in kinds)]
                 whole = "" if len(given_for) == len(names) > 1 else (o.get("product_name") or "").strip()  # all for other items: missing
-                out.append((item, o, mine[0] if mine else whole, n))
+                if len(mine) > 1 and n % len(mine) == 0:  # "Wallet: Asha | Wallet: Ravi" for a set with 2 wallets
+                    out += [(item, o, x, n // len(mine)) for x in mine]
+                else:
+                    out.append((item, o, mine[0] if mine else whole, n))
             elif len(names) > 1 and (_PAIR_RX.search(title or "") or n >= len(names) or all(front_back(x) for x in names)):
                 each = n // len(names) if n % len(names) == 0 and n > len(names) else 1
                 out += [(item, o, _WHOSE_RX.sub("", x) or x, each) for x in names]
@@ -177,7 +185,8 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
         given = {name for _, _, name, _ in out if name}
         for item in in_title:
             if not any(same_item(item, k) for k in known):
-                out.append((item, orders[0], next(iter(given)) if len(given) == 1 else "", min(n for *_, n in out)))
+                per_set = next((c for i, c in counts.items() if same_item(i, item)), 1)
+                out.append((item, orders[0], next(iter(given)) if len(given) == 1 else "", qty * per_set))
     if combo:  # in the order the listing names them
         place = lambda item: next((k for k, i in enumerate(in_title) if same_item(i, item)), len(in_title))  # noqa: E731
         out.sort(key=lambda x: place(x[0]))

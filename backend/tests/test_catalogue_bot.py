@@ -50,6 +50,7 @@ sent, ai_calls, ocr_calls = [], [], []
 OCR_TEXT = {}      # media id -> OCR text
 VISION = {}        # media id -> what the AI "sees"
 BOT_TURNS = []     # queued AI answers for the bot
+REREAD = {}        # media id -> what the careful Order ID re-read returns
 
 
 async def fake_send(cfg, to, text, source="bot"):
@@ -78,6 +79,10 @@ async def fake_claude(system, user, max_tokens=16000, effort=None, model=None):
         media = user[0]["source"]["data"]
         import base64
         return json.dumps(VISION.get(base64.b64decode(media).decode(), {"order_page": False}))
+    if system == server.ORDER_ID_SYSTEM:  # the careful second read of a wrong-length Flipkart ID
+        media = user[0]["source"]["data"]
+        import base64
+        return json.dumps({"order_id": REREAD.get(base64.b64decode(media).decode(), "")})
     if system == server.BOT_TURN_SYSTEM:
         return json.dumps(BOT_TURNS.pop(0) if BOT_TURNS else {"action": "silent"})
     return "[]"
@@ -353,6 +358,42 @@ try:
         check("NAME MISSING" in first and "999999999999999999_1" in first, "label without an order listed as missing")
         r = c.post("/api/pdf/annotate", headers=H(tok), data={"engraving_list": "false"}, files={"file": ("labels.pdf", doc.tobytes(), "application/pdf")})
         check(pymupdf.open(stream=r.content, filetype="pdf").page_count == 3, "switch off: no list page")
+
+        print("Flipkart Order IDs: OD + 18 digits only")
+        F1, F2, F3 = "919000000301", "919000000302", "919000000303"
+        VISION["MEDIA-F1"] = {"order_page": True, "order_id": "OD43900000000000100", "product": "Personalised Name Wallet"}  # 17 digits
+        msg("fk-1", F1, image="MEDIA-F1")
+        BOT_TURNS.append({"action": "collect"})
+        replies = wait_reply(F1, 1, timeout=70)
+        check(replies and server.BAD_ID_QUESTION in replies[-1], "a misread ID (17 digits): the bot asks the customer to type it", replies)
+        check(not [x for x in c.get("/api/orders", headers=H(tok)).json() if x.get("customer_phone") == F1], "the misread ID is never saved")
+        th = c.get(f"/api/inbox/conversations/Shop M/{F1}", headers=H(tok)).json()
+        note = [m["ai_note"] for m in th["messages"] if m["kind"] == "image"][0]
+        check("looks incomplete" in note and "OD43900000000000100" in note, "staff see what was read", note)
+        BOT_TURNS.append({"order_id": "OD439000000000000100", "action": "collect"})
+        msg("fk-1b", F1, body="OD439000000000000100")
+        wait_reply(F1, 2, timeout=70)
+        o = [x for x in c.get("/api/orders", headers=H(tok)).json() if x.get("customer_phone") == F1]
+        check(o and server.norm_id(o[0]["order_id"]) == "439000000000000100", "the typed 18-digit ID is saved", o)
+
+        VISION["MEDIA-F2"] = {"order_page": True, "order_id": "OD43911111111111100", "product": "Personalised Name Wallet"}
+        REREAD["MEDIA-F2"] = "OD439111111111111100"
+        msg("fk-2", F2, image="MEDIA-F2")
+        BOT_TURNS.append({"action": "collect"})
+        wait_reply(F2, 1, timeout=70)
+        o = [x for x in c.get("/api/orders", headers=H(tok)).json() if x.get("customer_phone") == F2]
+        check(o and server.norm_id(o[0]["order_id"]) == "439111111111111100", "a careful second read fixes the dropped digit", o)
+
+        VISION["MEDIA-F3"] = {"order_page": True, "order_id": "OD3339222222222222100", "product": "Personalised Name Wallet"}  # 19
+        msg("fk-3", F3, image="MEDIA-F3", body="OD339222222222222100")
+        BOT_TURNS.append({"order_id": "OD3339222222222222100", "action": "collect"})  # even if the AI repeats the misread one
+        wait_reply(F3, 1, timeout=70)
+        o = [x for x in c.get("/api/orders", headers=H(tok)).json() if x.get("customer_phone") == F3]
+        check(o and server.norm_id(o[0]["order_id"]) == "339222222222222100", "the ID the customer typed wins over a misread screenshot", o)
+        check(server.bad_od_id("OD43935939451870110") and server.bad_od_id("OD3339361207079624100")
+              and not server.bad_od_id("OD439351637528935100") and not server.bad_od_id("357100000000000336_1"),
+              "the rule: OD + 18 digits; Meesho IDs untouched")
+        check(server.ocr_order("Order ID: OD43916164023763710 Flipkart") is None, "free OCR: a 17-digit Flipkart ID is not taken")
 
         print("Screenshot reader test button")
 

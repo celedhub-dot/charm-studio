@@ -54,19 +54,47 @@ _RX = [
 _SET = re.compile(r"^\s*\[set:\s*([^\]]*)\]", re.I)
 
 
+_COUNT = re.compile(r"^\s*(\d{1,2})\s*(?:x\s*)?(.+?)\s*$|^\s*(.+?)\s*x\s*(\d{1,2})\s*$", re.I)
+
+
+def set_entry(text: str) -> Tuple[str, int]:
+    """One entry of a checked set: 'passport cover' -> (passport cover, 1); '2 passport cover' / 'passport cover x2' -> 2."""
+    m = _COUNT.match(text or "")
+    if m:
+        item, n = (m.group(2), m.group(1)) if m.group(1) else (m.group(3), m.group(4))
+        return item.strip().lower(), max(1, int(n))
+    return (text or "").strip().lower(), 1
+
+
 def product_text(p: Dict[str, str]) -> str:
     """A listing's title, led by the contents the shop checked for it: '[set: wallet, metal keychain, pen] celedhub
-    Men ... Wallet (Pack of 3)'. Flipkart combo titles often name only the wallet; the set says what's in the box."""
-    fixed = [i.strip() for i in (p.get("items_fixed") or "").split(",") if i.strip() in NEEDS]
+    Men ... Wallet (Pack of 3)'. Flipkart combo titles often name only the wallet; the set says what's in the box.
+    More than one of an item is written with its count: '[set: 2 passport cover]'."""
+    fixed = []
+    for raw in (p.get("items_fixed") or "").split(","):
+        item, n = set_entry(raw)
+        if item in NEEDS:
+            fixed.append(f"{n} {item}" if n > 1 else item)
     title = p.get("title") or ""
     return f"[set: {', '.join(fixed)}] {title}" if fixed else title
+
+
+def set_counts(title: str) -> Dict[str, int]:
+    """How many of each item one set holds, from the shop's checked contents ({} when the title has none)."""
+    fixed = _SET.match(title or "")
+    counts: Dict[str, int] = {}
+    for raw in (fixed.group(1).split(",") if fixed else []):
+        item, n = set_entry(raw)
+        if item in NEEDS:
+            counts[item] = counts.get(item, 0) + n
+    return counts
 
 
 def items_in(title: str) -> List[str]:
     """Item types a product title names, e.g. 'Wallet, Keychain & Pen Combo' -> [wallet, metal keychain, pen]."""
     fixed = _SET.match(title or "")
     if fixed:  # the shop's checked contents win over the title's words
-        return [i for i in ITEM_ORDER if i in {s.strip().lower() for s in fixed.group(1).split(",")}]
+        return [i for i in ITEM_ORDER if i in set_counts(title)]
     t = (title or "").lower()
     found: List[str] = []
     for item, rx in _RX:
@@ -226,8 +254,8 @@ def _ranked(title: str, products: Iterable[Dict[str, str]], penalise: bool = Tru
     if not title_key:
         return [], 0.0
     exact = [p for p in products if _title_key(p["title"]) == title_key]
-    if exact:
-        return exact[:1], 9.0
+    if exact:  # Flipkart reuses one title for different sets: all of them, so the bot asks which one
+        return exact, 9.0
     want = _tokens(title)
     if len(want) < 2:
         return [], 0.0
