@@ -50,8 +50,13 @@ def label_listing(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[Optio
         try:
             end_hdr = lines.index("Total", start)
             desc = []
-            for ln in lines[end_hdr + 1: end_hdr + 8]:
-                if re.fullmatch(r"\d{4,8}", ln):
+            rest = lines[end_hdr + 1: end_hdr + 14]
+            for k, ln in enumerate(rest):
+                if re.fullmatch(r"\d{4,8}", ln) or ln.upper().startswith("HSN"):
+                    # the Qty column comes next: the first whole number after the HSN code
+                    q = next((x for x in rest[k + 1:k + 4] if re.fullmatch(r"\d{1,2}", x)), "")
+                    if q:
+                        qty = max(1, min(int(q), 50))
                     break
                 desc.append(ln)
             title = " ".join(desc).strip()
@@ -145,6 +150,9 @@ def item_names(names: List[str]) -> List[Tuple[List[str], str]]:
     return out
 
 
+_PACK_RX = re.compile(r"\b(?:pack|set|combo)\s*of\s*\d|\b\d+\s*(?:pcs|pieces|in\s*1)\b", re.I)
+
+
 def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
     """Everything to engrave for one label: (item, its order row, name, how many). Rules:
     - a combo has each of its items once per set: "4 items" for a 4-in-1 counts the items, it isn't 4 sets;
@@ -173,6 +181,12 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
         for item in own or in_title or [""]:
             per_set = next((c for i, c in counts.items() if same_item(i, item)), 1)
             n = base * per_set if base == qty else base  # an order quantity already counting the pieces stays as it is
+            if title and not combo and len(names) == 1 and per_set == 1 and base > qty and not _PACK_RX.search(title):
+                n = qty  # Rule: one name saved with "Qty 2" on a label for 1: the label is what ships (the box says to check)
+            if len(names) == 1 and not front_back(names[0]):
+                split = [x.strip() for x in re.split(r"\s+/\s+", names[0]) if x.strip()]
+                if len(split) > 1 and n == len(split):  # "Mehtab / Ayesha" on 2 passport covers: one name each
+                    names = split
             if not names:
                 out.append((item, o, "", n))
             elif combo:  # "Wallet: Asha | Keychain: Ravi": this item's own name

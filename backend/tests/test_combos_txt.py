@@ -145,7 +145,7 @@ try:
           "filled PDFs made before this change give the new file too", engraving.build_txt(old))
     check("A&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;B" in engraving.list_html([("metal", "A     B   p.1")], "x"), "the list page keeps the gap between front and back")
     check("METAL PEN (1)\nMira" in txt, "a pack of one product type keeps its engraving category", txt)
-    check("DOCTOR KEYCHAIN (2)\nDr. Test\nDr. Test" in txt and "ADVOCATE KEYCHAIN (1)\nAdv. Demo" in txt, "doctor/advocate keychains, repeated for quantity")
+    check("DOCTOR KEYCHAIN (1)\nDr. Test\n" in txt and "ADVOCATE KEYCHAIN (1)\nAdv. Demo" in txt, "doctor/advocate keychains; one name saved as Qty 2 on a label for 1: the label wins", txt)
     check("KADA (1)\nVinay" in txt and "BRACELET (1)\nNeha" in txt and txt.index("BRACELET") < txt.index("KADA"),
           "kada listed in its own section, apart from bracelets")
     check(txt.index("LEATHER") < txt.index("METAL KEYCHAIN") < txt.index("DOCTOR") < txt.index("BOTTLE") < txt.index("NAME MISSING"),

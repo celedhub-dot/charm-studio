@@ -2325,13 +2325,27 @@ def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
 PANEL_NOTE = "(**check product Name in panel)"  # printed on every label box
 
 
-def _piece_charm(o: Dict[str, Any], name: str) -> str:
-    """The charm for one name of an order row ("A | B" with "11 | 44": B -> 44)."""
+def _piece_value(o: Dict[str, Any], name: str, field: str) -> str:
+    """One name's own charm / colour from an order row: "A | B" with "11 | 44" (by place) or "A: black | B: brown"
+    (by name) -> B's value. One value for all pieces stays whole; a list that doesn't add up gives ''."""
+    value = (o.get(field) or "").strip()
     names = engraving.piece_names(o)
-    each = [x.strip() for x in (o.get("charm") or "").split("|")]
-    if len(names) > 1 and len(each) == len(names) and name in names:
-        return each[names.index(name)]
-    return (o.get("charm") or "").strip() if len(each) == 1 or len(names) < 2 else ""
+    if len(names) == 1 and " / " in names[0]:
+        names = [x.strip() for x in names[0].split(" / ") if x.strip()]
+    each = [x.strip() for x in value.split("|")]
+    if len(each) < 2 or len(names) < 2:
+        return value
+    plain = lambda s: re.sub(r"\W+", "", s.casefold())  # noqa: E731
+    tagged = {}
+    for part in each:
+        m = re.match(r"\s*([^:]{1,40}):\s*(.+)$", part)
+        if m:
+            tagged[plain(m.group(1))] = m.group(2).strip()
+    if plain(name) in tagged:
+        return tagged[plain(name)]
+    if len(each) == len(names) and name in names:
+        return re.sub(r"^\s*[^:]{1,40}:\s*", "", each[names.index(name)]) if tagged else each[names.index(name)]
+    return ""
 
 
 def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Optional[Dict[str, Any]]) -> Optional[tuple]:
@@ -2362,8 +2376,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     done: Dict[str, int] = {}
     for item, o, name, n in pieces:
         per_set = max(1, totals[item] // max(1, qty))  # pieces of this product in one set
-        charm = _piece_charm(o, name)
-        colour = one_line(o.get("colour")) if item in cat.COLOUR_CHANGE_OK else ""
+        charm = _piece_value(o, name, "charm")
+        colour = one_line(_piece_value(o, name, "colour")) if item in cat.COLOUR_CHANGE_OK else ""
         caption = caption_lines(o) if item == "passport cover" else []
         takes_name = not item or cat.NEEDS.get(item, (True, True))[0]
         for _ in range(n):
@@ -2379,6 +2393,9 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
                     line += f"  Colour - {colour}"
             sets[min(k, len(sets) - 1)] += [Big(line)] + caption
     lines: List[str] = [PANEL_NOTE]
+    saved_qty = [int(o["quantity"]) for o in rows if str(o.get("quantity") or "").strip().isdigit()]
+    if len(rows) == 1 and saved_qty and saved_qty[0] > qty and len(engraving.piece_names(rows[0])) == 1 and total == qty:
+        lines.append(f"Check: order saved as Qty {saved_qty[0]}, label is Qty {qty}")
     for k, items in enumerate(sets, 1):
         if qty > 1:
             lines.append(f"Quantity {k}")
