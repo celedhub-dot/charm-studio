@@ -375,3 +375,26 @@ def saved_ids():
 
 asyncio.run(check_phone_is_not_an_id())
 print("ALL OK (a phone number typed with a name is never saved as an Order ID)")
+
+
+async def check_set_choice_completes_order():
+    """The name and charm came first, then "2" picks the set: nothing is left to ask, so the order is saved
+    and confirmed (never an empty message, which WhatsApp refuses)."""
+    server.ai_ready = lambda: False
+    state.clear(); sent.clear(); saved.clear()
+    state["history"] = [{"direction": "out", "source": "bot", "body": "Which set did you order?\n1. Wallet + Pen\n2. Wallet\nPlease reply with the number."}]
+    state["fields"] = {"order_id": "123456789012_1", "product_name": "Asha Test", "charm": "22",
+                       "_set_choices": "wallet,pen|wallet", "_set_title": "Personalised Name Wallet for Men"}
+    await server.handle_bot_message(cfg, "918429172126", "2")
+    done = [x for x in saved if x.get("source") != "pending"]
+    assert all(m.strip() for m in sent), sent
+    assert done and done[0]["product_name"] == "Asha Test" and done[0]["charm"].startswith("22"), (sent, done, state.get("fields"))
+    assert sent and "123456789012_1" in sent[-1], sent
+    sent.clear()
+    await server.prompt_for_details(cfg, "918429172126", {"order_id": "123456789012_1", "product_name": "A", "charm": "1", "colour": "",
+                                                         "quantity": "1", "notes": ""}, len(server.STEP_KEYS))
+    assert not any(not m.strip() for m in sent), sent
+
+
+asyncio.run(check_set_choice_completes_order())
+print("ALL OK (choosing the set after the name and charm saves the order)")

@@ -3892,6 +3892,8 @@ async def prompt_for_details(cfg, customer, fields, step, language="", answer=""
     question = await localize_reply(question, language)
     if answer:
         question = answer + "\n\n" + question
+    if not question.strip():
+        return  # Rule: nothing to ask, never send an empty message (WhatsApp refuses it)
     # the Order ID example picture: only while the Order ID is missing, and at most once per customer
     shown_before = fields.get("_guide_sent") or await db().fetchval(
         "SELECT guide_sent_at IS NOT NULL FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", cfg["logical_id"], customer)
@@ -4703,15 +4705,19 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
                 fields["order_id"] = staff_ids[0]
                 break
     # Rule: a cut-off screenshot title that fits several sets: the customer's reply picks one ("2", "wallet and pen")
+    choice_only = False
     if fields.get("_set_choices") and said:
         picked = pick_set(said, fields)
         if picked:
             choose_set(fields, picked)
             if SET_ONLY_RE.fullmatch(said):  # the whole message was the choice: never read "2" as a charm or name
                 step = next_step(fields)
-                await db().execute(UPSERT_CONV_SQL, biz, customer, step, fields)
-                await prompt_for_details(cfg, customer, fields, step, language)
-                return
+                if missing_questions(fields).strip() if FEWER_FOLLOWUPS else step < len(STEP_KEYS):
+                    await db().execute(UPSERT_CONV_SQL, biz, customer, step, fields)
+                    await prompt_for_details(cfg, customer, fields, step, language)
+                    return
+                # Rule: the name and charm came before the set was known: nothing left to ask, save the order now
+                choice_only, said = True, ""
     # Rule: the product can also come from the customer's own words ("CA keychain", "wallet")
     if not fields.get("_product"):
         for txt in [said] + [m["body"] for m in reversed(history) if m["direction"] == "in"]:
@@ -4745,7 +4751,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     # With an AI key, the AI reads every message in context (any wording, language, several details or a
     # correction). Without one, or if it finds nothing, fall back to patterns and the step-by-step answer.
     turn = await ai_bot_turn(cleaned, None if is_new else STEP_KEYS[step], fields, history, language,
-                             product_context(fields)) if ai_ready() else None
+                             product_context(fields)) if ai_ready() and not choice_only else None
     understood, action, answer = turn if turn else (None, "", "")
     # A reference ID in a status question identifies the subject; it isn't a new intake.
     if action == "answer" and not (set(understood) - {"order_id"}):
