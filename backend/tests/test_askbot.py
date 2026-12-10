@@ -40,6 +40,8 @@ class FakeDB:
         pass
 
     async def fetch(self, q, *a):  # recent chat for context: the shop's greeting, if a test sets one
+        if "make_interval(mins" in q:  # staff replies in the last few minutes: none in these tests
+            return []
         if "FROM orders" in q:
             partial = "NOT IN ('screenshot','pending')" in q  # like the real query: early saves aren't finished orders
             return [o for o in saved if o["channel"] == a[0] and o["customer_phone"] == a[1]
@@ -398,3 +400,83 @@ async def check_set_choice_completes_order():
 
 asyncio.run(check_set_choice_completes_order())
 print("ALL OK (choosing the set after the name and charm saves the order)")
+
+
+async def check_item_wise_answers():
+    """'Wallet pr 47' / 'Keychain pr Riya': each item gets its own name and charm; items that fit no set go to staff.
+    Made-up order IDs and names."""
+    server.ai_ready = lambda: False
+    ask = {"direction": "out", "source": "bot", "body": "Which set did you order?\n1. Wallet + Pen\n2. Wallet + Keychain + Pen\n3. Wallet\nPlease reply with the number."}
+    # the items named fit one set: it is chosen and each item keeps its own name (digits stay part of a name)
+    state.clear(); sent.clear(); saved.clear()
+    state["history"] = [ask]
+    state["fields"] = {"order_id": "123456789012_1", "_set_choices": "wallet,pen|wallet,metal keychain,pen|wallet", "_set_title": "Personalised Wallet"}
+    await server.handle_bot_message(cfg, "918429172126", "Wallet pr 47\nWallet 100NU Asha\nKeychain pr Ravi Test\nPen pr Dev")
+    rows = [x for x in saved if x.get("source") != "pending"]
+    got = {x["notes"].split(";")[0]: (x["product_name"], x["charm"]) for x in rows}
+    assert got.get("Item: Wallet", ("",))[0] == "100NU Asha" and got["Item: Wallet"][1].startswith("47"), (got, sent)
+    assert got.get("Item: Keychain", ("",))[0] == "Ravi Test" and got.get("Item: Pen", ("",))[0] == "Dev", got
+    assert all(m.strip() for m in sent), sent
+    # the items named fit none of the sets: no "details updated", the bot says the team will check, details kept
+    state.clear(); sent.clear(); saved.clear()
+    state["history"] = [ask]
+    state["fields"] = {"order_id": "123456789012_1", "_set_choices": "wallet,pen|wallet,metal keychain,pen|wallet", "_set_title": "Personalised Wallet"}
+    await server.handle_bot_message(cfg, "918429172126", "Wallet pr 47\nPurse pr 100NU Test\nNecklace pr Asha Ravi")
+    f = state.get("fields", {})
+    assert not [x for x in saved if x.get("source") != "pending"], saved
+    assert not any("updated" in m.lower() for m in sent) and any("team will check" in m.lower() for m in sent), sent
+    assert f.get("product_name") == "Wallet: 100NU Test" or "Purse: 100NU Test" in f.get("product_name", ""), f
+    assert "Chain: Asha Ravi" in f["product_name"] and f.get("charm") == "Wallet: 47" and f.get("_set_staff"), f
+    # a name line without an item is never read as one
+    assert server.item_answers("100NU Asha\nok\nWallet") == [] and server.item_answers("Wallet pr charm 12") == [("wallet", "charm", "12")]
+
+    # the screenshot picture: only the sets holding every item shown are offered; none fits -> staff
+    server.CATALOGUE[:] = []
+    f = {"order_id": "1"}
+    orig = server.cat.set_choices
+    server.cat.set_choices = lambda title, listings: [["wallet"], ["purse"], ["wallet", "leather keychain", "chain"], ["wallet", "metal keychain", "chain"]]
+    try:
+        server.apply_product(f, "Men Casual Red Leather", seen="wallet, pen, keychain")
+        assert f.get("_set_staff") and "pen" in f["_set_staff"] and f.get("_set_choices"), f
+        assert "Which set" not in server.missing_questions(f), server.missing_questions(f)
+        f = {"order_id": "1"}
+        server.apply_product(f, "Men Casual Red Leather", seen="wallet, chain")
+        assert f.get("_set_choices") == "wallet,leather keychain,chain|wallet,metal keychain,chain" and not f.get("_set_staff"), f
+        f = {"order_id": "1"}
+        server.apply_product(f, "Men Casual Red Leather", seen="wallet, keychain, necklace")
+        assert f.get("_items") == "wallet,metal keychain,chain", f  # the picture alone picks the set
+    finally:
+        server.cat.set_choices = orig
+
+
+asyncio.run(check_item_wise_answers())
+print("ALL OK (item-wise answers, sets from the picture, staff confirm unclear sets)")
+
+
+def check_combo_patterns():
+    """Patterns from real combo chats (made-up names): charm on the line after the item, '3set', 'all products',
+    and the picture showing more items than the title."""
+    t = "Wallet pe Asha Test\n5\nKeychain pe Ravi\n3\nMy number 9000000000"
+    assert server.item_answers(t) == [("wallet", "name", "Asha Test"), ("wallet", "charm", "5"), ("keychain", "name", "Ravi"),
+                                      ("keychain", "charm", "3")], server.item_answers(t)
+    assert server.item_answer_text(t) == "My number 9000000000", server.item_answer_text(t)
+    two = {"_set_choices": "wallet,pen|wallet,metal keychain,pen"}
+    assert server.set_from_words("Name Asha wallet colour black 3set logo 4", two) == ["wallet", "metal keychain", "pen"]
+    assert server.set_from_words("set 1 please", two) == ["wallet", "pen"]
+    assert server.set_from_words("5 charm and 2 charm", two) is None
+    assert server.set_from_words("All products name will be - ASHA", {"_set_choices": "metal pen,diary|diary"}) == ["metal pen", "diary"]
+    assert server.picture_matters("Premium Customized Gift Set of ...") and server.picture_matters("Personalized 3-Piece Executive")
+    assert not server.picture_matters("")
+    server.CATALOGUE[:] = [{"shop": "Test", "marketplace": "", "product_id": "D1", "sku": "D1", "title": "Test A5 Diary Ruled", "items_fixed": "diary"},
+                           {"shop": "Test", "marketplace": "", "product_id": "D2", "sku": "D2", "title": "Test Diary and Pen", "items_fixed": "pen,diary"}]
+    f = {"order_id": "1"}
+    server.picture_set(f, "Test A5 Diary", "diary, pen")
+    assert f.get("_items") == "pen,diary", f
+    f = {"order_id": "1", "_product": "Test A5 Diary"}
+    server.picture_set(f, "Test A5 Diary", "diary")
+    assert not f.get("_items"), f
+    server.CATALOGUE[:] = []
+
+
+check_combo_patterns()
+print("ALL OK (combo patterns from real chats)")

@@ -63,7 +63,9 @@ async def fake_claude(system, content, **kw):
 
 
 async def fake_wa_post(cfg, path, payload):
+    import httpx
     SENT.append(payload)
+    return httpx.Response(200, json={"messages": [{"id": "wamid." + secrets.token_hex(8)}]}, request=httpx.Request("POST", "https://x.test"))
 
 
 server.claude_text, server.wa_post = fake_claude, fake_wa_post
@@ -114,6 +116,30 @@ try:
         run(server.process_value, cfg, value)
         due = asyncio.run(sql("SELECT read_due_at, bot_due_at FROM wa_contacts WHERE customer_phone = $1", P2))[0]
         check(due["read_due_at"] is None and due["bot_due_at"] is not None, "a chat the bot handles: the bot replies as before, no extra read")
+
+        print("The bot waits after a staff reply")
+        P4 = "919000000404"
+        SENT.clear()
+        run(server.record_message, "Shop", P4, "out", "text", "Ji, bataiye", "s4", "sent", "staff", "", "", server.now_utc() - timedelta(minutes=5))
+        run(server.record_message, "Shop", P4, "in", "text", "357000000000000206", "c8", "received", "customer", "", "", server.now_utc())
+        run(server.handle_bot_message, cfg, P4, "357000000000000206")
+        check(not SENT, "staff replied 5 minutes ago: the bot says nothing")
+        asyncio.run(sql("UPDATE wa_messages SET created_at = now() - interval '20 minutes' WHERE customer_phone = $1 AND direction='out'", P4))
+        run(server.handle_bot_message, cfg, P4, "357000000000000206")
+        check(SENT, "20 minutes later the bot replies again")
+
+        print("The same question is never sent twice in a row")
+        P5 = "919000000405"
+        SENT.clear()
+        run(server.record_message, "Shop", P5, "in", "text", "hi", "c9", "received", "customer", "", "", server.now_utc())
+        f = {"order_id": "357000000000000205", "_shot_asked": "yes"}
+        run(server.prompt_for_details, cfg, P5, f, server.next_step(f))
+        n = len(SENT)
+        run(server.prompt_for_details, cfg, P5, f, server.next_step(f))
+        check(n == 1 and len(SENT) == 1, "asked once, not repeated", SENT)
+        run(server.record_message, "Shop", P5, "in", "text", "?", "c10", "received", "customer", "", "", server.now_utc())
+        run(server.prompt_for_details, cfg, P5, f, server.next_step(f))
+        check(len(SENT) == 2, "after a new customer message it may ask again")
 finally:
     asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
     print(f"(dropped test schema {SCHEMA})")

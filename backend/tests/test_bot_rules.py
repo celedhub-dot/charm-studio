@@ -320,8 +320,8 @@ try:
         time.sleep(3)
         check(not [x for x in replies(K) if "Wallet" in x], "never asks for a wallet name", replies(K))
         V = "919000000309"
-        BOT_TURNS[V] = [{"order_id": "OD100000000000000002", "action": "collect"},
-                        {"product_name": "Keychain: Dr. Test", "action": "collect"}, {"action": "collect"}]
+        # "Keychain - Dr. Test" is read by the item-wise rule (no AI turn), so only two AI turns are used
+        BOT_TURNS[V] = [{"order_id": "OD100000000000000002", "action": "collect"}, {"action": "collect"}]
         msg("v1", V, "OD100000000000000002 wallet keychain combo")
         wait_n(V, 1)
         msg("v2", V, "Keychain - Dr. Test")

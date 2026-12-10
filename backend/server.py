@@ -2762,6 +2762,8 @@ def missing_questions(fields: Dict[str, str]) -> str:
             continue
         if key == "order_id" and fields.get("_bad_id"):
             lines.append(BAD_ID_QUESTION)
+        elif key == "product_name" and fields.get("_set_staff"):
+            continue  # staff confirm the set (the bot already told the customer)
         elif key == "product_name" and fields.get("_set_choices"):
             lines.append(set_question(fields))
         elif key == "product_name" and fields.get("_items"):
@@ -2916,6 +2918,8 @@ def add_to_kept(fields: Dict[str, str], keep: str, value: str) -> str:
 def apply_charm(fields: Dict[str, str]) -> None:
     """Make the charm the chart's "52 (Om)", and ask again for charms that are out of stock (keeping the others)."""
     keep, value = fields.get("_charm_keep") or "", (fields.get("charm") or "").strip()
+    if fields.get("_set_staff"):
+        return  # staff confirm the set: per-item charms ("Wallet: 47") stay exactly as the customer gave them
     if value and keep:
         fields["charm"] = add_to_kept(fields, keep, value)
     _resolve_charm(fields)
@@ -3189,8 +3193,117 @@ def choose_set(fields: Dict[str, str], items: List[str]) -> None:
     """Apply the set the customer chose to a cut-off screenshot title."""
     title = fields.pop("_set_title", "") or fields.get("_product", "")
     fields.pop("_set_choices", None)
+    fields.pop("_set_staff", None)
     name = f"[set: {', '.join(items)}] {title}"
     set_needs(fields, cat.needs_for(name), name)
+
+
+_ITEM_ON_RE = re.compile(r"^(?:pr|par|pe|per|on|upar|mein|me|ke\s+upar|ke\s+liye|for|[:=\-])\s*", re.I)
+_ITEM_CHARM_RE = re.compile(r"(?:charm\s*)?(?:no\.?\s*|number\s*|#\s*)?(\d{1,3})", re.I)
+
+
+def item_answers(said: str) -> List[tuple]:
+    """Lines that start with an item: 'Wallet pr 47' -> (wallet, charm, 47); 'Purse pr 100NU SAINI' -> (purse, name,
+    100NU SAINI); 'Wallet 100NU Arti' -> (wallet, name, 100NU Arti). The rest of the line is kept whole (digits are
+    part of a name unless the rest is only a charm number)."""
+    out = []
+    last = None  # the item named on the line before: "Wallet pe Asha" then "5" = the wallet's charm
+    for line in (said or "").splitlines():
+        words = line.strip().split()
+        bare = _ITEM_CHARM_RE.fullmatch(line.strip())
+        if bare and last and not any(i == last and k == "charm" for i, k, _ in out[-1:]):
+            out.append((last, "charm", bare.group(1)))
+            last = None
+            continue
+        last = None
+        if len(words) < 2 or len(line) > 80 or detect_ids(line):
+            continue
+        items = cat.items_in(words[0])
+        if len(items) != 1:
+            continue
+        rest = _ITEM_ON_RE.sub("", " ".join(words[1:])).strip(" .,!")
+        rest = re.sub(r"^(?:name|naam)\s*[:=\-]?\s*", "", rest, flags=re.I)
+        if not rest or cat.items_in(rest):
+            continue
+        m = _ITEM_CHARM_RE.fullmatch(rest)
+        out.append((items[0], "charm", m.group(1)) if m else (items[0], "name", rest[:60]))
+        last = items[0] if not m else None
+    return out
+
+
+def item_answer_text(said: str) -> str:
+    """The message without the lines item_answers used (so "5" after "Wallet pe Asha" isn't read again)."""
+    keep, last = [], False
+    for line in (said or "").splitlines():
+        if item_answers(line):
+            last = item_answers(line)[-1][1] == "name"
+            continue
+        if last and _ITEM_CHARM_RE.fullmatch(line.strip()):
+            last = False
+            continue
+        last = False
+        keep.append(line)
+    return "\n".join(keep)
+
+
+SET_SIZE_RE = re.compile(r"\b([2-6])\s*-?\s*(?:set|piece|pcs?|in\s*1)\b", re.I)
+SET_OPTION_RE = re.compile(r"\b(?:set|option|opt)\s*(?:no\.?\s*|number\s*|#\s*)?([1-4])\b", re.I)
+ALL_ITEMS_RE = re.compile(r"\ball\s+(?:the\s+)?(?:products?|items?|pieces?)\b|\bsab(?:hi)?\s+(?:products?|items?|pe|par|pr)\b"
+                          r"|\bhar\s+(?:product|item)\b|\bsabme\b|\bsab\s+me\b", re.I)
+
+
+def set_from_words(said: str, fields: Dict[str, str]) -> Optional[List[str]]:
+    """The set a longer message names: "set 2" / "option 2" (its number), "3set" / "3 piece" (the only set with 3
+    items), or "all products name X" (the only biggest set)."""
+    sets = [s.split(",") for s in (fields.get("_set_choices") or "").split("|") if s]
+    if not sets or not said:
+        return None
+    m = SET_OPTION_RE.search(said)
+    if m and int(m.group(1)) <= len(sets):
+        return sets[int(m.group(1)) - 1]
+    m = SET_SIZE_RE.search(said)
+    if m:
+        sized = [s for s in sets if len(s) == int(m.group(1))]
+        return sized[0] if len(sized) == 1 else None
+    if ALL_ITEMS_RE.search(said):
+        big = max(len(s) for s in sets)
+        biggest = [s for s in sets if len(s) == big]
+        return biggest[0] if big >= 2 and len(biggest) == 1 else None
+    return None
+
+
+def _same_item(a: str, b: str) -> bool:
+    return a == b or (a.endswith("keychain") and b.endswith("keychain"))
+
+
+def apply_item_answers(fields: Dict[str, str], answers: List[tuple]) -> None:
+    """Rule: item-wise answers pick the set (when it is still asked) and give each item its own name and charm."""
+    named = list(dict.fromkeys(i for i, _, _ in answers))
+    if fields.get("_set_choices"):
+        norm = lambda xs: {"keychain" if x.endswith("keychain") else x for x in xs}  # noqa: E731
+        sets = [s.split(",") for s in fields["_set_choices"].split("|") if s]
+        exact = [s for s in sets if norm(s) == norm(named)]
+        holding = [s for s in sets if norm(named) <= norm(s)]
+        picked = exact[0] if len(exact) == 1 else holding[0] if len(named) >= 2 and len(holding) == 1 else None
+        if picked:
+            choose_set(fields, picked)
+    items = [i for i in (fields.get("_items") or "").split(",") if i] or named
+    names = per_item(fields.get("product_name") or "", items) if fields.get("_items") else per_item(fields.get("product_name") or "", items, False)
+    charms = per_item(fields.get("charm") or "", items, False)
+    for item, kind, value in answers:
+        key = next((i for i in items if _same_item(i, item)), None)
+        if key is None:  # an item that isn't in the set: kept under the customer's word for staff
+            key = item
+            items.append(item)
+        (charms if kind == "charm" else names)[key] = value
+    fields["product_name"] = " | ".join(f"{item_label(i)}: {names[i]}" for i in items if names.get(i))
+    if any(charms.get(i) for i in items):
+        fields["charm"] = " | ".join(f"{item_label(i)}: {charms[i]}" for i in items if charms.get(i))
+    if fields.get("_set_choices"):  # the items named fit none of the sets: staff decide
+        fields["_set_staff"] = "the customer named " + ", ".join(item_label(i) for i in named)
+
+
+SET_STAFF_REPLY = "Thank you! Our team will check which set you ordered and confirm here."
 
 
 PRODUCT_NOTE_RE = re.compile(r"Product: ([^|\n]+)(?:[^\n]*?\| In picture: ([^|\n]+))?")
@@ -3199,19 +3312,45 @@ PRODUCT_NOTE_RE = re.compile(r"Product: ([^|\n]+)(?:[^\n]*?\| In picture: ([^|\n
 def apply_product(fields: Dict[str, str], title: str, from_words: bool = False, seen: str = "") -> None:
     fields.pop("_set_choices", None)
     fields.pop("_set_title", None)
+    fields.pop("_set_staff", None)
     if not from_words:
         sets = cat.set_choices(title, catalogue_for_chat())
         if sets:  # the title is cut off and fits listings with different sets: ask once which one
             fields["_set_choices"] = "|".join(",".join(s) for s in sets)
             fields["_set_title"] = title[:200]
             picked = pick_set(seen.strip(), fields) if seen.strip() else None
+            shown = {"keychain" if i.endswith("keychain") else i for i in cat.items_in(seen)} if seen.strip() else set()
+            fit = [s for s in sets if shown <= {"keychain" if i.endswith("keychain") else i for i in s}]
+            if not picked and len(shown) >= 2 and len(fit) == 1:
+                picked = fit[0]
             if picked:  # the product picture on the screenshot shows which set it is
                 choose_set(fields, picked)
             else:
+                if len(shown) >= 2 and fit:  # Rule: only the sets that hold every item in the picture are offered
+                    fields["_set_choices"] = "|".join(",".join(s) for s in fit)
+                elif len(shown) >= 2:  # the picture fits none of the sets: staff decide instead of a wrong list
+                    fields["_set_staff"] = "the screenshot picture shows " + ", ".join(sorted(shown))
                 set_needs(fields, {"known": False}, title)
             return
     needs, name = product_needs(title, from_words)
     set_needs(fields, needs, name)
+    if seen.strip() and not from_words:
+        picture_set(fields, title, seen)
+
+
+def picture_set(fields: Dict[str, str], title: str, seen: str) -> None:
+    """Rule: the title names one item but the product picture shows more (a diary with a pen): when exactly one of the
+    shop's listings holds those items (with the title's item), that set is the order."""
+    norm = lambda xs: frozenset("keychain" if x.endswith("keychain") else x for x in xs)  # noqa: E731
+    shown = norm(cat.items_in(seen))
+    have = [i for i in (fields.get("_items") or "").split(",") if i] or cat.items_in(fields.get("_product") or title)
+    if len(shown) < 2 or norm(have) == shown or not norm(have) <= shown:
+        return
+    sets = {norm(items): items for items in (cat.items_in(cat.product_text(p)) for p in catalogue_for_chat()) if items}
+    hits = [items for key, items in sets.items() if key == shown]
+    if len(hits) == 1:
+        fields["_set_title"] = title[:200]
+        choose_set(fields, hits[0])
 
 
 def set_needs(fields: Dict[str, str], needs: Dict[str, object], name: str) -> None:
@@ -3242,9 +3381,11 @@ SCREENSHOT_SYSTEM = (
     "see followed by '...' (e.g. 361086168985...); never guess hidden digits. "
     "Never a tracking/AWB number, phone number, pincode or amount. "
     "product: the product title as shown (it may be cut off). quantity: only if shown. "
-    "items_seen: the separate items you can see in the small product picture, using only these words: wallet, purse, "
-    "clutch, passport cover, keychain, leather keychain, pen, belt, diary, sunglasses cover (e.g. [\"wallet\", \"pen\", "
-    "\"keychain\"] for a combo box); [] if there is no product picture or you are unsure. "
+    "items_seen: every separate item you can see in the small product picture, one entry per piece, using only these "
+    "words: wallet, purse, clutch, passport cover, keychain, leather keychain, metal keychain, pen, metal pen, diary, "
+    "belt, sunglasses cover, luggage tag, card holder, chain (a name necklace or pendant), bracelet, kada, rose, card "
+    "(e.g. [\"wallet\", \"pen\", \"keychain\"] for a combo box, [\"passport cover\", \"passport cover\"] for two covers); "
+    "[] if there is no product picture or you are unsure. "
     "customer_name: the person the parcel is delivered to, exactly as printed with the delivery or shipping address; "
     "empty if no address is visible. Never the seller, the delivery person or a name to print on the product. "
     "If it is not an order screenshot (a product photo, selfie, logo, design, payment screen...), return "
@@ -3414,8 +3555,8 @@ async def read_screenshot(cfg: Dict[str, Any], media_id: str) -> Optional[Dict[s
         return None
     text = await ocr_text(data)
     free = ocr_order(text)
-    if free and not _ADDRESS_SEEN.search(text):
-        return free  # no address on the picture, so no name to read
+    if free and not _ADDRESS_SEEN.search(text) and not picture_matters(free.get("product") or ""):
+        return free  # no address on the picture, so no name to read (and the title alone tells the product)
     if AI_PROVIDER != "anthropic" or not ai_ready():
         return free
     content = [{"type": "image", "source": {"type": "base64", "media_type": mime,
@@ -3467,6 +3608,23 @@ async def reread_order_id(content: List[Dict[str, Any]]) -> str:
         return ""
     oid = re.sub(r"[\s#:\-]", "", str(got.get("order_id") or "")) if isinstance(got, dict) else ""
     return oid.upper() if re.fullmatch(r"OD\d{%d}" % FLIPKART_ID_DIGITS, oid, re.I) else ""
+
+
+COMBO_WORDS_RE = re.compile(r"\bcombo\b|gift\s*set|\bset\s+of\b|\bpack\s+of\b|\d\s*-?\s*(?:in|piece|pc)s?\b|\bhamper\b|\bkit\b", re.I)
+
+
+def picture_matters(title: str) -> bool:
+    """Rule: the product picture is read (for the items in it) when the title can't tell the set alone: it is cut off,
+    says combo / gift set / pack of / 3-piece, or fits listings with different sets."""
+    t = (title or "").strip()
+    if not t:
+        return False
+    if t.endswith(("...", "…")) or COMBO_WORDS_RE.search(t):
+        return True
+    try:
+        return bool(cat.set_choices(t, CATALOGUE))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def items_seen(value: object) -> str:
@@ -3892,8 +4050,22 @@ async def prompt_for_details(cfg, customer, fields, step, language="", answer=""
     question = await localize_reply(question, language)
     if answer:
         question = answer + "\n\n" + question
+    if fields.get("_set_staff") and not fields.get("_set_flagged"):
+        # Rule: the set can't be told from the picture or the items named: staff confirm it, the bot says so once
+        await flag_staff_inquiry(cfg["logical_id"], customer, "order_problem",
+                                 f"Which set was ordered? {fields['_set_staff']}; no listing set fits. "
+                                 f"Details so far: {fields.get('product_name') or '-'}; charm {fields.get('charm') or '-'}",
+                                 fields.get("order_id", ""))
+        fields["_set_flagged"] = "yes"
+        await db().execute(UPSERT_CONV_SQL, cfg["logical_id"], customer, step, fields)
+        question = "\n\n".join(filter(None, (await localize_reply(SET_STAFF_REPLY, language), question)))
     if not question.strip():
         return  # Rule: nothing to ask, never send an empty message (WhatsApp refuses it)
+    last = await db().fetchrow(
+        "SELECT body, direction FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND (body<>'' OR direction='in') "
+        "ORDER BY created_at DESC, id DESC LIMIT 1", cfg["logical_id"], customer)
+    if last and last["direction"] == "out" and question.strip() in (last["body"] or ""):
+        return  # Rule: the same question is never sent twice in a row with no customer message in between
     # the Order ID example picture: only while the Order ID is missing, and at most once per customer
     shown_before = fields.get("_guide_sent") or await db().fetchval(
         "SELECT guide_sent_at IS NOT NULL FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", cfg["logical_id"], customer)
@@ -4589,6 +4761,13 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     if await db().fetchval("SELECT bot_paused_at IS NOT NULL FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2",
                            biz, customer):
         return  # Rule: staff paused the bot in this chat (screenshots were still read before this point)
+    recent_staff = await db().fetch(
+        "SELECT body FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' "
+        "AND source='staff' AND created_at > now() - make_interval(mins => $3)", biz, customer, STAFF_HOLD_MIN)
+    if any(not FULL_ID_RE.fullmatch(re.sub(r"\s+", "", r["body"] or "")) for r in recent_staff or []):
+        # Rule: staff replied from Chats in the last few minutes: the bot stays quiet (details are still read quietly).
+        # Not for the WhatsApp app's automatic greeting, nor a staff message that is only the Order ID (the bot uses it).
+        return
     conv = await db().fetchrow(
         "SELECT step, fields FROM wa_conversations WHERE business_number_id = $1 AND customer_phone = $2",
         biz,
@@ -4707,7 +4886,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     # Rule: a cut-off screenshot title that fits several sets: the customer's reply picks one ("2", "wallet and pen")
     choice_only = False
     if fields.get("_set_choices") and said:
-        picked = pick_set(said, fields)
+        picked = pick_set(said, fields) or set_from_words(said, fields)
         if picked:
             choose_set(fields, picked)
             if SET_ONLY_RE.fullmatch(said):  # the whole message was the choice: never read "2" as a charm or name
@@ -4718,6 +4897,13 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
                     return
                 # Rule: the name and charm came before the set was known: nothing left to ask, save the order now
                 choice_only, said = True, ""
+    # Rule: item-wise answers ("Wallet pr 47", "Purse pr 100NU SAINI") pick the set and fill each item's name and charm
+    answers = item_answers(said) if said and not choice_only and (fields.get("_set_choices") or fields.get("_items")) else []
+    if answers:
+        apply_item_answers(fields, answers)
+        said = item_answer_text(said)
+        cleaned = item_answer_text(cleaned) or cleaned
+        choice_only = choice_only or not said  # nothing else in the message: never re-read it as a name or charm
     # Rule: the product can also come from the customer's own words ("CA keychain", "wallet")
     if not fields.get("_product"):
         for txt in [said] + [m["body"] for m in reversed(history) if m["direction"] == "in"]:
@@ -4827,8 +5013,11 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             fields["_bad_id"] = "yes"
     if fields.get("order_id"):
         fields.pop("_bad_id", None)
-    if (ids or not re.search(r"\b(?:new|another|second)\s+order\b", cleaned, re.I)) and (
+    details_open = bool(fields.get("_set_choices") or fields.get("_set_staff")
+                        or (fields.get("_items") and not step_filled(fields, "product_name")))
+    if not details_open and (ids or not re.search(r"\b(?:new|another|second)\s+order\b", cleaned, re.I)) and (
             not conv or fields.get("order_id") or not any((conv["fields"] or {}).get(k) for k in DETAIL_KEYS)):
+        # (Rule: never "details updated" while the set is unanswered or an item has no name: the bot asks instead)
         late, out_note = dict(fields), ""
         apply_charm(late)
         if late.get("_charm_out"):  # an out-of-stock charm is never saved: the other details are, and we ask for another
@@ -5272,9 +5461,14 @@ CHAT_EXTRACT_SYSTEM = (
     "Use empty strings for unknown fields. Keep incomplete orders even when the order ID is missing. Merge corrections for the same order. If there are no order details, return []. No prose. "
     "Lines starting 'Shop staff said:' are the shop's own messages, not the customer's: use them only to understand the "
     "customer's answers (the shop asked for the name, so the customer's next line is the name; the shop asked 'charm 22, "
-    "right?' and the customer said yes, so the charm is 22). Never take a detail from a shop line alone."
+    "right?' and the customer said yes, so the charm is 22). Never take a detail from a shop line alone. "
+    "A combo of different items is ONE order: give each item its own name and charm, labelled by item: product_name "
+    "'Wallet: Asha | Keychain: Ravi', charm 'Wallet: 5 | Keychain: 3' ('Wallet pe Asha' then '5' = the wallet's charm; "
+    "'billa' means the keychain). One name for 'all products' goes on every item. Keep digits that are part of a name "
+    "('100NU Arti' is a name, not a charm)."
 )
 STAFF_ACTIVE_HOURS = 6  # a staff reply this recent means staff are handling the chat
+STAFF_HOLD_MIN = int(os.environ.get("BOT_STAFF_HOLD_MINUTES", "15"))  # the bot stays quiet this long after a staff reply
 READ_DEBOUNCE_S = float(os.environ.get("READ_DEBOUNCE_SECONDS", "20"))
 # Ask-questions bot: wait this long after the customer's last message, then read everything they sent together
 # (customers often split the details over several quick messages). 0 = reply to each message straight away.
