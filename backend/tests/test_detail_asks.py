@@ -134,6 +134,22 @@ try:
               server.parse_detail_reply("Wallet - Asha no charm", E))
         check(server.parse_detail_reply("ok", E) == {} and server.parse_detail_reply("kab tak aayega?", E) == {}, "'ok' and questions are not answers")
 
+        print("Greetings")
+        P3 = "919000000503"
+        run(server.record_message, "Shop", P3, "in", "text", "Hi", "g1", "received", "customer")
+        SENT.clear()
+        run(server.handle_bot_message, cfg, P3, "Hi")
+        check(len(SENT) == 1 and last_text() == server.GREETING_REPLY, "'Hi' gets 'How can I help you?'", SENT)
+        run(server.record_message, "Shop", P3, "out", "text", server.GREETING_REPLY, "g2", "sent", "bot")
+        run(server.record_message, "Shop", P3, "in", "text", "hiii", "g3", "received", "customer")
+        run(server.handle_bot_message, cfg, P3, "hiii")
+        check(len(SENT) == 1, "a second 'hiii' right after: no repeat")
+        P4 = "919000000504"
+        run(server.record_message, "Shop", P4, "out", "text", "Welcome to our shop!", "g4", "sent", "phone_app")
+        run(server.record_message, "Shop", P4, "in", "text", "Hello ji", "g5", "received", "customer")
+        run(server.handle_bot_message, cfg, P4, "Hello ji")
+        check(len(SENT) == 1, "the WhatsApp app's own greeting just went out: the bot stays quiet")
+
         print("New SKUs from labels")
         label = "1 TEST-NEW-9 | Leather Diary with Pen"
         check(server.engraving.label_sku(label) == ("TEST-NEW-9", "flipkart", "Leather Diary with Pen"), "the SKU is read off the label")

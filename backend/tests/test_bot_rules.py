@@ -178,7 +178,7 @@ try:
         A = "919000000301"
         msg("a1", A, "Hi")
         r = wait_n(A, 1)
-        check(r[0].startswith("[guide picture]") and server.GUIDE_NOTE in r[0], "first contact: example picture, labelled as an example", r)
+        check(r[0] == server.GREETING_REPLY, "first contact with only 'Hi': 'Hi! How can I help you?'", r)
         OCR_TEXT["MA"] = "Order #357400000000000456\nSpecial Customised Doctor keychain with name\nmeesho"
         BOT_TURNS[A] = [{"product_name": "Dr.Harsh", "notes": "Print on keychain", "action": "collect"}]
         msg("a2", A, image="MA")
@@ -193,7 +193,7 @@ try:
         msg("a6", A, "Thank you")
         r = wait_n(A, 3)
         check(r[-1].startswith("Updated your order 357400000000000456") and "make it beautiful" in r[-1], "the instruction is added to the saved order", r[-1])
-        check(sum(x.startswith("[guide picture]") for x in r) == 1 and "send your Order ID" not in r[-1], "no restart, no ID request, no second picture")
+        check(sum(x.startswith("[guide picture]") for x in r) == 0 and "send your Order ID" not in r[-1], "no restart, no ID request, no example picture after saving")
         check("make it beautiful" in orders(A)[0]["notes"] and "Print on keychain" in orders(A)[0]["notes"], "notes kept and added to", orders(A)[0]["notes"])
         n = len(replies(A))
         msg("a7", A, "Thank you")

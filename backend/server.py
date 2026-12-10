@@ -2784,6 +2784,12 @@ async def pdf_annotate(
 # ---------------------------------------------------------------------------
 STEP_KEYS = ["order_id", "product_name", "charm", "notes"]
 RESET_WORDS = {"restart", "reset", "hi", "hello", "start"}
+# A message that is only a greeting: "Hi", "Hiii", "Hello ji", "Hey", "Namaste sir", "Good morning", "Ram Ram"
+GREETING_RE = re.compile(
+    r"\s*(?:(?:h+i+|h+e+l+o+w?|h+e+ll+o+|hlo+|hel+o+|he+y+|hy+|hii+|hlw|namaste+|namaskar|नमस्ते|हाय|हेलो|"
+    r"good\s*(?:morning|afternoon|evening|night)|gm|ram\s*ram|jai\s*shree\s*ram|radhe\s*radhe|salam|assalamu?\s*alaikum|"
+    r"sir|mam|ma'?am|madam|ji|bhai(?:ya)?|didi|dear|there|team|👋[🏻-🏿]?|🙏[🏻-🏿]?|😊)[\s,.!।️]*)+", re.I)
+GREETING_REPLY = "Hi! 😊 How can I help you?"
 SKIP_WORDS = {"none", "no", "skip", "-", "nil", "na", "n/a"}
 
 
@@ -5043,6 +5049,17 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         reply = await localize_reply(S_CODE_REPLY, language)  # only an S- code: explain and show where the Order ID is
         if not await send_order_guide(cfg, customer, reply):
             await send_wa(cfg, customer, reply)
+        return
+    collecting = bool(conv and any((conv["fields"] or {}).get(k) for k in ("order_id", *DETAIL_KEYS)))
+    if GREETING_RE.fullmatch(cleaned) and re.search(r"[^\W\d_]|👋", cleaned) and not collecting:
+        # Rule: a message that is only "Hi" / "Hello" gets a short "Hi! How can I help you?" (no order questions yet).
+        # Not twice in a row, and not right after the WhatsApp app's own automatic greeting or a staff reply.
+        reply = await localize_reply(GREETING_REPLY, language)
+        if last_outbound and (last_outbound["body"] or "").strip() in (reply, GREETING_REPLY):
+            return
+        if last_outbound and last_outbound["source"] in ("phone_app", "staff") and                 last_outbound["created_at"] > now_utc() - timedelta(minutes=10):
+            return
+        await send_wa(cfg, customer, reply)
         return
     if lowered in {"reset", "restart", "start"} or (lowered in RESET_WORDS and not conv and not has_outbound):
         fields = {"_guide_sent": "yes"} if conv and (conv["fields"] or {}).get("_guide_sent") else {}

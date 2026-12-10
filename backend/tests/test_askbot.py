@@ -197,7 +197,7 @@ print("ALL OK (on topic)")
 
 server.FEWER_FOLLOWUPS = True
 s, f, done = asyncio.run(run(["Hi", "order 123456789012_1 name Meera, star charm"]))
-assert s[0] == server.missing_questions({}) and len(s) == 2
+assert s[0] == server.GREETING_REPLY and len(s) == 2  # a bare "Hi": "How can I help you?"
 assert done[0]["product_name"] == "Meera" and not done[0]["notes"]
 
 from unittest.mock import AsyncMock, patch
@@ -215,7 +215,7 @@ async def test_guide():
         assert messages[0] == server.bot_question(0)
         photo.reset_mock()
         messages, _, _ = await run(["Hi"])
-        assert photo.await_count == 1 and not messages
+        assert photo.await_count == 0 and messages == [server.GREETING_REPLY], messages  # a bare "Hi": just "How can I help you?"
         photo.reset_mock()
         messages, _, _ = await run(["order 123456789012_1 name Meera, star charm"])
         assert photo.await_count == 0 and messages  # complete order: no picture at all
