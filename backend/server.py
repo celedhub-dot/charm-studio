@@ -1011,7 +1011,7 @@ def build_order(data: Dict[str, Any]) -> Dict[str, Any]:
         "source": source,
         "channel": str(data.get("channel") or ""),
         "created_at": now_utc(),
-        "customer_phone": re.sub(r"\D", "", str(data.get("customer_phone") or "")),
+        "customer_phone": (lambda v: v if is_bsuid(v) else re.sub(r"\D", "", v))(str(data.get("customer_phone") or "").strip()),
         "order_date": parse_order_date(data.get("order_date")),
         "confirmed_at": None,
     }
@@ -4313,6 +4313,9 @@ async def wa_post(cfg: Dict[str, Any], path: str, payload: Dict[str, Any]) -> ht
     else:
         url = f"https://graph.facebook.com/{WA_GRAPH_VERSION}/{cfg['phone_id']}/{path}"
         headers = {"Authorization": f"Bearer {cfg['token']}"}
+    if is_bsuid(payload.get("to") or ""):
+        # Rule: a customer known only by their WhatsApp user ID (number hidden) is messaged with "recipient", not "to"
+        payload = {**{k: v for k, v in payload.items() if k != "to"}, "recipient": payload["to"]}
     async with httpx.AsyncClient(timeout=20) as client:
         return await client.post(url, json=payload, headers=headers)
 
@@ -4718,6 +4721,14 @@ def normalize_contact_phone(raw: str) -> str:
 async def is_saved_contact(phone: str) -> bool:
     """Saved contacts (team, family, suppliers...): the bot never replies to them or reads their chats."""
     return bool(phone) and bool(await db().fetchval("SELECT 1 FROM saved_contacts WHERE phone = $1", phone))
+
+
+# WhatsApp user ID (BSUID) of a customer who hides their number behind a username: "CA.896149593580927"
+BSUID_RE = re.compile(r"[A-Z]{2}\.[A-Za-z0-9.]{1,140}")
+
+
+def is_bsuid(key: str) -> bool:
+    return bool(BSUID_RE.fullmatch(key or ""))
 
 
 GROUP_PREFIX = "g-"  # group chats (imported from the phone app) are keyed "g-<group id>", never a phone number
@@ -5985,7 +5996,7 @@ async def read_worker() -> None:
 async def process_value(cfg: Dict[str, Any], value: Dict[str, Any]) -> None:
     """Handle one webhook 'value' (Meta Cloud API format): messages, coexistence echoes, statuses."""
     label = cfg["logical_id"]
-    names = {c.get("wa_id"): ((c.get("profile") or {}).get("name") or "") for c in value.get("contacts") or []}
+    names = {c.get("wa_id") or c.get("user_id"): ((c.get("profile") or {}).get("name") or "") for c in value.get("contacts") or []}
     for msg in value.get("messages") or []:
         if not msg.get("id"):
             continue
@@ -5996,7 +6007,11 @@ async def process_value(cfg: Dict[str, Any], value: Dict[str, Any]) -> None:
         )
         if not fresh:
             continue  # duplicate delivery
-        customer = msg.get("from", "")
+        # Rule: a customer who hides their number (WhatsApp username) is keyed by their user ID ("CA.8961...")
+        customer = msg.get("from") or msg.get("from_user_id") or ""
+        if not customer:
+            log.warning("Message %s without a sender skipped", msg["id"])
+            continue
         kind, text = message_content(msg)
         await record_message(label, customer, "in", kind, text, msg["id"], "received", "customer",
                              name=names.get(customer, ""), at=_msg_time(msg), media=message_media(msg))
@@ -6026,7 +6041,7 @@ async def process_value(cfg: Dict[str, Any], value: Dict[str, Any]) -> None:
             log.exception("Bot failed for message %s", msg["id"])
     for echo in value.get("message_echoes") or []:  # coexistence: sent from the WhatsApp Business app
         kind, text = message_content(echo)
-        await record_message(label, echo.get("to", ""), "out", kind, text, echo.get("id"), "sent", "phone_app",
+        await record_message(label, echo.get("to") or echo.get("to_user_id") or "", "out", kind, text, echo.get("id"), "sent", "phone_app",
                              at=_msg_time(echo), media=message_media(echo))
     for st in value.get("statuses") or []:
         status = st.get("status") or ""

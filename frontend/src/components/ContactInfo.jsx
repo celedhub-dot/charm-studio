@@ -25,7 +25,9 @@ import ExportChatDialog from "./ExportChatDialog";
 import { cn, timeAgo } from "../lib/utils";
 
 export const isGroup = (p) => (p || "").startsWith("g-"); // group chats imported from the phone app
-export const fmtPhone = (p) => (isGroup(p) ? "Group chat" : p ? `+${p}` : "");
+// a customer who hides their number behind a WhatsApp username is known only by a user ID ("CA.8961...")
+export const isHiddenNumber = (p) => /^[A-Z]{2}\./.test(p || "");
+export const fmtPhone = (p) => (isGroup(p) ? "Group chat" : isHiddenNumber(p) ? "Number hidden (WhatsApp username)" : p ? `+${p}` : "");
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : "-");
 
 // Soft colours for the initial-letter avatars: the same customer always gets the same colour.

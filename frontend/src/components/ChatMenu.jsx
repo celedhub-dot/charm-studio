@@ -21,7 +21,7 @@ import ExportChatDialog from "./ExportChatDialog";
 import { setChatState, clearChat, deleteChat, errorMessage } from "../lib/api";
 import { cn } from "../lib/utils";
 
-const fmtPhone = (p) => ((p || "").startsWith("g-") ? "this group" : p ? `+${p}` : "");
+const fmtPhone = (p) => ((p || "").startsWith("g-") ? "this group" : /^[A-Z]{2}\./.test(p || "") ? "this customer" : p ? `+${p}` : "");
 const MENU_W = 216;
 
 /** The ⋮ menu on a chat in the list: archive, mute, pin, read/unread, clear, delete. */

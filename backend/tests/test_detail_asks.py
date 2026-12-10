@@ -58,6 +58,7 @@ async def fake_wa_post(cfg, path, payload):
     return httpx.Response(200, json={"messages": [{"id": "wamid." + secrets.token_hex(8)}]}, request=httpx.Request("POST", "https://x.test"))
 
 
+REAL_WA_POST = server.wa_post
 server.wa_post = fake_wa_post
 LISTING = {"sku": "T-COMBO", "products_fixed": "MK Wallet, Metal Keychain, ST Pen", "items_fixed": "wallet,metal keychain,pen"}
 TITLE = "[set: wallet, metal keychain, pen] Wallet Keychain Pen Combo"
@@ -153,6 +154,34 @@ try:
         run(server.record_message, "Shop", P4, "in", "text", "Hello ji", "g5", "received", "customer")
         run(server.handle_bot_message, cfg, P4, "Hello ji")
         check(len(SENT) == 1, "the WhatsApp app's own greeting just went out: the bot stays quiet")
+
+        print("Customer with a hidden number (WhatsApp username)")
+        U = "CA.900000000000001"
+        value = {"contacts": [{"profile": {"name": "Test User", "username": "testuser"}, "user_id": U}],
+                 "messages": [{"from_user_id": U, "id": "wamid.test-bsuid-1", "timestamp": "1765000000", "type": "text",
+                               "text": {"body": "I want these names on keychains"}}]}
+        run(server.process_value, cfg, value)
+        got = asyncio.run(sql("SELECT customer_phone, name FROM wa_contacts WHERE customer_phone=$1", U))
+        check(len(got) == 1 and got[0]["name"] == "Test User", "the chat is saved under the user ID, not a blank number", got)
+        check(not asyncio.run(sql("SELECT 1 FROM wa_messages WHERE customer_phone=''")), "nothing saved without a sender")
+        captured = {}
+
+        class FakeClient:
+            def __init__(self, *a, **k): pass
+            async def __aenter__(self): return self
+            async def __aexit__(self, *a): return False
+            async def post(self, url, json=None, headers=None):
+                captured.update(json)
+                return httpx.Response(200, json={}, request=httpx.Request("POST", url))
+
+        real_client, server.httpx.AsyncClient = server.httpx.AsyncClient, FakeClient
+        try:
+            run(REAL_WA_POST, {"provider": "meta", "phone_id": "1", "token": "x"}, "messages", {"messaging_product": "whatsapp", "to": U, "type": "text"})
+        finally:
+            server.httpx.AsyncClient = real_client
+        check(captured.get("recipient") == U and "to" not in captured, "replies go to the user ID as 'recipient'", captured)
+        o = server.build_order({"order_id": "357000000000000777", "customer_phone": U})
+        check(o["customer_phone"] == U, "an order keeps the user ID as the customer", o["customer_phone"])
 
         print("New SKUs from labels")
         label = "1 TEST-NEW-9 | Leather Diary with Pen"
