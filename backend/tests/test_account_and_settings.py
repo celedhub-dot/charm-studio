@@ -259,7 +259,7 @@ try:
 
         async def chat():
             await server.db().execute("DELETE FROM wa_conversations")
-            for msg in ["hi", "1234567890123_1", "Aarav", "Heart", "none"]:
+            for msg in ["start", "1234567890123_1", "Aarav", "Heart", "none"]:
                 await server.handle_bot_message(cfg_main, "919000000001", msg)
 
         c.portal.call(chat)
@@ -270,7 +270,7 @@ try:
         print("Rename and delete")
 
         async def start_chat():
-            await server.handle_bot_message(cfg_main, "919000000002", "hi")
+            await server.handle_bot_message(cfg_main, "919000000002", "start")
 
         c.portal.call(start_chat)
         r = c.patch(f"/api/wa/numbers/{main_id}", headers=H(tok), json={"label": "Main shop"})

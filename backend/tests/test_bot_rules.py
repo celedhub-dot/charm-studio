@@ -178,7 +178,7 @@ try:
         A = "919000000301"
         msg("a1", A, "Hi")
         r = wait_n(A, 1)
-        check(r[0] == server.GREETING_REPLY, "first contact with only 'Hi': 'Hi! How can I help you?'", r)
+        check(r[0].startswith("Hi! 😊 Please place your order on Meesho or Flipkart and share your Order ID"), "first contact with only 'Hi': place the order on this number's platform, share ID, name, charm", r)
         OCR_TEXT["MA"] = "Order #357400000000000456\nSpecial Customised Doctor keychain with name\nmeesho"
         BOT_TURNS[A] = [{"product_name": "Dr.Harsh", "notes": "Print on keychain", "action": "collect"}]
         msg("a2", A, image="MA")

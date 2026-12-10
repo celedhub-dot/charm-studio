@@ -139,11 +139,15 @@ try:
         run(server.record_message, "Shop", P3, "in", "text", "Hi", "g1", "received", "customer")
         SENT.clear()
         run(server.handle_bot_message, cfg, P3, "Hi")
-        check(len(SENT) == 1 and last_text() == server.GREETING_REPLY, "'Hi' gets 'How can I help you?'", SENT)
-        run(server.record_message, "Shop", P3, "out", "text", server.GREETING_REPLY, "g2", "sent", "bot")
+        check(len(SENT) == 1 and last_text() == "Hi! 😊 Please place your order on Meesho or Flipkart and share your Order ID, the name to print and the charm number (if applicable).",
+              "'Hi' gets: place your order and share the Order ID, name and charm", SENT)
+        run(server.record_message, "Shop", P3, "out", "text", last_text(), "g2", "sent", "bot")
         run(server.record_message, "Shop", P3, "in", "text", "hiii", "g3", "received", "customer")
         run(server.handle_bot_message, cfg, P3, "hiii")
         check(len(SENT) == 1, "a second 'hiii' right after: no repeat")
+        tok = server.chat_platform.set(server.platform_of("Meestuffs Flipkart"))
+        check("place your order on Flipkart and share" in server.bot_text(server.GREETING_REPLY), "a Flipkart number's reply names Flipkart")
+        server.chat_platform.reset(tok)
         P4 = "919000000504"
         run(server.record_message, "Shop", P4, "out", "text", "Welcome to our shop!", "g4", "sent", "phone_app")
         run(server.record_message, "Shop", P4, "in", "text", "Hello ji", "g5", "received", "customer")

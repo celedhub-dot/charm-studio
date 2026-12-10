@@ -187,6 +187,8 @@ DEFAULT_SETTINGS: Dict[str, Dict[str, Any]] = {
     "bot": {
         "knowledge": "",
         "ask_order_id": "Hi! Please send a screenshot of your {platform} order details page. It shows your Order ID and product.",
+        # the reply to a message that is only "Hi" / "Hello" ({platform}: the chat's number, Meesho or Flipkart)
+        "greeting": "Hi! 😊 Please place your order on {platform} and share your Order ID, the name to print and the charm number (if applicable).",
         "ask_product_name": "What name should we print on the product?",
         "ask_charm": "Which charm would you like?",
         "charms_out": "9, 20",  # charm numbers that are out of stock: the bot asks for another one
@@ -2789,7 +2791,7 @@ GREETING_RE = re.compile(
     r"\s*(?:(?:h+i+|h+e+l+o+w?|h+e+ll+o+|hlo+|hel+o+|he+y+|hy+|hii+|hlw|namaste+|namaskar|नमस्ते|हाय|हेलो|"
     r"good\s*(?:morning|afternoon|evening|night)|gm|ram\s*ram|jai\s*shree\s*ram|radhe\s*radhe|salam|assalamu?\s*alaikum|"
     r"sir|mam|ma'?am|madam|ji|bhai(?:ya)?|didi|dear|there|team|👋[🏻-🏿]?|🙏[🏻-🏿]?|😊)[\s,.!।️]*)+", re.I)
-GREETING_REPLY = "Hi! 😊 How can I help you?"
+GREETING_REPLY = "greeting"  # the bot setting with the reply (Settings > Shop & bot)
 SKIP_WORDS = {"none", "no", "skip", "-", "nil", "na", "n/a"}
 
 
@@ -4051,7 +4053,7 @@ _english_reply_lines = set("\n".join([*(v for k, v in DEFAULT_SETTINGS["bot"].it
                                        "Your order {order_id} is already saved.", "Updated your order {order_id}:",
                                        PRODUCT_QUESTION, NO_CHARM_REPLY, OFF_CHART_REPLY, COMBO_NAME_QUESTION,
                                        EXTRA_CHARM_NOTE]).splitlines())
-_english_reply_lines |= {t.replace("{platform}", p) for t in (DEFAULT_SETTINGS["bot"]["ask_order_id"], SCREENSHOT_AGAIN)
+_english_reply_lines |= {t.replace("{platform}", p) for t in (DEFAULT_SETTINGS["bot"]["ask_order_id"], DEFAULT_SETTINGS["bot"]["greeting"], SCREENSHOT_AGAIN)
                          for p in ("Meesho", "Flipkart", "Meesho or Flipkart")}
 _translation_preamble = re.compile(
     r"^(?:the (?:target|source) language\b|(?:here is|here's) (?:the|your) translat|"
@@ -5052,10 +5054,11 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         return
     collecting = bool(conv and any((conv["fields"] or {}).get(k) for k in ("order_id", *DETAIL_KEYS)))
     if GREETING_RE.fullmatch(cleaned) and re.search(r"[^\W\d_]|👋", cleaned) and not collecting:
-        # Rule: a message that is only "Hi" / "Hello" gets a short "Hi! How can I help you?" (no order questions yet).
+        # Rule: a message that is only "Hi" / "Hello" gets the greeting reply for this number: place the order on
+        # Meesho / Flipkart and share the Order ID, name and charm (Settings > Shop & bot).
         # Not twice in a row, and not right after the WhatsApp app's own automatic greeting or a staff reply.
-        reply = await localize_reply(GREETING_REPLY, language)
-        if last_outbound and (last_outbound["body"] or "").strip() in (reply, GREETING_REPLY):
+        reply = await localize_reply(bot_text(GREETING_REPLY), language)
+        if last_outbound and (last_outbound["body"] or "").strip() in (reply, bot_text(GREETING_REPLY)):
             return
         if last_outbound and last_outbound["source"] in ("phone_app", "staff") and                 last_outbound["created_at"] > now_utc() - timedelta(minutes=10):
             return
@@ -7846,6 +7849,7 @@ class BotSettingsIn(BaseModel):
     thank_you: str = Field(..., min_length=1, max_length=1500)
     knowledge: str = Field("", max_length=3000)  # shop facts the bot may use to answer questions
     charms_out: Optional[str] = Field(None, max_length=200)  # None: an older page that doesn't know this setting, keep it
+    greeting: Optional[str] = Field(None, max_length=1000)  # None: an older page, keep it; "" = the default wording
 
 
 class LabelSettingsIn(BaseModel):
@@ -7883,6 +7887,8 @@ async def save_bot_settings(payload: BotSettingsIn):
         value["charms_out"] = ", ".join(str(n) for n in sorted(set(nums)))
     else:
         value["charms_out"] = (SETTINGS.get("bot") or {}).get("charms_out", "")
+    if "greeting" not in value:
+        value["greeting"] = (SETTINGS.get("bot") or {}).get("greeting", "")
     return await _save_section("bot", value)
 
 

@@ -9,7 +9,13 @@ import SettingsCard from "./SettingsCard";
 import LearningCard from "./LearningCard";
 
 const BOT_FIELDS = [
-  { key: "ask_order_id", label: "1. Greeting and Order ID question", help: "Sent when a customer first messages you, or types hi / start / restart." },
+  {
+    key: "greeting",
+    label: "Reply to Hi / Hello",
+    help: "Sent when a message is only a greeting (Hi, Hello, Namaste, Good morning...). {platform} becomes Meesho or Flipkart for that WhatsApp number. Leave it empty for the default wording.",
+    rows: 3,
+  },
+  { key: "ask_order_id", label: "1. Order ID question", help: "Sent when a customer first messages you with something other than a greeting, or types start / restart." },
   { key: "ask_product_name", label: "2. Name to print", help: "" },
   { key: "ask_charm", label: "3. Charm choice", help: "" },
   {
@@ -98,7 +104,7 @@ function BotCard() {
 
   const save = async (e) => {
     e.preventDefault();
-    const empty = BOT_FIELDS.find(({ key }) => !["knowledge", "charms_out"].includes(key) && !(form[key] || "").trim());
+    const empty = BOT_FIELDS.find(({ key }) => !["knowledge", "charms_out", "greeting"].includes(key) && !(form[key] || "").trim());
     if (empty) return toast.error(`"${empty.label}" can't be empty`);
     setSaving(true);
     try {
