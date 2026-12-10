@@ -3125,6 +3125,8 @@ def per_item(value: str, items: List[str], one_for_all: bool = True) -> Dict[str
             continue
         label, val = m.group(1).strip().lower(), m.group(2).strip()
         for i in items:
+            if not i.strip():
+                continue  # an item the listing doesn't name: nothing to match the label against
             if label and (label in i or i.split()[-1].startswith(label.split()[-1][:4])):
                 out.setdefault(i, val[:80])
                 labelled = True

@@ -199,6 +199,10 @@ try:
         check(run(server.new_skus_list) == [], "dismissed")
         got = run(server.catalogue_listings, "test-new", 50, 0)
         check(got["total"] == 1 and got["listings"][0]["sku"] == "test-new-9", "the saved SKU is in All SKUs", got["total"])
+
+        print("A listing item without a name doesn't break the label download")
+        check(server.per_item("Wallet: 5 | Keychain: 3", ["", "wallet"], False) == {"wallet": "5"}, "blank item skipped")
+        check(server.per_item("Wallet: 5", [""], False) == {}, "only a blank item: no charm, no crash")
 finally:
     asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
     print(f"(dropped test schema {SCHEMA})")
