@@ -75,6 +75,34 @@ def label_listing(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[Optio
     return hit, title[:300], qty
 
 
+def label_sku(text: str) -> Tuple[str, str, str]:
+    """(SKU, marketplace, product description) printed on a label, whether or not the SKU is saved; ("", "", "") if none."""
+    lines = [ln.strip() for ln in (text or "").splitlines()]
+    try:
+        at = lines.index("Product Details")
+        if [h.lower() for h in lines[at + 1: at + 4]] == ["sku", "size", "qty"]:
+            sku = (lines[at + 6: at + 7] or [""])[0]
+            desc = ""
+            if "Description" in lines:
+                start = lines.index("Description")
+                end = lines.index("Total", start) if "Total" in lines[start:] else start
+                rest = []
+                for ln in lines[end + 1: end + 14]:
+                    if re.fullmatch(r"\d{4,8}", ln) or ln.upper().startswith("HSN"):
+                        break
+                    rest.append(ln)
+                desc = " ".join(rest)
+            return sku[:120], "meesho", desc[:300]
+    except ValueError:
+        pass
+    for ln in lines:
+        m = re.match(r"^(\d{1,2})\s+(.+?\|\s*.+)$", ln)
+        if m:
+            sku, printed = m.group(2).split("|", 1)
+            return sku.strip()[:120], "flipkart", printed.strip()[:300]
+    return "", "", ""
+
+
 _FRONT_BACK = re.compile(r"^\s*front\s*(?:side)?\s*[:\-]\s*(.*?)\s*[,;|]\s*back\s*(?:side)?\s*[:\-]\s*(.*?)\s*$", re.I | re.S)
 _ONE_OTHER = re.compile(r"^\s*(.*?)\s*\(one side\)\s*[,;|]\s*(.*?)\s*\((?:other|second|back) side\)\s*$", re.I | re.S)
 
@@ -156,7 +184,7 @@ _PACK_RX = re.compile(r"\b(?:pack|set|combo)\s*of\s*\d|\b\d+\s*(?:pcs|pieces|in\
 def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
     """Everything to engrave for one label: (item, its order row, name, how many). Rules:
     - a combo has each of its items once per set: "4 items" for a 4-in-1 counts the items, it isn't 4 sets;
-    - an item the listing names but the order doesn't gets the order's name when that's the same on every item, else no name;
+    - an item the listing names but the order's item rows don't is printed without a name (the bot asks for it);
     - a couple set's or bulk order's names are separate pieces;
     - a set holding 2 of an item ('[set: 2 passport cover]', from the shop's checked contents) has 2 pieces of it per set."""
     in_title = cat.items_in(title) if title else []
@@ -192,7 +220,8 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
             elif combo:  # "Wallet: Asha | Keychain: Ravi": this item's own name
                 given_for = item_names(names)
                 mine = [x for kinds, x in given_for if any(same_item(i, item) for i in kinds)]
-                whole = "" if len(given_for) == len(names) > 1 else (o.get("product_name") or "").strip()  # all for other items: missing
+                # every name is labelled for other items ("Wallet: Asha" on a keychain): this item's name is missing
+                whole = "" if given_for and len(given_for) == len(names) else (o.get("product_name") or "").strip()
                 if len(mine) > 1 and n % len(mine) == 0:  # "Wallet: Asha | Wallet: Ravi" for a set with 2 wallets
                     out += [(item, o, x, n // len(mine)) for x in mine]
                 else:
@@ -207,7 +236,9 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
         for item in in_title:
             if not any(same_item(item, k) for k in known):
                 per_set = next((c for i, c in counts.items() if same_item(i, item)), 1)
-                out.append((item, orders[0], next(iter(given)) if len(given) == 1 else "", qty * per_set))
+                # Rule: the rows say which items they are for, so an item with no row has no details yet (printed blank;
+                # the bot asks the customer for them)
+                out.append((item, orders[0], "", qty * per_set))
     if combo:  # in the order the listing names them
         place = lambda item: next((k for k, i in enumerate(in_title) if same_item(i, item)), len(in_title))  # noqa: E731
         out.sort(key=lambda x: place(x[0]))

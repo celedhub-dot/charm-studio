@@ -7,6 +7,7 @@ import CustomerData from "./pages/CustomerData";
 import Orders from "./pages/Orders";
 import WhatsAppExtract from "./pages/WhatsAppExtract";
 import LabelStudio from "./pages/LabelStudio";
+import Products from "./pages/Products";
 import WhatsAppBot from "./pages/WhatsAppBot";
 import Settings from "./pages/Settings";
 import Chats from "./pages/Chats";
@@ -125,6 +126,7 @@ function AppRoutes() {
           <Route path="orders" element={<Orders />} />
           <Route path="extract" element={<WhatsAppExtract />} />
           <Route path="labels" element={<LabelStudio />} />
+          <Route path="products" element={<Products />} />
           <Route path="bot" element={<WhatsAppBot />} />
           <Route path="settings" element={<Settings />} />
           <Route path="*" element={<Navigate to="/" replace />} />

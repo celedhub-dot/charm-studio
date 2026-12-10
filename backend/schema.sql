@@ -312,3 +312,17 @@ CREATE TABLE IF NOT EXISTS product_names (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE product_names ENABLE ROW LEVEL SECURITY;
+-- details the bot asked the customer for at label download (items of the SKU with no name / charm yet)
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS details_ask jsonb;
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS details_ask_at timestamptz;
+-- SKUs seen on labels that aren't saved in the product list (or whose products can't be read): staff fill them in
+CREATE TABLE IF NOT EXISTS label_new_skus (
+    marketplace text NOT NULL,
+    sku         text NOT NULL,
+    title       text NOT NULL DEFAULT '',
+    seen        integer NOT NULL DEFAULT 1,
+    first_seen  timestamptz NOT NULL DEFAULT now(),
+    last_seen   timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (marketplace, sku)
+);
+ALTER TABLE label_new_skus ENABLE ROW LEVEL SECURITY;

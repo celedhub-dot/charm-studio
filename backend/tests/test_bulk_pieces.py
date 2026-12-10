@@ -160,9 +160,12 @@ check(set(server.cat.items_in(SET4)) == {"passport cover", "wallet", "sunglasses
 got = txt([{"product_name": "Asha", "quantity": "4", "notes": "Item: Keychain; Item: Passport cover"}, {"product_name": "Asha", "notes": "Item: Sunglasses cover"},
            {"product_name": "Asha", "notes": "Item: Wallet"}], SET4)
 check(got == one_each, "4-in-1 set where the customer said '4 items': one of each, not 4 keychains", got)
-check(len(txt([{"product_name": "Asha", "notes": "Item: Wallet"}], SET4, 2)) == 8, "two sets ordered: two of each")
+two = txt([{"product_name": "Asha", "notes": "Item: Wallet"}], SET4, 2)
+check([s for s, _ in two].count("leather") == 2 and [s for s, _ in two].count("missing") == 3,
+      "two sets ordered, only the wallet named: two wallets, the other items listed as missing (the bot asks)", two)
 got = txt([{"product_name": "Asha", "notes": "Item: Diary"}], "Trendy Customised Name Diary & Pen Combo Set")
-check(sorted(x[0] for x in got) == ["diary", "pen"], "an item the order forgot is listed with the same name", got)
+check(sorted(x[0] for x in got) == ["diary", "missing"] and ("missing", ["1 (pen)"]) in got,
+      "an item the order's rows don't cover is listed as missing, not with another item's name", got)
 got = txt([{"product_name": "Asha", "notes": "Item: Wallet"}, {"product_name": "Ravi", "notes": "Item: Keychain"}], SET4)
 check([x for x in got if x[0] == "missing"] == [("missing", ["1 (passport cover)"]), ("missing", ["1 (sunglasses cover)"])], "different names: the forgotten items are listed as missing, never guessed", got)
 DUO = "Premium Leather Gift Box | Engraved Wallet and Keychain Combo for Men"

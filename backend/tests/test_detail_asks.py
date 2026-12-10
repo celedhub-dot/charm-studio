@@ -1,0 +1,156 @@
+"""Label download: SKU items without a name / charm print by product name only, and the bot sends the customer the
+item list (what we have + what is missing) and saves each answer against its own item. Made-up numbers and names.
+
+    cd backend
+    .venv/Scripts/python.exe tests/test_detail_asks.py
+"""
+import asyncio
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+
+import asyncpg
+import httpx
+from dotenv import load_dotenv
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+load_dotenv(BACKEND / ".env")
+
+SCHEMA = "charm_test_detail_asks"
+os.environ.update({"DB_SCHEMA": SCHEMA, "AUTH_SECRET": secrets.token_urlsafe(48), "ADMIN_PASSWORD": "legacy-pass-123",
+                   "BOT_REPLY_WAIT_SECONDS": "0", "RESET_PASSWORD": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": "",
+                   "AI_PROVIDER": "anthropic", "OCR_URL": "", "OCR_KEY": "", "NAME_READ_START_SECONDS": "9999"})
+
+
+async def sql(query, *args):
+    conn = await asyncpg.connect(os.environ["DATABASE_URL"], statement_cache_size=0)
+    try:
+        if query.startswith("DROP"):
+            return await conn.execute(query)
+        await conn.execute(f'SET search_path TO "{SCHEMA}"')
+        return await (conn.fetch(query, *args) if query.startswith("SELECT") else conn.execute(query, *args))
+    finally:
+        await conn.close()
+
+
+asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
+
+import server  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+passed = 0
+SENT = []
+
+
+def check(cond, label, extra=""):
+    global passed
+    if not cond:
+        raise AssertionError(f"FAILED: {label} {extra}")
+    passed += 1
+    print(f"  ok  {label}")
+
+
+async def fake_wa_post(cfg, path, payload):
+    SENT.append(payload)
+    return httpx.Response(200, json={"messages": [{"id": "wamid." + secrets.token_hex(8)}]}, request=httpx.Request("POST", "https://x.test"))
+
+
+server.wa_post = fake_wa_post
+LISTING = {"sku": "T-COMBO", "products_fixed": "MK Wallet, Metal Keychain, ST Pen", "items_fixed": "wallet,metal keychain,pen"}
+TITLE = "[set: wallet, metal keychain, pen] Wallet Keychain Pen Combo"
+P1, P2 = "919000000501", "919000000502"
+
+
+def last_text():
+    return SENT[-1]["text"]["body"] if SENT and SENT[-1].get("type") == "text" else ""
+
+
+try:
+    with TestClient(server.app) as c:
+        server.WA_ALL[:] = [{"logical_id": "Shop", "token": "x", "active": True, "bot_mode": "ask"}]
+        cfg = server.WA_ALL[0]
+        run = c.portal.call
+
+        print("The label box")
+        rows = [{"order_id": "1", "product_name": "Asha", "charm": "5", "notes": "Item: Wallet", "quantity": "1"}]
+        box = server.product_stamp(rows, TITLE, 1, LISTING)[1]
+        check(box[1:4] == ["MK Wallet  Name - Asha  Charm - 5", "Metal Keychain", "ST Pen"], "items without details: product name only", box)
+        rows = [{"order_id": "1", "product_name": "Wallet: Asha", "charm": "Wallet: 5", "notes": "", "quantity": "1"}]
+        box = server.product_stamp(rows, TITLE, 1, LISTING)[1]
+        check(box[1:4] == ["MK Wallet  Name - Asha  Charm - 5", "Metal Keychain", "ST Pen"], "a name labelled for the wallet stays on the wallet", box)
+        rows = [{"order_id": "1", "product_name": "Asha", "charm": "5", "notes": "", "quantity": "1"}]
+        box = server.product_stamp(rows, TITLE, 1, LISTING)[1]
+        check("Metal Keychain  Name - Asha" in box and "ST Pen  Name - Asha" in box, "one name for the whole set still goes on every item", box)
+        check(server.label_missing(rows, TITLE, 1, LISTING) == [], "nothing missing: nothing to ask")
+
+        print("What is missing")
+        o = run(server.insert_order, {"order_id": "357000000000000501", "product_name": "Asha", "charm": "5", "notes": "Item: Wallet",
+                                      "channel": "Shop", "customer_phone": P1, "source": "whatsapp", "quantity": "1"})
+        rows = [o]
+        miss = server.label_missing(rows, TITLE, 1, LISTING)
+        check([(e["label"], e["need"], e["mode"]) for e in miss] == [("MK Wallet", [], "row"), ("Metal Keychain", ["name"], "new"), ("ST Pen", ["name"], "new")],
+              "wallet done; keychain and pen need a name (new rows)", miss)
+
+        print("Asking the customer")
+        run(server.record_message, "Shop", P1, "in", "text", "hi", "c1", "received", "customer")
+        SENT.clear()
+        n = run(server.send_detail_asks, [{"order_id": o["order_id"], "channel": "Shop", "phone": P1, "entries": miss}])
+        t = last_text()
+        check(n == 1 and "1. MK Wallet - Name: Asha, Charm: 5" in t and "2. Metal Keychain - Name: ?" in t and "3. ST Pen - Name: ?" in t,
+              "one message lists every item with what we have and what is missing", t)
+        check(run(server.send_detail_asks, [{"order_id": o["order_id"], "channel": "Shop", "phone": P1, "entries": miss}]) == 0,
+              "asked once a day per order")
+        run(server.record_message, "Shop", P2, "out", "text", "old", "s2", "sent", "bot")
+        check(run(server.send_detail_asks, [{"order_id": "357000000000000502", "channel": "Shop", "phone": P2, "entries": miss}]) == 0,
+              "no customer message in the last 24 hours: no message (WhatsApp would refuse it)")
+
+        print("The customer answers")
+        run(server.record_message, "Shop", P1, "in", "text", "Metal Keychain - MH12AB1234", "c2", "received", "customer")
+        run(server.handle_bot_message, cfg, P1, "Metal Keychain - MH12AB1234")
+        got = asyncio.run(sql("SELECT product_name, charm, notes FROM orders WHERE order_id=$1 ORDER BY notes", o["order_id"]))
+        check(any(r["product_name"] == "MH12AB1234" and r["notes"] == "Item: Keychain" for r in got), "a vehicle number saved on a new keychain row", got)
+        check("ST Pen - Name: ?" in last_text() and "Metal Keychain - Name: MH12AB1234" in last_text(), "asks again for what is still missing", last_text())
+        run(server.record_message, "Shop", P1, "in", "image", "", "c3", "received", "customer")
+        run(server.handle_bot_message, cfg, P1, "[photo]")
+        got = asyncio.run(sql("SELECT product_name, notes FROM orders WHERE order_id=$1 ORDER BY notes", o["order_id"]))
+        check(any("Photo / logo" in r["product_name"] and r["notes"] == "Item: Pen" for r in got), "a photo for the one item left goes on it", got)
+        check("are saved" in last_text() and "ST Pen - Photo / logo" in last_text(), "all done: thanks with the summary", last_text())
+        ask = asyncio.run(sql("SELECT details_ask FROM wa_contacts WHERE customer_phone=$1", P1))[0]["details_ask"]
+        check(ask is None, "the request is closed")
+        rows = [dict(r) for r in asyncio.run(sql(f"SELECT {server.ORDER_SELECT} FROM orders WHERE order_id=$1", o["order_id"]))]
+        box = server.product_stamp(rows, TITLE, 1, LISTING)[1]
+        check("Metal Keychain  Name - MH12AB1234" in box and any(x.startswith("ST Pen  Name - Photo") for x in box), "the next label shows every item's details", box)
+
+        print("Reading the answers")
+        E = [{"item": "wallet", "label": "MK Wallet", "name": "", "charm": "", "need": ["name", "charm"]},
+             {"item": "pen", "label": "ST Pen", "name": "", "charm": "", "need": ["name"]}]
+        check(server.parse_detail_reply("1. Asha, charm 5\n2. 007", E) == {0: {"name": "Asha", "charm": "5 (Infinity love)"}, 1: {"name": "007"}},
+              "numbered answers; digits kept as a pen name", server.parse_detail_reply("1. Asha, charm 5\n2. 007", E))
+        check(server.parse_detail_reply("Pen pe Ravi Test", E) == {1: {"name": "Ravi Test"}}, "'Pen pe Ravi Test'")
+        check(server.parse_detail_reply("Wallet - Asha no charm", E) == {0: {"charm": "-", "name": "Asha"}}, "'no charm'",
+              server.parse_detail_reply("Wallet - Asha no charm", E))
+        check(server.parse_detail_reply("ok", E) == {} and server.parse_detail_reply("kab tak aayega?", E) == {}, "'ok' and questions are not answers")
+
+        print("New SKUs from labels")
+        label = "1 TEST-NEW-9 | Leather Diary with Pen"
+        check(server.engraving.label_sku(label) == ("TEST-NEW-9", "flipkart", "Leather Diary with Pen"), "the SKU is read off the label")
+        run(server.note_new_skus, {("flipkart", "TEST-NEW-9"): "Leather Diary with Pen"})
+        run(server.note_new_skus, {("flipkart", "TEST-NEW-9"): ""})
+        rows = run(server.new_skus_list)
+        check([(r["sku"], r["seen"], r["title"]) for r in rows] == [("TEST-NEW-9", 2, "Leather Diary with Pen")], "listed once, counted twice", rows)
+        names = run(server.product_names)
+        pick = names["names"][0]["name"]
+        run(server.save_listing, server.ListingIn(shop="Test shop", marketplace="flipkart", sku="test-new-9", products=[{"name": pick}]))
+        check(run(server.new_skus_list) == [], "saving the SKU takes it off the list")
+        run(server.note_new_skus, {("meesho", "TEST-NEW-8"): "x"})
+        run(server.dismiss_new_sku, server.NewSkuKey(marketplace="meesho", sku="TEST-NEW-8"))
+        check(run(server.new_skus_list) == [], "dismissed")
+        got = run(server.catalogue_listings, "test-new", 50, 0)
+        check(got["total"] == 1 and got["listings"][0]["sku"] == "test-new-9", "the saved SKU is in All SKUs", got["total"])
+finally:
+    asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
+    print(f"(dropped test schema {SCHEMA})")
+print(f"\nALL {passed} CHECKS PASSED")

@@ -19,7 +19,8 @@ const EMPTY = { sku: "", marketplace: "meesho", shop: "", title: "", product_id:
 
 // Add a new SKU, or change what an existing SKU holds, by the shop's product names (MK Wallet, 3 Fold Clutch...).
 // The label box prints these names with each product's own name and charm.
-export default function ProductListingDialog({ open, onOpenChange }) {
+// `initial` ({sku, marketplace, title}) opens it filled in, e.g. for an SKU found on a label; `onSaved` runs after a save.
+export default function ProductListingDialog({ open, onOpenChange, initial = null, onSaved }) {
   const [names, setNames] = useState([]);
   const [itemTypes, setItemTypes] = useState([]);
   const [shops, setShops] = useState([]);
@@ -40,14 +41,17 @@ export default function ProductListingDialog({ open, onOpenChange }) {
 
   useEffect(() => {
     if (!open) return;
-    setForm(EMPTY);
+    const start = { ...EMPTY, ...(initial || {}) };
+    setForm(start);
     setKind("1");
     setPicks([""]);
     setFound(null);
     loadNames();
+    if (start.sku) lookUp(start.sku, start.marketplace, start.title);
     getListings("")
       .then((d) => setShops(d.shops || []))
       .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const nameOptions = useMemo(() => names.map((n) => ({ value: n.name, label: `${n.name}${n.engraved ? "" : " (no name)"}` })), [names]);
@@ -62,16 +66,17 @@ export default function ProductListingDialog({ open, onOpenChange }) {
   };
 
   // an SKU that is already saved: show what it holds now and fill the form
-  const lookUp = async () => {
-    const sku = form.sku.trim();
+  const lookUp = async (skuArg, marketArg, titleArg = "") => {
+    const sku = (typeof skuArg === "string" ? skuArg : form.sku).trim();
+    const market = typeof skuArg === "string" ? marketArg || "meesho" : form.marketplace;
     if (!sku) return;
     try {
       const d = await getListings(sku);
-      const hit = d.listings.find((l) => l.sku.toLowerCase() === sku.toLowerCase() && l.marketplace === form.marketplace) ||
+      const hit = d.listings.find((l) => l.sku.toLowerCase() === sku.toLowerCase() && l.marketplace === market) ||
         d.listings.find((l) => l.sku.toLowerCase() === sku.toLowerCase());
       setFound(hit || null);
       if (hit) {
-        setForm({ sku: hit.sku, marketplace: hit.marketplace, shop: hit.shop, title: "", product_id: hit.product_id });
+        setForm({ sku: hit.sku, marketplace: hit.marketplace, shop: hit.shop, title: titleArg && !hit.title ? titleArg : "", product_id: hit.product_id });
         const list = [];
         (hit.products_fixed || "").split(",").map((s) => s.trim()).filter(Boolean).forEach((p) => {
           const m = p.match(/^(\d{1,2})\s+(.+)$/);
@@ -117,6 +122,7 @@ export default function ProductListingDialog({ open, onOpenChange }) {
     try {
       const d = await saveListing({ ...form, products: counts });
       toast.success(`${d.sku} saved: ${d.products_fixed}`);
+      onSaved?.(d);
       onOpenChange(false);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -136,7 +142,7 @@ export default function ProductListingDialog({ open, onOpenChange }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="listing-sku">SKU</Label>
-              <Input id="listing-sku" data-testid="listing-sku" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} onBlur={lookUp} />
+              <Input id="listing-sku" data-testid="listing-sku" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} onBlur={() => lookUp()} />
             </div>
             <div className="space-y-1.5">
               <Label>Marketplace</Label>

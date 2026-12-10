@@ -464,7 +464,8 @@ export default function LabelStudio() {
       const matched = res.headers["x-matched-pages"] ?? "?";
       const nf = res.headers["x-not-found-pages"] ?? "?";
       const dates = Number(res.headers["x-order-dates-saved"] || 0);
-      toast.success(`PDF ready: ${matched} matched, ${nf} not found${dates ? `. Saved the order date for ${dates} order${dates === 1 ? "" : "s"} from the labels` : ""}`);
+      const asks = Number(res.headers["x-detail-asks"] || 0);
+      toast.success(`PDF ready: ${matched} matched, ${nf} not found${dates ? `. Saved the order date for ${dates} order${dates === 1 ? "" : "s"} from the labels` : ""}${asks ? `. ${asks} order${asks === 1 ? " has" : "s have"} items without a name or charm: the bot is asking ${asks === 1 ? "that customer" : "those customers"} (where WhatsApp's 24-hour window is open)` : ""}`);
     } catch (e) {
       let msg = errorMessage(e);
       if (e?.response?.data instanceof Blob) {

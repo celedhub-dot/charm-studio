@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
-import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix } from "@phosphor-icons/react";
+import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode } from "@phosphor-icons/react";
 import BrandMark, { useBrandLogo } from "./BrandMark";
 import { cn } from "../lib/utils";
 import { useSession } from "../lib/session";
@@ -14,13 +14,14 @@ export const NAV = [
   { to: "/orders", label: "Orders", icon: Package, id: "orders" },
   { to: "/extract", label: "WhatsApp Extract", icon: ChatsCircle, id: "extract" },
   { to: "/labels", label: "Label Studio", icon: Tag, id: "labels" },
+  { to: "/products", label: "Products & SKUs", icon: Barcode, id: "products" },
   { to: "/bot", label: "WhatsApp Bot", icon: Robot, id: "bot" },
 ];
 // Pages with wide tables use the whole screen width (no horizontal scrolling)
 const WIDE_PAGES = ["/orders", "/customer-data"];
 const SETTINGS_NAV ={ to: "/settings", label: "Settings", icon: GearSix, id: "settings" };
 const pagePermissions = { "/": "dashboard", "/chats": "chats", "/staff-inquiries": "chats", "/customer-data": "customers",
-  "/orders": "orders", "/extract": "extract", "/labels": "labels" };
+  "/orders": "orders", "/extract": "extract", "/labels": "labels", "/products": "create" };
 function allowed(me, path) {
   return me?.role !== "employee" || me.permissions.includes(pagePermissions[path]);
 }
