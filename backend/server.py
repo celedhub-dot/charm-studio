@@ -206,6 +206,11 @@ DEFAULT_SETTINGS: Dict[str, Dict[str, Any]] = {
     # confirmation: the template behind "Send confirmation"; maps: "name|language" -> what fills each blank
     # late_reply: the template typed replies go out as once the 24-hour window has closed
     "templates": {"confirmation": {"name": "", "language": ""}, "late_reply": {"name": "", "language": ""}, "maps": {}},
+    # review: the rating request sent once per chat, `days` after the order date (template outside the 24-hour window)
+    "review": {"enabled": True, "days": 10, "template": "order_review", "language": "en", "text": (
+        "Thank you for ordering from CELED! We hope you love your purchase.\n\n"
+        "Loved your experience? Please give us a Good rating ⭐⭐⭐⭐⭐ & reviews to us.\n\n"
+        "Thank you for your support! 🙏🙏🙏")},
 }
 
 
@@ -359,7 +364,8 @@ async def lifespan(_: FastAPI):
     if pending:
         log.info("Catching up on %d chat read(s) that were waiting before the restart.", pending)
     await refresh_learned()
-    workers = [asyncio.create_task(read_worker()), asyncio.create_task(name_worker()), asyncio.create_task(learning_worker())]
+    workers = [asyncio.create_task(read_worker()), asyncio.create_task(name_worker()), asyncio.create_task(learning_worker()),
+               asyncio.create_task(review_worker())]
     yield
     for worker in workers:
         worker.cancel()
@@ -7427,7 +7433,8 @@ async def inbox_send_template(payload: TemplateSendIn):
     return {**await _thread(cfg["logical_id"], to), "order": order}
 
 
-async def deliver_template(cfg: Dict[str, Any], to: str, tpl: Dict[str, Any], header_vals: List[str], body_vals: List[str]) -> None:
+async def deliver_template(cfg: Dict[str, Any], to: str, tpl: Dict[str, Any], header_vals: List[str], body_vals: List[str],
+                           source: str = "staff") -> None:
     """Send a filled-in template and record it in the chat. Raises HTTPException(502) if WhatsApp refuses it."""
 
     def params(names: List[str], values: List[str]) -> List[Dict[str, str]]:
@@ -7450,12 +7457,100 @@ async def deliver_template(cfg: Dict[str, Any], to: str, tpl: Dict[str, Any], he
         resp = await send_payload(
             cfg, to, {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to,
                       "type": "template", "template": template},
-            kind="template", text=text, source="staff",
+            kind="template", text=text, source=source,
         )
     except httpx.HTTPError as e:
         raise HTTPException(502, f"Could not reach WhatsApp: {e}")
     if resp.status_code >= 300:
         raise HTTPException(502, f"WhatsApp didn't accept the template: {_api_error(resp)}")
+
+
+# ---------------------------------------------------------------------------
+# Rating request: 10 days after the order, one message per chat
+# ---------------------------------------------------------------------------
+IST = timezone(timedelta(hours=5, minutes=30))
+REVIEW_HOURS = (10, 19)  # India time: messages go out between 10 AM and 7 PM
+REVIEW_CATCH_UP_DAYS = 2  # orders up to 2 days past the day (the server was asleep) still get it; older ones never do
+REVIEW_BATCH = 60  # chats per round (a round every 20 minutes)
+REVIEW_UNHAPPY = ("complaint", "cancellation_refund", "order_problem")  # a chat with such a problem isn't asked to rate
+
+
+def review_settings() -> Dict[str, Any]:
+    return {**DEFAULT_SETTINGS["review"], **(SETTINGS.get("review") or {})}
+
+
+REVIEW_DAY_SQL = "COALESCE(o.order_date, (o.created_at AT TIME ZONE 'Asia/Kolkata')::date)"
+
+
+async def send_reviews(now: Optional[datetime] = None) -> Dict[str, int]:
+    """Rule: a chat whose order (with an Order ID) is `days` old gets the rating message once. Not in groups or saved
+    contacts, not when the chat has a complaint / refund / order problem, and once a month at most per customer.
+    Inside the 24-hour window it goes as a normal message, after it as the approved template."""
+    rs = review_settings()
+    now = now or now_utc()
+    due = (now.astimezone(IST).date() - timedelta(days=int(rs.get("days") or 10)))
+    rows = await db().fetch(
+        f"SELECT DISTINCT ON (o.channel, o.customer_phone) o.channel, o.customer_phone FROM orders o "
+        f"WHERE o.customer_phone <> '' AND o.channel <> '' AND o.order_id <> '' AND o.review_sent_at IS NULL "
+        f"AND {REVIEW_DAY_SQL} BETWEEN $1 AND $2 ORDER BY o.channel, o.customer_phone LIMIT {REVIEW_BATCH}",
+        due - timedelta(days=REVIEW_CATCH_UP_DAYS), due)
+    done = {"sent": 0, "skipped": 0, "failed": 0}
+    templates: Dict[str, Optional[Dict[str, Any]]] = {}
+    for r in rows:
+        label, phone = r["channel"], r["customer_phone"]
+        cfg = next((c for c in active_numbers() if c["logical_id"] == label), None)
+        if not cfg:
+            continue  # the number is off: try again when it's back
+        c = await db().fetchrow("SELECT window_inbound_at, inquiry_reason, inquiry_updated_at FROM wa_contacts "
+                                "WHERE number_label=$1 AND customer_phone=$2", label, phone)
+        recent = await db().fetchval("SELECT 1 FROM orders WHERE customer_phone=$1 AND review_sent_at > $2 LIMIT 1",
+                                     phone, now - timedelta(days=30))
+        unhappy = c and c["inquiry_reason"] in REVIEW_UNHAPPY and c["inquiry_updated_at"] and c["inquiry_updated_at"] > now - timedelta(days=30)
+        status = "skipped"
+        if not (recent or unhappy or await bot_stays_out(phone)):
+            window = c and c["window_inbound_at"] and c["window_inbound_at"] > now - timedelta(hours=23, minutes=50)
+            try:
+                if window:
+                    resp = await send_wa(cfg, phone, rs["text"])
+                    status = "sent" if resp.status_code < 300 else "failed"
+                else:
+                    if label not in templates:
+                        found = [t for t in await number_templates(cfg) if t["name"] == rs["template"] and t["language"] == rs["language"]]
+                        templates[label] = found[0] if found and found[0]["sendable"] and not found[0]["body_params"] else None
+                        if not templates[label]:
+                            log.warning("Rating message: template '%s' (%s) isn't approved on %s yet", rs["template"], rs["language"], label)
+                    if not templates[label]:
+                        continue  # not approved yet: these chats wait (within the catch-up days)
+                    await deliver_template(cfg, phone, templates[label], [], [], source="bot")
+                    status = "sent"
+            except HTTPException as e:
+                log.warning("Rating message to a customer of %s failed: %s", label, e.detail)
+                status = "failed"  # WhatsApp refused (e.g. its limit on marketing messages): not tried again
+            except Exception:  # noqa: BLE001
+                log.exception("Rating message failed")
+                continue
+        done[status] += 1
+        await db().execute(
+            f"UPDATE orders o SET review_sent_at = now() WHERE o.channel=$1 AND o.customer_phone=$2 AND o.review_sent_at IS NULL "
+            f"AND {REVIEW_DAY_SQL} <= $3", label, phone, due)
+        await asyncio.sleep(1)
+    return done
+
+
+async def review_worker() -> None:
+    await asyncio.sleep(300)
+    while True:
+        try:
+            hour = now_utc().astimezone(IST).hour
+            if review_settings().get("enabled") and REVIEW_HOURS[0] <= hour < REVIEW_HOURS[1]:
+                done = await send_reviews()
+                if any(done.values()):
+                    log.info("Rating messages: %s", done)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Rating messages failed")
+        await asyncio.sleep(1200)
 
 
 # Values a template blank can be filled with: "{field}" tokens, or fixed text.

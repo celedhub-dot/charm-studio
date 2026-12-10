@@ -110,6 +110,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS caption text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_charms text NOT NULL DEFAULT '';
 -- who the parcel goes to (from the order screenshot or the label): only for finding orders, never engraved
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_name text NOT NULL DEFAULT '';
+-- when the bot asked this order's customer for a rating, 10 days after the order (NULL = not yet)
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS review_sent_at timestamptz;
 
 -- Every WhatsApp message in and out (customer, bot, staff, or sent from the phone app).
 CREATE TABLE IF NOT EXISTS wa_messages (
