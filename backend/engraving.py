@@ -127,6 +127,21 @@ def sides(order: Dict[str, Any]) -> str:
     return f"{name}     {back}" if back and name else name
 
 
+class PieceName(str):
+    """A piece's name (Master Prompt): .extra holds names given beyond the one the piece takes (Rs 20 each, printed
+    "(extra)" until staff confirm the payment) and .back a metal keychain's back side (free)."""
+    extra: List[str] = []
+    back: str = ""
+
+    def __new__(cls, name: str, extra: Iterable[str] = (), back: str = "") -> "PieceName":
+        s = super().__new__(cls, name)
+        s.extra, s.back = [x for x in extra if x], back
+        return s
+
+
+TWO_SIDED = ("metal keychain", "keychain")
+
+
 def item_of(order: Dict[str, Any]) -> str:
     m = re.search(r"Item:\s*([^;]+)", order.get("notes") or "")
     if not m:
@@ -222,13 +237,24 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
                 mine = [x for kinds, x in given_for if any(same_item(i, item) for i in kinds)]
                 # every name is labelled for other items ("Wallet: Asha" on a keychain): this item's name is missing
                 whole = "" if given_for and len(given_for) == len(names) else (o.get("product_name") or "").strip()
-                if len(mine) > 1 and n % len(mine) == 0:  # "Wallet: Asha | Wallet: Ravi" for a set with 2 wallets
-                    out += [(item, o, x, n // len(mine)) for x in mine]
+                if len(mine) > 1 and n % len(mine) == 0 and not (item in TWO_SIDED and len(mine) == 2 and n == 1):
+                    out += [(item, o, x, n // len(mine)) for x in mine]  # "Wallet: Asha | Wallet: Ravi" for a set with 2 wallets
+                elif len(mine) == 2 and item in TWO_SIDED and n == 1:
+                    out.append((item, o, PieceName(mine[0], back=mine[1]), n))  # Rule: a metal keychain's back side is free
+                elif len(mine) > 1:
+                    out.append((item, o, PieceName(mine[0], mine[1:]), n))  # Rule: more names than the item takes are extra
                 else:
                     out.append((item, o, mine[0] if mine else whole, n))
             elif len(names) > 1 and (_PAIR_RX.search(title or "") or n >= len(names) or all(front_back(x) for x in names)):
                 each = n // len(names) if n % len(names) == 0 and n > len(names) else 1
                 out += [(item, o, _WHOSE_RX.sub("", x) or x, each) for x in names]
+            elif len(names) > 1:
+                clean = [_WHOSE_RX.sub("", x) or x for x in names]
+                if item in TWO_SIDED and len(clean) == 2 and n == 1:  # Rule: a metal keychain's back side is free
+                    out.append((item, o, PieceName(clean[0], back=clean[1]), n))
+                else:  # Rule (Master Prompt): one name per piece; the names beyond are extra (Rs 20 each)
+                    out += [(item, o, x, 1) for x in clean[:n - 1]]
+                    out.append((item, o, PieceName(clean[n - 1], clean[n:]), 1))
             else:
                 out.append((item, o, (o.get("product_name") or "").strip(), n))
     if combo and known:
@@ -245,9 +271,11 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
     return out
 
 
-def entries_for_page(page_no: int, orders: List[Dict[str, Any]], title: str, qty: int, detected: str) -> List[Tuple[str, str]]:
+def entries_for_page(page_no: int, orders: List[Dict[str, Any]], title: str, qty: int, detected: str,
+                     products: Optional[Dict[str, List[str]]] = None) -> List[Tuple[str, str]]:
     """(section, line) pairs for one label on the list page: the .txt file's names with the label's page number."""
-    return [(sec, f"{' / '.join(x for x in lines if x)}   p.{page_no}") for sec, lines in txt_blocks_for_page(orders, title, qty, detected)]
+    return [(sec, f"{' / '.join(x for x in lines if x)}   p.{page_no}")
+            for sec, lines in txt_blocks_for_page(orders, title, qty, detected, products)]
 
 
 def keep_gaps(text: str) -> str:
@@ -256,17 +284,11 @@ def keep_gaps(text: str) -> str:
 
 
 def list_html(entries: List[Tuple[str, str]], pdf_name: str) -> str:
-    by: Dict[str, List[str]] = {}
-    for sec, line in with_leather(entries):
-        by.setdefault(sec, []).append(line)
-    pieces = sum(sec != "missing" for sec, _ in entries)
+    pieces = sum(sec != "missing" and not sec.endswith("#back") for sec, _ in entries)
     parts = [f"<h1>Engraving list</h1><p class='sub'>{html.escape(pdf_name)} &middot; {pieces} pieces</p>"]
-    for key, _ in TXT_SECTIONS:
-        names = by.get(key)
-        if names:
-            head, _, note = section_heading(key, len(names)).partition(" - ")
-            parts.append(f"<h2>{head}</h2>" + (f"<p class='hint'>{note}</p>" if note else ""))
-            parts.append("<ol>" + "".join(f"<li>{keep_gaps(html.escape(x))}</li>" for x in names) + "</ol>")
+    for head, note, names in grouped(entries):
+        parts.append(f"<h2>{html.escape(head)} ({len(names)})</h2>" + (f"<p class='hint'>{note}</p>" if note else ""))
+        parts.append("<ol>" + "".join(f"<li>{keep_gaps(html.escape(x))}</li>" for x in names) + "</ol>")
     return "".join(parts)
 
 
@@ -329,6 +351,7 @@ SECTION_NOTE = {"diary": "ALREADY IN LEATHER STRIP NAMES", "missing": "DO NOT EN
 LEATHER_ITEMS = {"wallet", "purse", "clutch", "passport cover", "leather keychain", "luggage tag", "sunglasses cover"}
 TXT_ITEM = {item: item for item in ("pen", "metal pen", "glitter pen", "bottle", "bracelet", "kada", "chain", "rakhi", "diary")}
 TXT_HEADINGS = dict(TXT_SECTIONS)
+METAL_SECTIONS = ("metal", "doctor", "advocate", "ca", "home")
 
 
 def metal_kind(title: str) -> str:
@@ -345,19 +368,40 @@ def metal_kind(title: str) -> str:
     return "metal"
 
 
-def txt_section(item: str, title: str) -> str:
+def txt_section(item: str, title: str, products: Optional[Dict[str, List[str]]] = None) -> str:
+    """The section a piece goes in. Rule (Master Prompt): a Direct on Product item is listed under its own product
+    name from the SKU master ("SILVER KADA", "DESIGNER PEN"), as "kada:SILVER KADA"; leather items share one section."""
     if item in LEATHER_ITEMS:
         return "leather"
     if item in ("metal keychain", "keychain"):
-        return metal_kind(title)
-    if item == "pen":
-        return next((i for i in cat.items_in(title) if i in ("glitter pen", "metal pen")), "pen")
-    if item == "bracelet" and "kada" in cat.items_in(title):
-        return "kada"
-    return TXT_ITEM.get(item, "")
+        base = metal_kind(title)
+    elif item == "pen":
+        base = next((i for i in cat.items_in(title) if i in ("glitter pen", "metal pen")), "pen")
+    elif item == "bracelet" and "kada" in cat.items_in(title):
+        base = "kada"
+    else:
+        base = TXT_ITEM.get(item, "")
+    if base and base != "diary" and products:
+        names = products.get(item) or next((v for i, v in products.items() if same_item(i, item) and v), [])
+        if names and names[0].upper() != TXT_HEADINGS.get(base):
+            return f"{base}:{names[0].upper()}"
+    return base
 
 
-def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, detected: str) -> List[Tuple[str, List[str]]]:
+def two_sides(order: Dict[str, Any], name: str) -> Tuple[str, str]:
+    """(front, back) of a metal keychain piece; back is "" for one side."""
+    both = front_back(name)
+    if both:
+        return tuple(re.sub(r"\s+/\s+", " ", x) for x in both)  # type: ignore[return-value]
+    back = getattr(name, "back", "")
+    if not back:
+        m = _SIDE_RE.search(order.get("notes") or "")
+        back = re.split(r"\s*;\s*", m.group(1).strip().strip("'\"") if m else "")[0][:60]
+    return str(name), back
+
+
+def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, detected: str,
+                        products: Optional[Dict[str, List[str]]] = None) -> List[Tuple[str, List[str]]]:
     """(section, lines) blocks for one label: one block per piece, a combo's items each in their own product's section.
     A passport cover's caption lines follow its name."""
     if not orders:
@@ -365,15 +409,22 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
     out: List[Tuple[str, List[str]]] = []
     has_combo = len(cat.items_in(title)) > 1 or len({i for o in orders for i in items_of(o)}) > 1
     for item, o, name, n in label_pieces(orders, title, qty):
-        sec = txt_section(item, title) if item else "unknown"
+        sec = txt_section(item, title, products) if item else "unknown"
         if not sec:
             continue  # belt / card holder: nothing to engrave
         if not name:
             out.append(("missing", [(o.get("order_id") or detected or "no order ID") + (f" ({item})" if has_combo and item else "")]))
             continue
         caption = [ln.strip() for ln in (o.get("caption") or "").splitlines() if ln.strip()]
-        line = sides({**o, "product_name": name}) if sec in ("metal", "doctor", "advocate", "ca", "home") or front_back(name) else name
-        lines = [line] + (caption if item == "passport cover" or (sec == "leather" and not has_combo) else [])
+        # Rule (Master Prompt): extra names are listed "(extra)" until staff confirm the payment, then without it
+        extra = [x if o.get("extra_paid") else f"{x} (extra)" for x in getattr(name, "extra", [])]
+        line, back = str(name), ""
+        if sec.split(":")[0] in METAL_SECTIONS or front_back(name) or getattr(name, "back", ""):
+            line, back = two_sides(o, name)
+        lines = [line] + extra + (caption if item == "passport cover" or (sec == "leather" and not has_combo) else [])
+        if back:  # Rule (Master Prompt): front sides in one list, the same keychains' back sides in the next
+            out += [(sec + "#front", lines + ([""] if len(lines) > 1 else [])), (sec + "#back", [back])] * n
+            continue
         out += [(sec, lines + ([""] if len(lines) > 1 else []))] * n
     return out
 
@@ -400,17 +451,37 @@ def section_heading(key: str, count: int) -> str:
     return f"{TXT_HEADINGS[key]} ({count})" + (f" - {SECTION_NOTE[key]}" if key in SECTION_NOTE else "")
 
 
+def grouped(blocks: List[Tuple[str, Any]]) -> List[Tuple[str, str, List[Any]]]:
+    """(heading, note, entries) in the laser's order. Product-named sections sit where their item's section is; a
+    keychain section with back sides becomes "... (FRONT SIDE)" (two-sided ones first) and "... (BACK SIDE)"."""
+    by: Dict[str, List[Any]] = {}
+    for sec, x in with_leather(blocks):
+        by.setdefault(sec, []).append(x)
+    keys: List[str] = []
+    for sec in by:
+        if sec.split("#")[0] not in keys:
+            keys.append(sec.split("#")[0])
+    place = {k: i for i, (k, _) in enumerate(TXT_SECTIONS)}
+    keys.sort(key=lambda k: place.get(k.split(":")[0], len(place)))
+    out: List[Tuple[str, str, List[Any]]] = []
+    for key in keys:
+        head = TXT_HEADINGS.get(key) or key.split(":", 1)[-1]
+        note = SECTION_NOTE.get(key, "")
+        backs = by.get(key + "#back")
+        if backs:
+            out.append((f"{head} (FRONT SIDE)", note, by.get(key + "#front", []) + by.get(key, [])))
+            out.append((f"{head} (BACK SIDE)", "", backs))
+        else:
+            out.append((head, note, by.get(key, [])))
+    return out
+
+
 def build_txt(blocks: List[Tuple[str, List[str]]], pdf_name: str = "") -> str:
     """Plain text for the laser software: headings, then the names one per line (CRLF for Windows tools)."""
-    by_sec: Dict[str, List[List[str]]] = {}
-    for sec, lines in with_leather(out_of_combos(blocks)):
-        by_sec.setdefault(sec, []).append(lines)
     parts: List[str] = []
-    for key, _ in TXT_SECTIONS:
-        if key not in by_sec:
-            continue
-        parts.append(section_heading(key, len(by_sec[key])))
-        for lines in by_sec[key]:
+    for head, note, entries in grouped(out_of_combos(blocks)):
+        parts.append(f"{head} ({len(entries)})" + (f" - {note}" if note else ""))
+        for lines in entries:
             parts.extend(lines)
         if parts[-1] != "":
             parts.append("")

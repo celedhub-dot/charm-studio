@@ -108,6 +108,10 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS quantity text NOT NULL DEFAULT '';
 -- Passport cover caption (up to 4 lines) and extra charms waiting for the Rs 20 payment to be confirmed by staff
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS caption text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_charms text NOT NULL DEFAULT '';
+-- Master Prompt: names given beyond what the SKU's items take, waiting for the Rs 20 payment (staff confirm), and
+-- whether staff confirmed the payment for this order's extra names / charms (the label then says "(paid for extra)")
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_names text NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_paid boolean NOT NULL DEFAULT false;
 -- who the parcel goes to (from the order screenshot or the label): only for finding orders, never engraved
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_name text NOT NULL DEFAULT '';
 -- when the bot asked this order's customer for a rating, 10 days after the order (NULL = not yet)

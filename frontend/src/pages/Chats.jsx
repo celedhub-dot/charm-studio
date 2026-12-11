@@ -672,7 +672,7 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
         ["quantity", "Quantity", ""],
         ["notes", "Notes", ""],
         ["buyer_name", "Customer name (on the order)", ""],
-      ].filter(([k]) => !((pieces?.charms || pieces?.sides) && k === "charm" && !order.extra_charms)).map(([k, l, cls]) => (
+      ].filter(([k]) => !((pieces?.charms || pieces?.sides) && k === "charm" && !order.extra_charms && !order.extra_names)).map(([k, l, cls]) => (
         k === "product_name" && pieces ? (
           <BulkPieces key={k} id={order.id} pieces={pieces} onChange={(v) => setForm({ ...form, ...v })} />
         ) :
@@ -695,15 +695,15 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
               className={cn("h-8 text-sm", cls)}
             />
           )}
-          {k === "charm" && order.extra_charms && (
+          {k === "charm" && (order.extra_charms || order.extra_names) && (
             <div className="rounded-md bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800" data-testid={`order-extra-${order.id}`}>
-              + {order.extra_charms} · waiting for the ₹20 payment
+              + extra {[order.extra_names && `Name: ${order.extra_names}`, order.extra_charms && `Charm: ${order.extra_charms}`].filter(Boolean).join(" · ")} · waiting for the ₹20 payment
               <div className="mt-1 flex gap-1">
                 <button type="button" className="rounded bg-forest px-1.5 py-0.5 font-semibold text-white"
-                  onClick={async () => { try { await confirmExtraCharms(order.id, true); toast.success("Extra charm added to the label"); onSaved(); } catch (e) { toast.error(errorMessage(e)); } }}
+                  onClick={async () => { try { await confirmExtraCharms(order.id, true); toast.success("Payment confirmed: the label shows the extra as paid"); onSaved(); } catch (e) { toast.error(errorMessage(e)); } }}
                   data-testid={`order-extra-confirm-${order.id}`}>Payment confirmed</button>
                 <button type="button" className="rounded border border-amber-300 px-1.5 py-0.5"
-                  onClick={async () => { try { await confirmExtraCharms(order.id, false); toast.success("Extra charm dropped"); onSaved(); } catch (e) { toast.error(errorMessage(e)); } }}
+                  onClick={async () => { try { await confirmExtraCharms(order.id, false); toast.success("Extra dropped"); onSaved(); } catch (e) { toast.error(errorMessage(e)); } }}
                   data-testid={`order-extra-drop-${order.id}`}>Drop</button>
               </div>
             </div>

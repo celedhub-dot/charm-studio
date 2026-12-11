@@ -172,7 +172,8 @@ try:
         e = c.post("/api/orders", headers=H(tok), json={"order_id": "357900002222333344", "product_name": "Meera", "charm": "46 (Red heart), 9 (Doctor symbol)",
                                                         "extra_charms": "5 (Infinity love)"}).json()
         r = c.post(f"/api/orders/{e['id']}/extra-charms", headers=H(tok), json={"confirm": True}).json()
-        check(r["charm"] == "46 (Red heart), 9 (Doctor symbol), 5 (Infinity love)" and r["extra_charms"] == "", "payment confirmed: the extra charm joins the label", r)
+        check(r["charm"] == "46 (Red heart), 9 (Doctor symbol), 5 (Infinity love) (paid for extra)" and r["extra_charms"] == "" and r["extra_paid"],
+              "payment confirmed: the extra charm joins the label as '(paid for extra)'", r)
         check(c.post(f"/api/orders/{e['id']}/extra-charms", headers=H(tok), json={"confirm": True}).status_code == 400, "nothing left to confirm")
 
         print("Customer Data export to Excel")

@@ -118,6 +118,10 @@ class Big(str):
     """A box line printed large and bold: the text to engrave."""
 
 
+class Alert(str):
+    """A box line in red bold: something the team must check before making the order (Master Prompt)."""
+
+
 def box_html(text: str, size: float) -> str:
     """Box text as HTML, with colour emojis. Long words may break anywhere, so nothing runs out of the box."""
     out = re.sub(r"([!-~]{18})(?=[!-~])", "\\1\u200b", text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
@@ -140,7 +144,8 @@ class Boxes:
         header, lines, color = stamp
         pad, header_h = max(3.0, fs * 0.6), fs + 6
         body = "".join(
-            f'<p style="font-size:{size}pt;{"font-weight:bold;" if isinstance(ln, Big) else ""}">{box_html(ln, size)}</p>'
+            f'<p style="font-size:{size}pt;{"font-weight:bold;" if isinstance(ln, (Big, Alert)) else ""}'
+            f'{"color:#C0392B;" if isinstance(ln, Alert) else ""}">{box_html(ln, size)}</p>'
             for ln in lines if ln.strip() for size in [fs * 1.8 if isinstance(ln, Big) else fs])
         area = fitz.Rect(pad, header_h + pad * 0.6, width - pad, 2990)
         if "<img" in body and self._archive is None:

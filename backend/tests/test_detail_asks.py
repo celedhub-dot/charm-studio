@@ -78,10 +78,11 @@ try:
         print("The label box")
         rows = [{"order_id": "1", "product_name": "Asha", "charm": "5", "notes": "Item: Wallet", "quantity": "1"}]
         box = server.product_stamp(rows, TITLE, 1, LISTING)[1]
-        check(box[1:4] == ["MK Wallet  Name - Asha  Charm - 5", "Metal Keychain", "ST Pen"], "items without details: product name only", box)
+        check(box[2:5] == ["MK Wallet  Name - Asha  Charm - 5", "Metal Keychain", "ST Pen"], "items without details: product name only", box)
+        check(box[1] == server.MISSING_NOTE and isinstance(box[1], server.Alert), "the bot asks back: a red bold note for the team", box)
         rows = [{"order_id": "1", "product_name": "Wallet: Asha", "charm": "Wallet: 5", "notes": "", "quantity": "1"}]
         box = server.product_stamp(rows, TITLE, 1, LISTING)[1]
-        check(box[1:4] == ["MK Wallet  Name - Asha  Charm - 5", "Metal Keychain", "ST Pen"], "a name labelled for the wallet stays on the wallet", box)
+        check(box[2:5] == ["MK Wallet  Name - Asha  Charm - 5", "Metal Keychain", "ST Pen"], "a name labelled for the wallet stays on the wallet", box)
         rows = [{"order_id": "1", "product_name": "Asha", "charm": "5", "notes": "", "quantity": "1"}]
         box = server.product_stamp(rows, TITLE, 1, LISTING)[1]
         check("Metal Keychain  Name - Asha" in box and "ST Pen  Name - Asha" in box, "one name for the whole set still goes on every item", box)
