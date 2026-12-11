@@ -437,11 +437,13 @@ async def check_item_wise_answers():
     server.cat.set_choices = lambda title, listings: [["wallet"], ["purse"], ["wallet", "leather keychain", "chain"], ["wallet", "metal keychain", "chain"]]
     try:
         server.apply_product(f, "Men Casual Red Leather", seen="wallet, pen, keychain")
-        assert f.get("_set_staff") and "pen" in f["_set_staff"] and f.get("_set_choices"), f
-        assert "Which set" not in server.missing_questions(f), server.missing_questions(f)
+        # Rule: the bot never asks which set was ordered (the label download tells it): no choices, no staff hold
+        assert not f.get("_set_staff") and not f.get("_set_choices"), f
+        assert "set" not in server.missing_questions(f).lower(), server.missing_questions(f)
         f = {"order_id": "1"}
         server.apply_product(f, "Men Casual Red Leather", seen="wallet, chain")
-        assert f.get("_set_choices") == "wallet,leather keychain,chain|wallet,metal keychain,chain" and not f.get("_set_staff"), f
+        assert not f.get("_set_choices") and not f.get("_set_staff"), f
+        assert "set" not in server.missing_questions(f).lower(), server.missing_questions(f)
         f = {"order_id": "1"}
         server.apply_product(f, "Men Casual Red Leather", seen="wallet, keychain, necklace")
         assert f.get("_items") == "wallet,metal keychain,chain", f  # the picture alone picks the set
@@ -450,7 +452,7 @@ async def check_item_wise_answers():
 
 
 asyncio.run(check_item_wise_answers())
-print("ALL OK (item-wise answers, sets from the picture, staff confirm unclear sets)")
+print("ALL OK (item-wise answers, sets from the picture, never a set question)")
 
 
 def check_combo_patterns():

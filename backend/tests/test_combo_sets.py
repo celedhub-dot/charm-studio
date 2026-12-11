@@ -77,12 +77,14 @@ check("the same title twice with the same set still matches",
 server.CATALOGUE[:] = LISTINGS
 fields = {"order_id": "OD339000000000000100"}
 server.apply_product(fields, CUT)
-check("the bot keeps the choices", fields.get("_set_choices") == "wallet,pen|wallet,metal keychain,pen|wallet", fields)
-check("names wait until the set is known", not server.step_filled({**fields, "product_name": "Aarav"}, "product_name"))
+check("the bot never asks which set: no choices kept", "_set_choices" not in fields and "_set_staff" not in fields, fields)
+check("the product stays the screenshot title (the label tells the set)", fields.get("_product") == CUT, fields)
+check("one name completes the order", server.step_filled({**fields, "product_name": "Aarav"}, "product_name"))
 q = server.missing_questions(fields)
-check("the question lists the sets", "Which set did you order?" in q and "1. Wallet + Pen" in q
-      and "2. Wallet + Keychain + Pen" in q and "3. Wallet" in q, q)
-check("no charm question before the set is known", "charm" not in q.lower(), q)
+check("no set question, just the name and charm", "set" not in q.lower() and "charm" in q.lower(), q)
+check("an old chat still holding set choices is not asked either",
+      "Which set" not in server.missing_questions({**fields, "_set_choices": "wallet,pen|wallet"}))
+fields["_set_choices"] = "wallet,pen|wallet,metal keychain,pen|wallet"
 
 check("'2' picks the second set", server.pick_set("2", fields) == ["wallet", "metal keychain", "pen"])
 check("'option 1' picks the first set", server.pick_set("option 1", fields) == ["wallet", "pen"])
@@ -93,14 +95,13 @@ check("a name is not a choice", server.pick_set("Aarav", fields) is None)
 check("a whole-message choice is recognised", bool(server.SET_ONLY_RE.fullmatch("2")) and not server.SET_ONLY_RE.fullmatch("22"))
 
 server.choose_set(fields, ["wallet", "metal keychain", "pen"])
-check("choosing clears the question", "_set_choices" not in fields and "_set_title" not in fields, fields)
+check("choosing clears the choices", "_set_choices" not in fields and "_set_title" not in fields, fields)
 check("the chosen set becomes the product", fields.get("_items") == "wallet,metal keychain,pen", fields)
 check("the product keeps the screenshot title", fields.get("_product", "").endswith(CUT), fields.get("_product"))
 q = server.missing_questions(fields)
 check("then a name per item is asked", "Wallet -" in q and "Keychain -" in q and "Pen -" in q, q)
 
-single = {"order_id": "OD339000000000000100"}
-server.apply_product(single, CUT)
+single = {"order_id": "OD339000000000000100", "_set_choices": "wallet,pen|wallet"}
 server.choose_set(single, ["wallet"])
 check("a single wallet asks one name", not single.get("_items") and single.get("_product", "").startswith("[set: wallet]"), single)
 
@@ -123,7 +124,8 @@ plain = server.PRODUCT_NOTE_RE.search("Read from screenshot: Order ID 1 | Produc
 check("a note without picture items still reads", plain.group(1).strip() == "Kada" and plain.group(2) is None)
 unsure = {"order_id": "OD339000000000000100"}
 server.apply_product(unsure, CUT, seen="wallet, belt")
-check("picture items that fit no set: the bot asks", unsure.get("_set_choices"), unsure)
+check("picture items that fit no set: still no set question", not unsure.get("_set_choices") and not unsure.get("_set_staff")
+      and "set" not in server.missing_questions(unsure).lower(), unsure)
 
 # --- a message choosing a charm is not a request to see the charm chart ------------------------------------------
 for text in ("Charm design 20\nName- Aarav", "charm no 5", "12 charm", "Charm: 7"):

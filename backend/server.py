@@ -2836,14 +2836,10 @@ def missing_questions(fields: Dict[str, str]) -> str:
             lines.append(BAD_ID_QUESTION)
         elif key == "product_name" and fields.get("_set_staff"):
             continue  # staff confirm the set (the bot already told the customer)
-        elif key == "product_name" and fields.get("_set_choices"):
-            lines.append(set_question(fields))
         elif key == "product_name" and fields.get("_items"):
             names = combo_names(fields)
             missing = [i for i in fields["_items"].split(",") if not names.get(i)]
             lines.append(COMBO_NAME_QUESTION + "\n" + "\n".join(f"{item_label(i)} -" for i in missing))
-        elif key == "charm" and fields.get("_set_choices"):
-            continue  # asked after the set is known (a pen-only set takes no charm)
         elif key == "charm" and not fields.get("_product") and not fields.get("charm"):
             # product unknown: a kada, pen or metal keychain takes no charm, so find the product first.
             # While the Order ID is missing, the first question already asks for the order screenshot (it shows the product).
@@ -3389,7 +3385,9 @@ def apply_product(fields: Dict[str, str], title: str, from_words: bool = False, 
     fields.pop("_set_staff", None)
     if not from_words:
         sets = cat.set_choices(title, catalogue_for_chat())
-        if sets:  # the title is cut off and fits listings with different sets: ask once which one
+        if sets:  # the title is cut off and fits listings with different sets
+            # Rule: the bot never asks the customer which set they ordered. The product picture may show it; otherwise
+            # only the name and charm are asked, and the label download (which has the SKU) tells the set.
             fields["_set_choices"] = "|".join(",".join(s) for s in sets)
             fields["_set_title"] = title[:200]
             picked = pick_set(seen.strip(), fields) if seen.strip() else None
@@ -3400,10 +3398,8 @@ def apply_product(fields: Dict[str, str], title: str, from_words: bool = False, 
             if picked:  # the product picture on the screenshot shows which set it is
                 choose_set(fields, picked)
             else:
-                if len(shown) >= 2 and fit:  # Rule: only the sets that hold every item in the picture are offered
-                    fields["_set_choices"] = "|".join(",".join(s) for s in fit)
-                elif len(shown) >= 2:  # the picture fits none of the sets: staff decide instead of a wrong list
-                    fields["_set_staff"] = "the screenshot picture shows " + ", ".join(sorted(shown))
+                fields.pop("_set_choices", None)
+                fields.pop("_set_title", None)
                 set_needs(fields, {"known": False}, title)
             return
     needs, name = product_needs(title, from_words)
@@ -4287,8 +4283,8 @@ def numbered_reply(text: str, menu: List[str]) -> Dict[str, str]:
 
 
 def step_filled(fields: Dict[str, str], key: str) -> bool:
-    if key == "product_name" and fields.get("_set_choices"):
-        return False  # which set was ordered decides how many names to ask for
+    if key == "product_name" and fields.get("_set_staff"):
+        return False  # staff confirm the set before the order is saved
     if key == "charm" and fields.get("_no_charm"):
         return True  # pens, bracelets, rakhis, chains, metal keychains: no charm number
     if key == "product_name" and fields.get("_no_name"):
