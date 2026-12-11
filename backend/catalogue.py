@@ -11,7 +11,8 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 ITEM_ORDER = ["wallet", "purse", "clutch", "passport cover", "leather keychain", "luggage tag", "sunglasses cover",
               "metal keychain", "keychain", "metal pen", "glitter pen", "pen", "diary",
-              "bottle", "bracelet", "kada", "rakhi", "chain", "card holder", "belt", "rose", "card", "heart box"]
+              "bottle", "bracelet", "kada", "rakhi", "chain", "card holder", "belt", "rose", "card", "heart box",
+              "plain item"]
 
 # what each item type needs (wallet/purse/clutch/passport/leather keychain take a charm number;
 # a metal keychain takes a name and/or a logo image; pens, bracelets, rakhis and chains only a name;
@@ -24,6 +25,7 @@ NEEDS: Dict[str, Tuple[bool, bool]] = {  # item -> (name, charm)
     "bracelet": (True, False), "kada": (True, False), "rakhi": (True, False), "chain": (True, False),
     "card holder": (False, False), "belt": (False, False),
     "rose": (False, False), "card": (False, False), "heart box": (False, False),  # gifts packed with a set: no name
+    "plain item": (False, False),  # sold plain ("Plain Ladies Wallet", "Plain 3 Fold Clutch"): no name, charm or engraving
 }
 
 # The shop's product names (as staff call them), each with the item type that decides how it is engraved and
