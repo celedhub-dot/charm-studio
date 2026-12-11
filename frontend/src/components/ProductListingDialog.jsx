@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { FloppyDisk, Plus } from "@phosphor-icons/react";
-import { getProductNames, addProductName, getListings, saveListing, errorMessage } from "../lib/api";
+import { FloppyDisk } from "@phosphor-icons/react";
+import { getProductNames, getListings, saveListing, errorMessage } from "../lib/api";
+import { NewItemFields } from "./NewItemForm";
 import { Input, Label, Spinner } from "./ui/primitives";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, SimpleSelect } from "./ui/overlays";
 import { Button } from "./ui/button";
@@ -9,7 +10,7 @@ import { Button } from "./ui/button";
 const KINDS = [
   { value: "1", label: "Single product" },
   ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => ({ value: String(n), label: `Combo of ${n} items` })),
-  { value: "new", label: "New product name (not in the list)" },
+  { value: "new", label: "New item (not in the list)" },
 ];
 const MARKETS = [
   { value: "meesho", label: "Meesho" },
@@ -22,21 +23,16 @@ const EMPTY = { sku: "", marketplace: "meesho", shop: "", title: "", product_id:
 // `initial` ({sku, marketplace, title}) opens it filled in, e.g. for an SKU found on a label; `onSaved` runs after a save.
 export default function ProductListingDialog({ open, onOpenChange, initial = null, onSaved }) {
   const [names, setNames] = useState([]);
-  const [itemTypes, setItemTypes] = useState([]);
   const [shops, setShops] = useState([]);
   const [form, setForm] = useState(EMPTY);
   const [kind, setKind] = useState("1");
   const [picks, setPicks] = useState([""]);
   const [found, setFound] = useState(null);
-  const [newName, setNewName] = useState({ name: "", item: "wallet" });
   const [busy, setBusy] = useState(false);
 
   const loadNames = () =>
     getProductNames()
-      .then((d) => {
-        setNames(d.names);
-        setItemTypes(d.items);
-      })
+      .then((d) => setNames(d.names))
       .catch((e) => toast.error(errorMessage(e)));
 
   useEffect(() => {
@@ -93,20 +89,10 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
     }
   };
 
-  const addName = async () => {
-    setBusy(true);
-    try {
-      const d = await addProductName(newName.name.trim(), newName.item);
-      toast.success(`${d.name} added to the product list`);
-      await loadNames();
-      setNewName({ name: "", item: newName.item });
-      setKind("1");
-      setPicks([d.name]);
-    } catch (e) {
-      toast.error(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+  const addedItem = async (d) => {
+    await loadNames();
+    setKind("1");
+    setPicks([d.name]);
   };
 
   const save = async () => {
@@ -172,19 +158,7 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
             <SimpleSelect value={kind} onValueChange={setCount} options={KINDS} testId="listing-kind" />
           </div>
           {kind === "new" ? (
-            <div className="grid gap-3 rounded-xl border border-line p-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
-              <div className="space-y-1.5">
-                <Label htmlFor="new-product-name">Product name</Label>
-                <Input id="new-product-name" data-testid="new-product-name" placeholder="e.g. Royal Wallet" value={newName.name} onChange={(e) => setNewName({ ...newName, name: e.target.value })} />
-              </div>
-              <div className="space-y-1.5">
-                <Label>Engraved like</Label>
-                <SimpleSelect value={newName.item} onValueChange={(v) => setNewName({ ...newName, item: v })} options={itemTypes.map((i) => ({ value: i, label: i }))} testId="new-product-item" />
-              </div>
-              <Button type="button" onClick={addName} disabled={busy || newName.name.trim().length < 2} data-testid="new-product-add">
-                {busy ? <Spinner /> : <Plus size={16} />} Add
-              </Button>
-            </div>
+            <NewItemFields compact onAdded={addedItem} />
           ) : (
             <div className="grid gap-2">
               {picks.map((p, i) => (

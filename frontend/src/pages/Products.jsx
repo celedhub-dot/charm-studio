@@ -4,6 +4,7 @@ import { MagnifyingGlass, PencilSimple, Plus, X } from "@phosphor-icons/react";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Spinner, Table, THead, TBody, TR, TH, TD } from "../components/ui/primitives";
 import ProductListingDialog from "../components/ProductListingDialog";
+import NewItemDialog from "../components/NewItemForm";
 import { dismissNewSku, errorMessage, getListings, getNewSkus } from "../lib/api";
 import { formatDate } from "../lib/utils";
 
@@ -18,6 +19,7 @@ export default function Products() {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState({ open: false, initial: null });
+  const [itemOpen, setItemOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const loadFresh = useCallback(() => getNewSkus().then(setFresh).catch((e) => toast.error(errorMessage(e))), []);
@@ -63,9 +65,14 @@ export default function Products() {
           <h1 className="font-display text-2xl text-ink">Products & SKUs</h1>
           <p className="text-sm text-muted">Say what each SKU holds, so labels print every product with its own name and charm.</p>
         </div>
-        <Button onClick={() => open(null)} data-testid="products-new-sku">
-          <Plus size={16} /> New SKU
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setItemOpen(true)} data-testid="products-new-item">
+            <Plus size={16} /> New Item
+          </Button>
+          <Button onClick={() => open(null)} data-testid="products-new-sku">
+            <Plus size={16} /> New SKU
+          </Button>
+        </div>
       </div>
 
       <Card>
@@ -181,6 +188,7 @@ export default function Products() {
       </Card>
 
       <ProductListingDialog open={dialog.open} initial={dialog.initial} onOpenChange={(v) => setDialog((d) => ({ ...d, open: v }))} onSaved={saved} />
+      <NewItemDialog open={itemOpen} onOpenChange={setItemOpen} />
     </div>
   );
 }

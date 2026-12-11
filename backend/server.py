@@ -3157,6 +3157,8 @@ def free_charms(item: str, has_caption: bool) -> int:
     Each extra charm is Rs 20 (paid, screenshot sent, confirmed by staff)."""
     if item == "passport cover":
         return 3 if has_caption else 2
+    if item in CUSTOM_CHARMS:
+        return CUSTOM_CHARMS[item]
     return 1 if cat.NEEDS.get(item, (True, True))[1] else 0
 
 
@@ -7977,12 +7979,42 @@ CATALOGUE: List[Dict[str, str]] = []
 
 
 PRODUCT_EXTRA: List[Tuple[str, str]] = []  # product names staff added (name, item type)
+CUSTOM_CHARMS: Dict[str, int] = {}  # items added with "+ New Item": charms included
+ENGRAVING_KINDS = {"leather": "Leather Strip", "direct": "Direct on Product", "none": "Not Required"}
+
+
+def engraving_kind(item: str) -> str:
+    """How an item type is engraved: on a leather strip, directly on the item, or not at all."""
+    if item in engraving.LEATHER_ITEMS or item == "diary":
+        return "leather"
+    return "direct" if engraving.txt_section(item, "") else "none"
+
+
+def register_custom_item(item: str, name_req: bool, charms: int, kind: str) -> None:
+    """Rule: an item added with "+ New Item" works like the built-in ones: the bot asks its name / charms, labels and
+    engraving.txt place it by its engraving category (direct items get their own heading in engraving.txt)."""
+    cat.NEEDS[item] = (bool(name_req), charms > 0)
+    if item not in cat.ITEM_ORDER:
+        cat.ITEM_ORDER.append(item)
+    CUSTOM_CHARMS[item] = max(0, int(charms))
+    engraving.LEATHER_ITEMS.discard(item)
+    engraving.TXT_ITEM.pop(item, None)
+    if kind == "leather" and name_req:
+        engraving.LEATHER_ITEMS.add(item)
+    elif kind == "direct" and name_req:
+        engraving.TXT_ITEM[item] = item
+        if item not in engraving.TXT_HEADINGS:
+            at = next(i for i, (k, _) in enumerate(engraving.TXT_SECTIONS) if k == "unknown")
+            engraving.TXT_SECTIONS.insert(at, (item, item.upper()))
+            engraving.TXT_HEADINGS[item] = item.upper()
 
 
 async def load_catalogue() -> None:
     rows = await db().fetch("SELECT shop, marketplace, product_id, sku, title, items, items_fixed, products_fixed "
                             "FROM catalogue_products WHERE active")
     CATALOGUE[:] = [dict(r) for r in rows]
+    for r in await db().fetch("SELECT item, name_req, charms, engraving FROM custom_items"):
+        register_custom_item(r["item"], r["name_req"], r["charms"], r["engraving"])
     PRODUCT_EXTRA[:] = [(r["name"], r["item"]) for r in await db().fetch("SELECT name, item FROM product_names ORDER BY name")]
 
 
@@ -7994,8 +8026,48 @@ def product_table() -> Dict[str, Tuple[str, str]]:
 async def product_names():
     """Every product name staff can pick for a listing, with its item type (how it is engraved, charms)."""
     names = sorted(product_table().values(), key=lambda x: (cat.ITEM_ORDER.index(x[1]) if x[1] in cat.ITEM_ORDER else 99, x[0]))
-    return {"names": [{"name": n, "item": i, "charm": cat.NEEDS[i][1], "engraved": cat.NEEDS[i][0]} for n, i in names],
+    return {"names": [{"name": n, "item": i, "charm": cat.NEEDS[i][1], "engraved": cat.NEEDS[i][0],
+                       "charms": free_charms(i, False), "engraving": ENGRAVING_KINDS[engraving_kind(i)]} for n, i in names],
             "items": [i for i in cat.ITEM_ORDER]}
+
+
+class NewItemIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=60)
+    name_required: bool = True
+    charms: int = Field(0, ge=0, le=5)
+    engraving: str = "leather"  # leather | direct | none
+
+
+@api.post("/catalogue/items")
+async def add_item(body: NewItemIn):
+    """Rule: "+ New Item": a product name with its name / charm / engraving needs. When a built-in item of the same
+    kind is named in it ("Royal Wallet": a wallet, 1 charm, leather strip) it works like that item; otherwise it
+    becomes an item of its own."""
+    name = " ".join(body.name.split())
+    kind = body.engraving if body.engraving in ENGRAVING_KINDS else "leather"
+    if not body.name_required:
+        kind = "none"  # nothing to engrave without a name
+    if name.lower() in product_table():
+        raise HTTPException(409, f"{name} is already in the list.")
+    charms = body.charms if body.name_required else 0
+    same = [i for i in cat.items_in(name) if cat.NEEDS[i] == (body.name_required, charms > 0)
+            and free_charms(i, False) == charms and engraving_kind(i) == kind and i not in CUSTOM_CHARMS]
+    if same:
+        item = same[0]
+    elif not body.name_required and charms == 0 and kind == "none":
+        item = "plain item"
+    else:
+        item = re.sub(r"[^a-z0-9 ]+", "", name.lower()).strip()[:60] or "item"
+        if item in cat.NEEDS and item not in CUSTOM_CHARMS:
+            item = f"{item} item"
+        await db().execute(
+            "INSERT INTO custom_items (item, name_req, charms, engraving, created_by) VALUES ($1,$2,$3,$4,$5) "
+            "ON CONFLICT (item) DO UPDATE SET name_req=EXCLUDED.name_req, charms=EXCLUDED.charms, engraving=EXCLUDED.engraving",
+            item, body.name_required, charms, kind, current_user.get())
+    await db().execute("INSERT INTO product_names (name, item, created_by) VALUES ($1,$2,$3)", name, item, current_user.get())
+    await load_catalogue()
+    return {"name": name, "item": item, "name_required": cat.NEEDS[item][0], "charms": free_charms(item, False),
+            "engraving": ENGRAVING_KINDS[engraving_kind(item)]}
 
 
 class ProductNameIn(BaseModel):

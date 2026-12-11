@@ -314,6 +314,16 @@ CREATE TABLE IF NOT EXISTS product_names (
     created_at timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE product_names ENABLE ROW LEVEL SECURITY;
+-- items staff added with "+ New Item" that work like no built-in item: what each needs and how it is engraved
+CREATE TABLE IF NOT EXISTS custom_items (
+    item       text PRIMARY KEY,
+    name_req   boolean NOT NULL DEFAULT true,
+    charms     integer NOT NULL DEFAULT 0,
+    engraving  text NOT NULL DEFAULT 'leather',
+    created_by text NOT NULL DEFAULT '',
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE custom_items ENABLE ROW LEVEL SECURITY;
 -- details the bot asked the customer for at label download (items of the SKU with no name / charm yet)
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS details_ask jsonb;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS details_ask_at timestamptz;

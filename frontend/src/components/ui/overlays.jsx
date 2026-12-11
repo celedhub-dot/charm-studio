@@ -152,8 +152,19 @@ export function SimpleSelect({ value, onValueChange, options, placeholder, testI
         </SelectPrimitive.Icon>
       </SelectPrimitive.Trigger>
       <SelectPrimitive.Portal>
-        <SelectPrimitive.Content position="popper" sideOffset={4} className="z-50 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-line bg-white p-1 shadow-lift">
-          <SelectPrimitive.Viewport>
+        <SelectPrimitive.Content
+          position="popper"
+          sideOffset={4}
+          collisionPadding={8}
+          className="z-50 flex max-h-[min(24rem,var(--radix-select-content-available-height))] min-w-[var(--radix-select-trigger-width)] flex-col overflow-hidden rounded-lg border border-line bg-white p-1 shadow-lift"
+        >
+          <SelectPrimitive.ScrollUpButton className="flex h-6 shrink-0 cursor-default items-center justify-center text-muted">
+            <CaretDown size={14} className="rotate-180" />
+          </SelectPrimitive.ScrollUpButton>
+          {/* a dialog blocks wheel scrolling outside itself (the list opens in a portal): scroll the list by hand */}
+          <SelectPrimitive.Viewport className="min-h-0 flex-1 overflow-y-auto" onWheel={(e) => {
+            if (document.querySelector("[role=dialog]")) e.currentTarget.scrollTop += e.deltaY;
+          }}>
             {options.map((o) => (
               <SelectPrimitive.Item
                 key={o.value}
@@ -168,6 +179,9 @@ export function SimpleSelect({ value, onValueChange, options, placeholder, testI
               </SelectPrimitive.Item>
             ))}
           </SelectPrimitive.Viewport>
+          <SelectPrimitive.ScrollDownButton className="flex h-6 shrink-0 cursor-default items-center justify-center text-muted">
+            <CaretDown size={14} />
+          </SelectPrimitive.ScrollDownButton>
         </SelectPrimitive.Content>
       </SelectPrimitive.Portal>
     </SelectPrimitive.Root>
