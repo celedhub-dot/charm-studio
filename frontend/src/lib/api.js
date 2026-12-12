@@ -185,13 +185,13 @@ export const waConversations = () => api.get("/wa/conversations").then((r) => r.
 
 // Chats (team inbox)
 const threadPath = (label, phone) => `/inbox/conversations/${encodeURIComponent(label)}/${encodeURIComponent(phone)}`;
-export const getConversations = (q, number, archived = false, limit = undefined, unread = false) =>
+export const getConversations = (q, number, archived = false, limit = undefined, unread = false, important = false) =>
   api
-    .get("/inbox/conversations", { params: { q: q || undefined, number: number || undefined, archived: archived || undefined, limit, unread: unread || undefined } })
+    .get("/inbox/conversations", { params: { q: q || undefined, number: number || undefined, archived: archived || undefined, limit, unread: unread || undefined, important: important || undefined } })
     .then((r) => r.data);
 export const getThread = (label, phone) => api.get(threadPath(label, phone)).then((r) => r.data);
 export const deleteChat = (label, phone) => api.delete(threadPath(label, phone)).then((r) => r.data);
-// { pinned, muted, archived, unread }: any of them, true/false
+// { pinned, muted, archived, unread, important }: any of them, true/false; important_note: text for the team
 export const setChatState = (label, phone, state) => api.patch(threadPath(label, phone), state).then((r) => r.data);
 export const rereadImage = (id) => api.post(`/inbox/messages/${encodeURIComponent(id)}/reread`).then((r) => r.data);
 export const setBotPaused =(label, phone, paused) => api.post(`${threadPath(label, phone)}/bot-pause`, { paused }).then((r) => r.data);
@@ -237,8 +237,8 @@ export const dropPending = (label, phone, index) => api.delete(`${threadPath(lab
 export const sendInboxMessage = (numberLabel, to, text) =>
   api.post("/inbox/send", { number_label: numberLabel, to, text }).then((r) => r.data);
 // number / archived: what "shown" (the Unread filter's count) covers
-export const getUnread = (number, archived) =>
-  api.get("/inbox/unread", { params: { number: number || undefined, archived: archived || undefined } }).then((r) => r.data);
+export const getUnread = (number, archived, important) =>
+  api.get("/inbox/unread", { params: { number: number || undefined, archived: archived || undefined, important: important || undefined } }).then((r) => r.data);
 export const getTemplates = (number, refresh = false) =>
   api.get("/inbox/templates", { params: { number, refresh: refresh || undefined } }).then((r) => r.data);
 export const sendTemplate = (data) => api.post("/inbox/send-template", data).then((r) => r.data);

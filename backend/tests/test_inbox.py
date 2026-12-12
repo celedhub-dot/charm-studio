@@ -247,6 +247,34 @@ try:
         th = c.get(base + A, headers=H(tok)).json()
         check(r.status_code == 200 and th["messages"] == [] and th["contact"]["window_open"], "clear chat: messages gone, chat and reply window kept", r.text)
         check(c.get("/api/orders?q=123456789012", headers=H(tok)).json(), "clear chat keeps orders")
+
+        print("Important Chat/Order page")
+        imp = lambda **p: order(important="true", **p)  # noqa: E731
+        count = lambda **p: c.get("/api/inbox/unread", headers=H(tok), params=p).json()  # noqa: E731
+        check(imp() == [], "nothing is Important until someone marks it", imp())
+        r = c.patch(base + B, headers=H(tok), json={"important": True}).json()
+        since = r["important_at"]
+        check(since and r["important_note"] == "" and imp() == [B] and B in order(), "marked chat: on the Important page and still in Chats", r)
+        r = c.patch(base + B, headers=H(tok), json={"important_note": "  refund pending  "}).json()
+        check(r["important_note"] == "refund pending" and r["important_at"] == since, "note saved")
+        check(c.patch(base + B, headers=H(tok), json={"important_note": "x" * 301}).status_code == 422, "very long note refused")
+        check(c.patch(base + A, headers=H(tok), json={"important_note": "stray"}).json()["important_note"] == "" and A not in imp(), "a note alone doesn't mark a chat")
+        c.patch(base + A, headers=H(tok), json={"important": True, "unread": False})
+        newest = [x for x in order() if x in (A, B)]
+        c.patch(base + newest[1], headers=H(tok), json={"pinned": True})
+        check(order()[0] == newest[1] and imp() == newest, "Important: newest message first, pins don't change it", imp())
+        c.patch(base + newest[1], headers=H(tok), json={"pinned": False})
+        c.patch(base + B, headers=H(tok), json={"unread": False})
+        check(count()["important_unread"] == 0, "no badge when all are read", count())
+        c.patch(base + B, headers=H(tok), json={"unread": True})
+        check(count()["important_unread"] == 1 and count(important="true")["shown"] == 1 and imp(unread="true") == [B], "badge and Unread filter count Important chats only", count(important="true"))
+        c.patch(base + B, headers=H(tok), json={"archived": True})
+        check(B in imp() and B not in order() and count()["important_unread"] == 1, "archived chat stays Important")
+        check(imp(q="zzz-no-such-text") == [] and imp(q=B) == [B], "search stays inside Important")
+        c.patch(base + B, headers=H(tok), json={"archived": False, "unread": False})
+        r = c.patch(base + B, headers=H(tok), json={"important": False}).json()
+        check(r["important_at"] is None and r["important_note"] == "" and B not in imp() and B in order(), "removed: off the page, still in Chats")
+        c.patch(base + A, headers=H(tok), json={"important": False})
         check(c.patch(base + "910000000000", headers=H(tok), json={"pinned": True}).status_code == 404, "unknown chat: not found")
         c.post(hook, json=meta_payload([text_msg("wamid.BACK2", A, "Order 123456789012-1 thanks")]))  # for the checks below
 

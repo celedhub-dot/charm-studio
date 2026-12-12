@@ -120,7 +120,8 @@ function AppRoutes() {
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<Dashboard />} />
-          <Route path="chats" element={<Chats />} />
+          <Route path="chats" element={<Chats key="chats" />} />
+          <Route path="important" element={<Chats key="important" important />} />
           <Route path="staff-inquiries" element={<StaffInquiries />} />
           <Route path="customer-data" element={<CustomerData />} />
           <Route path="orders" element={<Orders />} />

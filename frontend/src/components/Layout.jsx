@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
-import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode } from "@phosphor-icons/react";
+import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode, Star } from "@phosphor-icons/react";
 import BrandMark, { useBrandLogo } from "./BrandMark";
 import { cn } from "../lib/utils";
 import { useSession } from "../lib/session";
@@ -9,6 +9,7 @@ import { getUnread } from "../lib/api";
 export const NAV = [
   { to: "/", label: "Dashboard", icon: SquaresFour, id: "dashboard" },
   { to: "/chats", label: "Chats", icon: ChatCenteredText, id: "chats", badge: "unread" },
+  { to: "/important", label: "Important Chat/Order", icon: Star, id: "important", badge: "important_unread" },
   { to: "/staff-inquiries", label: "Staff inquiry chats", icon: ChatsCircle, id: "staff-inquiries", badge: "staff_unread" },
   { to: "/customer-data", label: "Customer Data", icon: ChatsCircle, id: "customer-data" },
   { to: "/orders", label: "Orders", icon: Package, id: "orders" },
@@ -20,7 +21,7 @@ export const NAV = [
 // Pages with wide tables use the whole screen width (no horizontal scrolling)
 const WIDE_PAGES = ["/orders", "/customer-data"];
 const SETTINGS_NAV ={ to: "/settings", label: "Settings", icon: GearSix, id: "settings" };
-const pagePermissions = { "/": "dashboard", "/chats": "chats", "/staff-inquiries": "chats", "/customer-data": "customers",
+const pagePermissions = { "/": "dashboard", "/chats": "chats", "/important": "chats", "/staff-inquiries": "chats", "/customer-data": "customers",
   "/orders": "orders", "/extract": "extract", "/labels": "labels", "/products": "create" };
 function allowed(me, path) {
   return me?.role !== "employee" || me.permissions.includes(pagePermissions[path]);
@@ -87,6 +88,7 @@ function useUnreadCounts(enabled) {
         .then((d) => alive && setCounts({
           unread: (d.unread || 0) + (d.team_unread || 0),
           staff_unread: d.staff_unread || 0,
+          important_unread: d.important_unread || 0,
         }))
         .catch(() => {});
     load();

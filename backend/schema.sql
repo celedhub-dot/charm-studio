@@ -162,6 +162,10 @@ CREATE INDEX IF NOT EXISTS wa_contacts_bot_due_idx ON wa_contacts (bot_due_at) W
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS pinned_at timestamptz;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS muted     boolean NOT NULL DEFAULT false;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS archived  boolean NOT NULL DEFAULT false;
+-- "Important Chat/Order" page: chats the team marked to check regularly, with an optional note (never sent to customers)
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS important_at   timestamptz;
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS important_note text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS wa_contacts_important_idx ON wa_contacts (last_message_at DESC) WHERE important_at IS NOT NULL;
 
 -- Lock the tables away from Supabase's public REST API (anon/authenticated keys).
 -- The backend connects as the table owner, which is not affected by RLS.

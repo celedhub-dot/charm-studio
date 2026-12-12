@@ -6658,12 +6658,15 @@ async def update_staff_inquiry(label: str, phone: str, payload: StaffInquiryUpda
 
 @api.get("/inbox/conversations")
 async def inbox_conversations(
-    q: Optional[str] = None, number: Optional[str] = None, limit: int = 60, archived: bool = False, unread: bool = False
+    q: Optional[str] = None, number: Optional[str] = None, limit: int = 60, archived: bool = False, unread: bool = False,
+    important: bool = False,
 ):
     conds: List[str] = []
     args: List[Any] = []
     ranking = ""  # a typo-tolerant search puts direct matches first
-    if not (q and q.strip()):  # searching looks through archived chats too
+    if important:  # the Important page: every marked chat, archived or not
+        conds.append("c.important_at IS NOT NULL")
+    elif not (q and q.strip()):  # searching looks through archived chats too
         conds.append("c.archived" if archived else "NOT c.archived")
     if number:
         args.append(number)
@@ -6710,12 +6713,13 @@ async def inbox_conversations(
     if unread:
         conds.append(f"(c.unread > 0 OR {TEAM_UNREAD_SQL.format(me=me)} > 0)")
     args.append(max(1, min(limit, 1000)))
+    # Important: newest message first, pins don't count there
+    pins = "" if important else "(c.pinned_at IS NOT NULL AND NOT c.archived) DESC, c.pinned_at DESC NULLS LAST, "
     rows = await db().fetch(
         f"""SELECT c.*, EXISTS (SELECT 1 FROM saved_contacts s WHERE s.phone = c.customer_phone) AS saved_contact, (SELECT count(*) FROM orders o WHERE o.customer_phone = c.customer_phone
                           AND c.customer_phone <> '') AS order_count, {TEAM_UNREAD_SQL.format(me=me)} AS team_unread
             FROM wa_contacts c {"WHERE " + " AND ".join(conds) if conds else ""}
-            ORDER BY {ranking}(c.pinned_at IS NOT NULL AND NOT c.archived) DESC, c.pinned_at DESC NULLS LAST,
-                     c.last_message_at DESC LIMIT ${len(args)}""",
+            ORDER BY {ranking}{pins}c.last_message_at DESC LIMIT ${len(args)}""",
         *args,
     )
     return [conversation_public(r) for r in rows]
@@ -6728,14 +6732,17 @@ TEAM_UNREAD_SQL = """(CASE WHEN c.chat_kind = 'group' THEN (SELECT count(*) FROM
 
 
 @api.get("/inbox/unread")
-async def inbox_unread(number: str = "", archived: bool = False):
-    """Unread counts. shown: the messages behind the Chats list's Unread filter (this number, archived or not)."""
+async def inbox_unread(number: str = "", archived: bool = False, important: bool = False):
+    """Unread counts. shown: the messages behind the list's Unread filter (this number; archived or not, or the Important page)."""
     shown = await db().fetchval(
         f"SELECT COALESCE(sum(c.unread + {TEAM_UNREAD_SQL.format(me=1)}), 0) FROM wa_contacts c "
-        "WHERE (c.unread > 0 OR c.chat_kind = 'group') AND c.archived = $2 AND ($3 = '' OR c.number_label = $3)",
-        current_user.get(), archived, number)
-    team = await db().fetchval(f"SELECT COALESCE(sum({TEAM_UNREAD_SQL.format(me=1)}), 0) FROM wa_contacts c WHERE c.chat_kind = 'group' "
-                               "AND NOT c.muted", current_user.get())
+        "WHERE (c.unread > 0 OR c.chat_kind = 'group') AND (CASE WHEN $4 THEN c.important_at IS NOT NULL ELSE c.archived = $2 END) AND ($3 = '' OR c.number_label = $3)",
+        current_user.get(), archived, number, important)
+    extra = await db().fetchrow(
+        "SELECT COALESCE(sum(t.team) FILTER (WHERE t.chat_kind = 'group'), 0) AS team, "
+        "COALESCE(sum(t.unread + t.team) FILTER (WHERE t.important_at IS NOT NULL), 0) AS important "
+        f"FROM (SELECT c.chat_kind, c.unread, c.important_at, {TEAM_UNREAD_SQL.format(me=1)} AS team FROM wa_contacts c "
+        "WHERE (c.chat_kind = 'group' OR c.important_at IS NOT NULL) AND NOT c.muted) t", current_user.get())
     row = await db().fetchrow(
         "SELECT COALESCE(sum(unread) FILTER (WHERE NOT muted), 0) AS unread, "  # muted chats don't add to the count
         "count(*) FILTER (WHERE archived) AS archived, "
@@ -6743,7 +6750,8 @@ async def inbox_unread(number: str = "", archived: bool = False):
         "COALESCE(sum(unread) FILTER (WHERE archived AND NOT muted), 0) AS archived_unread FROM wa_contacts"
     )
     return {"unread": int(row["unread"]), "archived": int(row["archived"]), "archived_unread": int(row["archived_unread"]),
-            "shown": int(shown or 0), "team_unread": int(team or 0), "staff_unread": int(row["staff_unread"])}
+            "shown": int(shown or 0), "team_unread": int(extra["team"]), "staff_unread": int(row["staff_unread"]),
+            "important_unread": int(extra["important"])}
 
 
 @api.get("/inbox/history-labels")
@@ -7049,6 +7057,8 @@ class ChatStateIn(BaseModel):
     archived: Optional[bool] = None
     unread: Optional[bool] = None  # true = mark as unread, false = mark as read
     saved: Optional[bool] = None  # true = saved contact (bot never replies or reads), on every number
+    important: Optional[bool] = None  # true = on the Important Chat/Order page; false also drops its note
+    important_note: Optional[str] = Field(None, max_length=300)  # team only, never sent to the customer
 
 
 class SavedContactIn(BaseModel):
@@ -7142,8 +7152,9 @@ async def saved_contacts_import(file: UploadFile = File(...)):
 
 @api.patch("/inbox/conversations/{label}/{phone}")
 async def inbox_chat_state(label: str, phone: str, payload: ChatStateIn):
-    """Pin, mute, archive, or mark a chat read/unread (shared by the whole team)."""
+    """Pin, mute, archive, mark as Important, or mark a chat read/unread (shared by the whole team)."""
     sets: List[str] = []
+    args: List[Any] = [label, phone]
     if payload.pinned is not None:
         sets.append("pinned_at = now()" if payload.pinned else "pinned_at = NULL")
     if payload.muted is not None:
@@ -7152,6 +7163,14 @@ async def inbox_chat_state(label: str, phone: str, payload: ChatStateIn):
         sets.append(f"archived = {'true' if payload.archived else 'false'}")
         if payload.archived and payload.pinned is None:
             sets.append("pinned_at = NULL")  # archiving unpins, like on a phone
+    if payload.important is not None:
+        sets.append("important_at = COALESCE(important_at, now())" if payload.important else "important_at = NULL")
+        if not payload.important:
+            sets.append("important_note = ''")
+    if payload.important_note is not None and payload.important is not False:
+        args.append(payload.important_note.strip())  # a note only stays on a chat that is marked
+        sets.append("important_note = " + (f"${len(args)}::text" if payload.important
+                                           else f"CASE WHEN important_at IS NULL THEN '' ELSE ${len(args)}::text END"))
     if payload.unread is not None:
         sets.append("unread = GREATEST(unread, 1)" if payload.unread else "unread = 0")
     if payload.saved is not None:
@@ -7174,7 +7193,7 @@ async def inbox_chat_state(label: str, phone: str, payload: ChatStateIn):
         f"UPDATE wa_contacts c SET {', '.join(sets)} WHERE number_label = $1 AND customer_phone = $2 "
         "RETURNING c.*, EXISTS (SELECT 1 FROM saved_contacts s WHERE s.phone = c.customer_phone) AS saved_contact, (SELECT count(*) FROM orders o WHERE o.customer_phone = c.customer_phone "
         "AND c.customer_phone <> '') AS order_count",
-        label, phone,
+        *args,
     )
     if not row:
         raise HTTPException(404, "No chat with this customer on that number.")

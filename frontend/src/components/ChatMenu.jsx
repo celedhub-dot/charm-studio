@@ -15,19 +15,22 @@ import {
   Trash,
   Export,
   AddressBook,
+  Star,
+  NotePencil,
 } from "@phosphor-icons/react";
 import { ConfirmDialog } from "./ui/overlays";
 import ExportChatDialog from "./ExportChatDialog";
+import ImportantNoteDialog from "./ImportantNoteDialog";
 import { setChatState, clearChat, deleteChat, errorMessage } from "../lib/api";
 import { cn } from "../lib/utils";
 
 const fmtPhone = (p) => ((p || "").startsWith("g-") ? "this group" : /^[A-Z]{2}\./.test(p || "") ? "this customer" : p ? `+${p}` : "");
 const MENU_W = 216;
 
-/** The ⋮ menu on a chat in the list: archive, mute, pin, read/unread, clear, delete. */
+/** The ⋮ menu on a chat in the list: archive, mute, pin, Important, read/unread, clear, delete. */
 export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread }) {
   const [pos, setPos] = useState(null); // where the open menu sits (fixed, so the list's scroll never cuts it off)
-  const [confirm, setConfirm] = useState(null); // "clear" | "delete" | "export"
+  const [confirm, setConfirm] = useState(null); // "clear" | "delete" | "export" | "note"
   const btn = useRef(null);
   const menu = useRef(null);
   const who = chat.name || fmtPhone(chat.customer_phone);
@@ -54,7 +57,7 @@ export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread })
     e.stopPropagation();
     if (pos) return setPos(null);
     const r = btn.current.getBoundingClientRect();
-    const height = 300;
+    const height = items.length * 42 + 12;
     const up = r.bottom + height > window.innerHeight - 8; // near the bottom: open upwards
     setPos({ top: up ? Math.max(8, r.top - height) : r.bottom + 4, left: Math.max(8, Math.min(r.right - MENU_W, window.innerWidth - MENU_W - 8)) });
   };
@@ -111,6 +114,10 @@ export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread })
       (chat.pinned_at
         ? { icon: PushPinSlash, label: "Unpin chat", run: () => change({ pinned: false }) }
         : { icon: PushPin, label: "Pin chat", run: () => change({ pinned: true }) }),
+    chat.important_at
+      ? { icon: Star, filled: true, label: "Remove from Important", run: () => change({ important: false }, "Removed from Important") }
+      : { icon: Star, label: "Move to Important", run: () => change({ important: true }, "Added to Important Chat/Order") },
+    chat.important_at && { icon: NotePencil, label: chat.important_note ? "Edit important note" : "Add important note", run: () => ask("note") },
     chat.unread > 0
       ? { icon: CheckCircle, label: "Mark as read", run: () => change({ unread: false }) }
       : { icon: ChatCircleDots, label: "Mark as unread", run: () => change({ unread: true }) },
@@ -171,7 +178,7 @@ export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread })
                   )}
                   data-testid={`chat-menu-${it.label.toLowerCase().replace(/\s+/g, "-")}`}
                 >
-                  <it.icon size={18} className={it.danger ? "" : "text-[#54656F]"} />
+                  <it.icon size={18} weight={it.filled ? "fill" : "regular"} className={it.filled ? "text-[#E0A100]" : it.danger ? "" : "text-[#54656F]"} />
                   {it.label}
                 </button>
               )
@@ -198,6 +205,7 @@ export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread })
         confirmLabel="Delete forever"
         onConfirm={doDelete}
       />
+      {confirm === "note" && <ImportantNoteDialog chat={chat} who={who} onClose={() => setConfirm(null)} onSaved={onChanged} />}
       <ExportChatDialog
         open={confirm === "export"}
         onOpenChange={(o) => !o && setConfirm(null)}
