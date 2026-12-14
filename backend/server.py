@@ -2444,6 +2444,7 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
          Metal Keychain  Name - Abhishek
     A label for 2+ sets lists "Quantity 1", its products, then "Quantity 2" and so on (Rule: one set of names given ->
     the same names on every set). None when it doesn't fit this layout (a big bulk order): the older box is used."""
+    rows = engraving.sku_rows(rows, title)  # Rule (Master Prompt): only the items of the label's SKU
     pieces = engraving.label_pieces(rows, title, qty)
     total = sum(n for *_, n in pieces)
     if not pieces or total > 20:
@@ -2553,7 +2554,9 @@ def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         asked = [x.strip() for x in (o.get("extra_names") or "").split("|")]
         x_names = [x for x in x_names if one_line(x) not in asked]  # already asked: waiting for the payment
         tags = engraving.items_of(o)
-        if item and any(engraving.same_item(i, item) for i in tags):
+        if o.get("_stray"):
+            mode = "new"  # the saved rows are for items this SKU doesn't have: never overwritten
+        elif item and any(engraving.same_item(i, item) for i in tags):
             mode = "row"  # its own row
         elif not tags and engraving.piece_names(o):
             mode = "append"  # one row for the set, names labelled by item: add "Pen: X" to it
@@ -3323,7 +3326,8 @@ def product_needs(title: str, from_words: bool = False):
 
     from_words: the title is the customer's own words ("on keychain"). A catalogue listing may then only be
     used if it names the same items; it never adds an item the customer didn't mention (a wallet combo)."""
-    match = cat.best_match(title, catalogue_for_chat())
+    # "[set: diary] ...": the listing is already known. Matching it again could pick another one (a diary + pen set).
+    match = None if cat.has_set(title) else cat.best_match(title, catalogue_for_chat())
     if match and from_words and set(cat.items_in(cat.product_text(match))) - set(cat.items_in(title)):
         match = None
     name = cat.product_text(match) if match else title
@@ -3478,7 +3482,9 @@ def apply_item_answers(fields: Dict[str, str], answers: List[tuple]) -> None:
 SET_STAFF_REPLY = "Thank you! Our team will check which set you ordered and confirm here."
 
 
-PRODUCT_NOTE_RE = re.compile(r"Product: ([^|\n]+)(?:[^\n]*?\| In picture: ([^|\n]+))?")
+# the whole title, also when it has " | " in it ("Leather Diary | Premium Notebook with Name Plate | A5 Size")
+PRODUCT_NOTE_RE = re.compile(r"Product: ([^\n]+?)(?=\s*\| (?:read by|In picture:|Quantity:|Customer:)|\s*(?:\n|$))"
+                             r"(?:[^\n]*?\| In picture: ([^|\n]+))?")
 
 
 def apply_product(fields: Dict[str, str], title: str, from_words: bool = False, seen: str = "") -> None:
@@ -3486,7 +3492,7 @@ def apply_product(fields: Dict[str, str], title: str, from_words: bool = False, 
     fields.pop("_set_title", None)
     fields.pop("_set_staff", None)
     if not from_words:
-        sets = cat.set_choices(title, catalogue_for_chat())
+        sets = [] if cat.has_set(title) else cat.set_choices(title, catalogue_for_chat())
         if sets:  # the title is cut off and fits listings with different sets
             # Rule: the bot never asks the customer which set they ordered. The product picture may show it; otherwise
             # only the name and charm are asked, and the label download (which has the SKU) tells the set.
@@ -3597,8 +3603,21 @@ async def ocr_text(data: bytes) -> str:
     return ""
 
 
-def ocr_order(text: str) -> Optional[Dict[str, str]]:
+def listings_for(label: str) -> List[Dict[str, str]]:
+    """The listings of one WhatsApp number's shop and marketplace ("CELED HUB Meesho")."""
+    market, name = platform_of(label).lower(), (label or "").casefold()
+    shop = next((s for s in ("celed hub", "meestuffs") if name.startswith(s)), "")
+    return [p for p in CATALOGUE if (not market or p.get("marketplace", market) == market)
+            and (not shop or (p.get("shop") or shop).casefold() == shop)]
+
+
+_SCREEN_LINE_RE = re.compile(r"\s*(?:supplier|sold by|seller|order|sub\s*order|delivery|delivered|shipped|estimated|track|share|size|qty|"
+                             r"payment|download|invoice|help|cancel|return|free size)\b", re.I)
+
+
+def ocr_order(text: str, products: Optional[List[Dict[str, str]]] = None) -> Optional[Dict[str, str]]:
     """Order ID (and product, via the catalogue) from OCR text of an order page; None if no clear ID."""
+    products = CATALOGUE if products is None else products
     if not text or not re.search(r"order|meesho|flipkart", text, re.I):
         return None
     m = _OCR_ID.search(text)
@@ -3611,14 +3630,17 @@ def ocr_order(text: str) -> Optional[Dict[str, str]]:
     lines = [ln.strip() for ln in text.splitlines() if len(re.findall(r"[A-Za-z]{3,}", ln)) >= 2]
     product = ""
     for ln in lines:
-        hit = cat.best_match(ln, CATALOGUE)
+        # Rule: only a line that names a product is compared with the listings. "Order ID" or "Share" on the screen also
+        # fits a listing whose title holds ordering instructions ("... Share the below details ... Order ID Number").
+        hit = cat.best_match(ln, products) if cat.items_in(ln) and not _SCREEN_LINE_RE.match(ln) else None
         if hit:
             product = cat.product_text(hit)
             break
     if not product:  # Meesho lists the product title on the line(s) right after the order number
         raw = text.splitlines()
         at = next((i for i, ln in enumerate(raw) if oid[-8:] in re.sub(r"\s+", "", ln)), -1)
-        product = next((ln.strip() for ln in raw[at + 1: at + 4] if len(re.findall(r"[A-Za-z]{3,}", ln)) >= 2), "") if at >= 0 else ""
+        product = next((ln.strip() for ln in raw[at + 1: at + 4]
+                        if len(re.findall(r"[A-Za-z]{3,}", ln)) >= 2 and not _SCREEN_LINE_RE.match(ln)), "") if at >= 0 else ""
     product = re.sub(r"(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", "", product, flags=re.I).strip(" ,|-")[:200]
     return {"order_page": "yes", "order_id": oid, "product": product, "quantity": "", "via": "ocr"}
 
@@ -3726,7 +3748,7 @@ async def read_screenshot(cfg: Dict[str, Any], media_id: str) -> Optional[Dict[s
     if mime not in ("image/jpeg", "image/png", "image/webp") or len(data) > 4_500_000:
         return None
     text = await ocr_text(data)
-    free = ocr_order(text)
+    free = ocr_order(text, listings_for(cfg["logical_id"]) if cfg else None)
     if free and not _ADDRESS_SEEN.search(text) and not picture_matters(free.get("product") or ""):
         return free  # no address on the picture, so no name to read (and the title alone tells the product)
     if AI_PROVIDER != "anthropic" or not ai_ready():

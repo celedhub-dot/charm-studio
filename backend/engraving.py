@@ -196,12 +196,66 @@ def item_names(names: List[str]) -> List[Tuple[List[str], str]]:
 _PACK_RX = re.compile(r"\b(?:pack|set|combo)\s*of\s*\d|\b\d+\s*(?:pcs|pieces|in\s*1)\b", re.I)
 
 
+def sku_rows(orders: List[Dict[str, Any]], title: str) -> List[Dict[str, Any]]:
+    """Rule (Master Prompt): the SKU decides a label's items. Details saved for an item the SKU doesn't have (a pen on a
+    diary order) are left out. Only when the SKU's contents are known ("[set: ...]", checked by the shop).
+    When every saved detail is for other items (a diary saved as wallet + keychain): one name is used for the SKU's
+    items; different names are not guessed: printed blank with a "Check" note, and the bot asks the customer.
+    A Flipkart order can hold several SKUs under one ID, so there the name may belong to another label: never moved."""
+    if not orders or not cat.has_set(title):
+        return orders
+    sku = cat.items_in(title)
+    if not sku:
+        return orders
+    fits = lambda item: any(same_item(item, i) for i in sku)  # noqa: E731
+    kept: List[Dict[str, Any]] = []
+    strays: List[Tuple[str, str, str]] = []  # (item, name, charm) saved for an item that isn't in this SKU
+    for o in orders:
+        own, names = items_of(o), piece_names(o)
+        labelled = item_names(names)
+        if names and len(labelled) == len(names):  # "Diary: Asha | Wallet: Asha": each name says its item
+            mine = [x for x, (kinds, _) in zip(names, labelled) if any(fits(i) for i in kinds)]
+            if len(mine) < len(names):
+                strays += [(kinds[0], x, o.get("charm") or "") for kinds, x in labelled if not any(fits(i) for i in kinds)]
+                if not mine:
+                    continue
+                o = {**o, "product_name": " | ".join(mine)}
+            if own and not any(fits(i) for i in own):
+                o, own = {**o, "notes": _without_tags(o)}, []  # the names say it better than the row's own item
+        if own and not any(fits(i) for i in own):
+            strays.append((own[0], (o.get("product_name") or "").strip(), o.get("charm") or ""))
+        elif any(not fits(i) for i in own):
+            tags = "; ".join(f"Item: {i.capitalize()}" for i in own if fits(i))
+            kept.append({**o, "notes": "; ".join(x for x in (tags, _without_tags(o)) if x)})
+        else:
+            kept.append(o)
+    if kept or not strays:
+        return kept or orders
+    first, names = orders[0], list({n.casefold(): n for _, n, _ in strays if n}.values())
+    notes, tags = _without_tags(first), "; ".join(f"Item: {i.capitalize()}" for i in sku)
+    if len(names) == 1 and not str(first.get("order_id") or "").upper().startswith("OD"):
+        given = [re.sub(r"^[A-Za-z ]{2,20}:\s*", "", c).strip() for _, _, x in strays for c in x.split("|")]
+        found = list(dict.fromkeys(c for c in given if re.match(r"\d{1,2}\s*(?:\(|$)", c))) or list(dict.fromkeys(c for c in given if c))
+        if len(found) > 1:
+            notes = "; ".join(x for x in (notes, "Check charm: " + " / ".join(found)) if x)
+        return [{**first, "product_name": names[0], "charm": found[0] if len(found) == 1 else "",
+                 "notes": "; ".join(x for x in (tags, notes) if x)}]
+    seen = ", ".join(dict.fromkeys(f"{i} - {n}" for i, n, _ in strays if n))
+    return [{**first, "product_name": "", "charm": "", "_stray": True,
+             "notes": "; ".join(x for x in (tags, notes, f"Check: saved for {seen}" if seen else "") if x)}]
+
+
+def _without_tags(order: Dict[str, Any]) -> str:
+    return re.sub(r"(?:^|;\s*)Item:[^;]*", "", order.get("notes") or "").strip("; ")
+
+
 def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
     """Everything to engrave for one label: (item, its order row, name, how many). Rules:
     - a combo has each of its items once per set: "4 items" for a 4-in-1 counts the items, it isn't 4 sets;
     - an item the listing names but the order's item rows don't is printed without a name (the bot asks for it);
     - a couple set's or bulk order's names are separate pieces;
     - a set holding 2 of an item ('[set: 2 passport cover]', from the shop's checked contents) has 2 pieces of it per set."""
+    orders = sku_rows(orders, title)
     in_title = cat.items_in(title) if title else []
     counts = cat.set_counts(title)
     tagged = [items_of(o) for o in orders]
@@ -406,6 +460,7 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
     A passport cover's caption lines follow its name."""
     if not orders:
         return [("missing", [detected or "no order ID"])]
+    orders = sku_rows(orders, title)
     out: List[Tuple[str, List[str]]] = []
     has_combo = len(cat.items_in(title)) > 1 or len({i for o in orders for i in items_of(o)}) > 1
     for item, o, name, n in label_pieces(orders, title, qty):

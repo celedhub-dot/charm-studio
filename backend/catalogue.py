@@ -147,6 +147,11 @@ _RX = [
 _SET = re.compile(r"^\s*\[set:\s*([^\]]*)\]", re.I)
 
 
+def has_set(title: str) -> bool:
+    """True when the title is led by the contents the shop checked: '[set: diary] ...'."""
+    return bool(_SET.match(title or ""))
+
+
 _COUNT = re.compile(r"^\s*(\d{1,2})\s*(?:x\s*)?(.+?)\s*$|^\s*(.+?)\s*x\s*(\d{1,2})\s*$", re.I)
 
 
