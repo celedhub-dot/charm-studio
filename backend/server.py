@@ -2189,9 +2189,13 @@ def plan_labels(pages: List[tuple], orders: List[Dict[str, Any]]) -> List[Dict[s
             groups.setdefault(base, []).append((i, n))
     for members in groups.values():
         rows = {m["id"]: m for i, _ in members for m in plan[i]["matches"]}
-        if len(rows) > 1:
-            continue  # each label has its own saved order (or it's a combo)
         nums = {n for _, n in members}
+        if len(rows) > 1:  # each label has its own saved order, or it's a combo: then each label is one of its sets
+            same = all(len(plan[i]["matches"]) == len(rows) for i, _ in members) and len({m["order_id"] for m in rows.values()}) == 1
+            if same and len(nums) > 1 and nums == set(range(1, len(nums) + 1)):
+                for i, n in members:
+                    plan[i].update(piece=n, pieces=len(nums))
+            continue
         whole = nums == set(range(1, len(nums) + 1))  # _1 to _N are all in this PDF
         row = next(iter(rows.values()), None)
         names = name_parts(row.get("product_name") or "") if row else []
@@ -2397,6 +2401,8 @@ def _piece_value(o: Dict[str, Any], name: str, field: str) -> str:
             tagged[plain(m.group(1))] = m.group(2).strip()
     if plain(name) in tagged:
         return tagged[plain(name)]
+    if len(each) == len(names) and name not in names:  # "Set 1: Asha" is printed as Asha
+        names = [engraving._WHOSE_RX.sub("", x) or x for x in names]
     if len(each) == len(names) and name in names:
         return re.sub(r"^\s*[^:]{1,40}:\s*", "", each[names.index(name)]) if tagged else each[names.index(name)]
     return ""
@@ -2442,8 +2448,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     """The box with every product by the shop's product name, each with its own name and charm:
          MK Wallet  Name - Abhishek  Charm - 22
          Metal Keychain  Name - Abhishek
-    A label for 2+ sets lists "Quantity 1", its products, then "Quantity 2" and so on (Rule: one set of names given ->
-    the same names on every set). None when it doesn't fit this layout (a big bulk order): the older box is used."""
+    A label for 2+ sets of a combo lists "Set 1", its products, then "Set 2" and so on; 2+ of one product: "Quantity 1",
+    "Quantity 2" (Rule: one name given -> the same name on every set; several -> one per set, engraving.share_names). None when it doesn't fit this layout (a big bulk order): the older box is used."""
     rows = engraving.sku_rows(rows, title)  # Rule (Master Prompt): only the items of the label's SKU
     pieces = engraving.label_pieces(rows, title, qty)
     total = sum(n for *_, n in pieces)
@@ -2492,7 +2498,13 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
             charm = ", ".join(kept[:len(kept) - len(x_charms)]) + f", {', '.join(x_charms)}{mark}"
         if (o.get("extra_charms") or "").strip() and charm:
             charm += f", {one_line(o['extra_charms'])} (extra)"
-        for _ in range(n):
+        # 3 charms for 3 sets: one per set, in the order given
+        each_charm = split_charms(charm) if len(totals) > 1 and qty > 1 and per_set == 1 and "extra)" not in charm else []
+        if len(each_charm) != n or n < 2:
+            each_charm = []
+        for j in range(n):
+            if each_charm:
+                charm = each_charm[j]
             idx = done.get(item, 0)
             done[item] = idx + 1
             k = idx // per_set
@@ -2513,9 +2525,11 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     saved_qty = [int(o["quantity"]) for o in rows if str(o.get("quantity") or "").strip().isdigit()]
     if len(rows) == 1 and saved_qty and saved_qty[0] > qty and len(engraving.piece_names(rows[0])) == 1 and total == qty:
         lines.append(f"Check: order saved as Qty {saved_qty[0]}, label is Qty {qty}")
+    elif len(totals) > 1 and saved_qty and max(saved_qty) > qty and any(len(engraving.piece_names(o)) > qty for o in rows):
+        lines.append(f"Check: order saved as Qty {max(saved_qty)}, label is Qty {qty}")
     for k, items in enumerate(sets, 1):
         if qty > 1:
-            lines.append(f"Quantity {k}")
+            lines.append(f"{'Set' if len(totals) > 1 else 'Quantity'} {k}")
         lines += items
     notes = next((n for n in (re.sub(r"(?:^|;\s*)(?:Item:[^;]*|Replaces cancelled order[^;]*)", "", o.get("notes") or "").strip("; ")
                               for o in rows) if n), "")
@@ -2527,7 +2541,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
 def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Every item of the label's SKU with what is saved for it and what is still needed, e.g.
     [{"item": "metal keychain", "label": "Metal Keychain", "name": "", "charm": "", "need": ["name"], "row": ..., "mode": "new"}].
-    Empty when every item has its details. mode: "row" (its own row), "append" (a row shared by the set), "new" (no row yet)."""
+    Empty when every item has its details. mode: "row" (its own row), "append" (a row shared by the set), "new" (no row yet),
+    "add" (a row whose names are shared out, one per set)."""
     pieces = engraving.label_pieces(rows, title, qty)
     if not pieces or sum(n for *_, n in pieces) > 20:
         return []
@@ -2536,13 +2551,22 @@ def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     row_n = row_pieces(pieces)
     charms_seen: set = set()
     out: List[Dict[str, Any]] = []
+    totals: Dict[str, int] = {}
+    for item, _, _, n in pieces:
+        totals[item] = totals.get(item, 0) + n
+    done: Dict[str, int] = {}
     for item, o, name, _n in pieces:
-        if any(engraving.same_item(e["item"], item) and e["name"] == one_line(name) for e in out):
+        at = done.get(item, 0)
+        done[item] = at + _n
+        shared = len(engraving.piece_names(o)) > 1  # this row's names are for several pieces
+        if any(engraving.same_item(e["item"], item) and e["name"] == one_line(name) for e in out) and (one_line(name) or not shared):
             continue  # the same item again (a second set): asked once
         label = next((v for i, v in by_item.items() if engraving.same_item(i, item)), "") or \
             cat.default_product_name(item, title, table, (listing or {}).get("sku", ""))
+        if shared and totals[item] > 1:  # which one it is: "Diary (Set 3)"
+            label += f" (Set {at // max(1, totals[item] // max(1, qty)) + 1})" if qty > 1 else f" ({at + 1})"
         takes_name, takes_charm = cat.NEEDS.get(item, (True, True)) if item else (True, True)
-        charm = _piece_value(o, name, "charm") if one_line(name) else ""
+        charm = _piece_value(o, name, "charm") if one_line(name) else (o.get("charm") or "") if shared and "|" not in (o.get("charm") or "") else ""
         if charm and re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", charm):
             charm = per_item(charm, [item], False).get(item, "")
         need = (["name"] if takes_name and not one_line(name) else []) + \
@@ -2556,6 +2580,8 @@ def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         tags = engraving.items_of(o)
         if o.get("_stray"):
             mode = "new"  # the saved rows are for items this SKU doesn't have: never overwritten
+        elif shared and not engraving.item_names(engraving.piece_names(o)) and (not tags or any(engraving.same_item(i, item) for i in tags)):
+            mode = "add"  # a row with one name per set: the answer is added to its names, never written over them
         elif item and any(engraving.same_item(i, item) for i in tags):
             mode = "row"  # its own row
         elif not tags and engraving.piece_names(o):
@@ -2814,6 +2840,8 @@ async def pdf_annotate(
                                        [o["id"] for o in items or [order]], buyer)
                     order["buyer_name"] = buyer
                 order = label_order(order, detected, plan[i]["piece"], plan[i]["pieces"], qty)
+                if plan[i]["pieces"] > 1:
+                    items = [label_order(o, detected, plan[i]["piece"], plan[i]["pieces"], qty) for o in items]
                 page_names[i] = (items or [order], title, qty, "")
                 page_rows[i] = items or [order]
                 box = None if check else product_stamp(items or [order], title, qty, listings[i])
@@ -5121,6 +5149,12 @@ def details_ask_text(order_id: str, entries: List[Dict[str, Any]]) -> str:
     # Rule (Master Prompt): names / charms beyond what the set includes are Rs 20 each
     extra = [(e["label"], f"name {x}") for e in entries for x in e.get("extra_names", [])] + \
             [(e["label"], f"charm {x}") for e in entries for x in e.get("extra_charms", [])]
+    asked: Dict[str, List[str]] = {}
+    for label, what in extra:  # one name for the diary and the pen of a set is one extra name
+        label = re.sub(r" \(Set \d+\)$", "", label)
+        if label not in asked.setdefault(what, []):
+            asked[what].append(label)
+    extra = [(" + ".join(labels), what) for what, labels in asked.items()]
     if extra:
         lines.append("")
         lines.append("You sent more than your set includes:")
@@ -5197,7 +5231,8 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
         items = cat.items_in(left)
         hits = [k for k, e in enumerate(entries) if (items and any(engraving.same_item(i, e["item"]) for i in items))
                 or (len(left) >= 3 and (left in e["label"].lower() or e["label"].lower() in left))]
-        return hits[0] if len(hits) == 1 else None
+        waiting = [k for k in hits if entries[k]["need"]]
+        return hits[0] if len(hits) == 1 else waiting[0] if len(waiting) == 1 else None
 
     def put(k: int, v: str) -> None:
         e, v = entries[k], re.sub(r"[\s✅]+$", "", v).strip().strip("\"'")
@@ -5255,6 +5290,24 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
     return {k: v for k, v in got.items() if v}
 
 
+def add_piece(names_value: str, charm_value: str, old: str, name: str, charm: str) -> Tuple[str, str]:
+    """(names, charms) of a row holding one name per set, after the customer gives one piece's name and / or charm:
+    a piece that had a name is changed in its place, a missing one is added after the others."""
+    names = engraving.piece_names({"product_name": names_value})
+    each = [x.strip() for x in charm_value.split("|")]
+    at = next((i for i, x in enumerate(names) if old and one_line(engraving._WHOSE_RX.sub("", x) or x) == old), None)
+    if at is None and not name:
+        return names_value, charm_value  # a charm for a piece without a name: nothing to put it on yet
+    if len(each) != len(names):
+        each = [charm_value.strip() or "-"] * len(names)
+    if at is None:
+        names.append(name)
+        each.append(charm or (each[0] if len(set(each)) == 1 else "-"))
+    else:
+        names[at], each[at] = name or names[at], charm or each[at]
+    return " | ".join(names), ("" if each[0] == "-" else each[0]) if len(set(each)) == 1 else " | ".join(each)
+
+
 async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> bool:
     """A reply to the item list sent at label download: each answer is saved against its own item of the SKU
     (its row, the set's shared row, or a new row with the same Order ID). True when the message was handled."""
@@ -5294,6 +5347,11 @@ async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> b
                 "notes = CASE WHEN $4 THEN 'Item: ' || $5 || CASE WHEN notes <> '' THEN '; ' || notes ELSE '' END ELSE notes END "
                 "WHERE id = $1", e["row"], name, charm, tag, item_label(e["item"]))
             e["tagged"] = e.get("tagged") or tag
+        elif e["mode"] == "add":
+            row = await db().fetchrow("SELECT product_name, charm FROM orders WHERE id=$1", e["row"])
+            if row:
+                pn, ch = add_piece(row["product_name"] or "", row["charm"] or "", e["name"], name, charm)
+                await db().execute("UPDATE orders SET product_name=$2, charm=$3 WHERE id=$1", e["row"], pn, ch)
         elif e["mode"] == "append":
             row = await db().fetchrow("SELECT product_name, charm FROM orders WHERE id=$1", e["row"])
             if row:

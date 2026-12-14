@@ -212,6 +212,26 @@ try:
         o = server.build_order({"order_id": "357000000000000777", "customer_phone": U})
         check(o["customer_phone"] == U, "an order keeps the user ID as the customer", o["customer_phone"])
 
+        print("A set order with one name too few: the answer is added, the saved names stay")
+        P, OID, SET = "919000000888", "357000000000000888", "[set: diary, pen] Diary Pen Set"
+        cfg3 = {"logical_id": "Test Meesho", "provider": "meta", "phone_id": "1", "token": "x", "bot_mode": "ask"}
+        for k, item, charm in (("set-pen", "Pen", ""), ("set-diary", "Diary", "9 (Doctor symbol)")):
+            asyncio.run(sql("INSERT INTO orders (id, order_id, product_name, charm, notes, source, channel, created_at, customer_phone) "
+                            "VALUES ($1,$2,'Asha | Ravi',$3,$4,'whatsapp','Test Meesho',now(),$5)", k, OID, charm, f"Item: {item}", P))
+        saved = lambda: {r["id"]: dict(r) for r in asyncio.run(sql("SELECT * FROM orders WHERE order_id=$1 ORDER BY id DESC", OID))}  # noqa: E731
+        miss = server.label_missing(list(saved().values()), SET, 3, None)
+        check([e["label"] for e in miss if e["need"]] == ["ST Pen (Set 3)", "Diary (Set 3)"] and
+              not any("charm" in e["need"] for e in miss), "only set 3 is asked for; the one charm is for all sets", miss)
+        asyncio.run(sql("INSERT INTO wa_contacts (number_label, customer_phone, details_ask, details_ask_at) VALUES ('Test Meesho',$1,$2::jsonb,now()) "
+                        "ON CONFLICT (number_label, customer_phone) DO UPDATE SET details_ask=$2::jsonb, details_ask_at=now()",
+                        P, json.dumps({"order_id": OID, "entries": miss})))
+        run(server.answer_details_ask, cfg3, P, "Pen - Neha")
+        run(server.answer_details_ask, cfg3, P, "Diary - Neha")
+        rows = saved()
+        check({r["product_name"] for r in rows.values()} == {"Asha | Ravi | Neha"} and rows["set-diary"]["charm"] == "9 (Doctor symbol)",
+              "Neha is added to both items; Asha and Ravi are still there", rows)
+        check(server.label_missing(list(rows.values()), SET, 3, None) == [], "the next label is complete")
+
         print("New SKUs from labels")
         label = "1 TEST-NEW-9 | Leather Diary with Pen"
         check(server.engraving.label_sku(label) == ("TEST-NEW-9", "flipkart", "Leather Diary with Pen"), "the SKU is read off the label")

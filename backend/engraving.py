@@ -170,7 +170,7 @@ _PAIR_RX = re.compile(r"couple|\bpair\b|\b(?:2|two)\s*-?\s*(?:in\s*-?\s*(?:1|one
 # says whose or which piece a name is for, never engraved: "Man: Ustak | Woman: Roshu", "Brown: Asma"
 _WHOSE_RX = re.compile(r"^\s*(?:men|man|women|woman|male|female|boy|girl|gents?|lad(?:y|ies)|his|her|him|husband|wife|"
                        r"black|brown|tan|blue|navy|green|pink|red|white|grey|gray|maroon|beige|other|"
-                       r"(?:book|diary|piece|item|wallet|purse|passport(?: cover)?|pen)\s*\d*)\s*:\s*", re.I)
+                       r"(?:book|diary|piece|item|set|wallet|purse|passport(?: cover)?|pen)\s*\d*)\s*:\s*", re.I)
 
 
 def piece_names(order: Dict[str, Any]) -> List[str]:
@@ -250,6 +250,17 @@ def _without_tags(order: Dict[str, Any]) -> str:
     return re.sub(r"(?:^|;\s*)Item:[^;]*", "", order.get("notes") or "").strip("; ")
 
 
+def share_names(names: List[str], n: int) -> List[Tuple[str, int]]:
+    """Rule (Master Prompt): the label's quantity is the number of sets and each takes one name, in the order given:
+    names beyond are extra (kept on the last one), too few leave the rest blank (the bot asks); 2 names for 4 sets: 2 each."""
+    names = [_WHOSE_RX.sub("", x) or x for x in names]
+    if len(names) > n:
+        return [(x, 1) for x in names[:n - 1]] + [(PieceName(names[n - 1], names[n:]), 1)]
+    if n % len(names) == 0:
+        return [(x, n // len(names)) for x in names]
+    return [(x, 1) for x in names] + [("", 1)] * (n - len(names))
+
+
 def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
     """Everything to engrave for one label: (item, its order row, name, how many). Rules:
     - a combo has each of its items once per set: "4 items" for a 4-in-1 counts the items, it isn't 4 sets;
@@ -266,6 +277,7 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
         if not any(same_item(i, d) for d in distinct):
             distinct.append(i)
     combo = len(in_title) > 1 or len(distinct) > 1
+    checked = len(in_title) > 1 and cat.has_set(title)
     out: List[Tuple[str, Dict[str, Any], str, int]] = []
     for o, own in zip(orders, tagged):
         names = piece_names(o)
@@ -275,12 +287,17 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
             n = qty
         if combo and n == max(len(in_title), len(distinct)):
             n = qty
+        if checked:
+            n = qty  # Rule (Master Prompt): the label's quantity is the number of sets, whatever number the customer wrote
         base = n
         for item in own or in_title or [""]:
             per_set = next((c for i, c in counts.items() if same_item(i, item)), 1)
             n = base * per_set if base == qty else base  # an order quantity already counting the pieces stays as it is
             if title and not combo and len(names) == 1 and per_set == 1 and base > qty and not _PACK_RX.search(title):
                 n = qty  # Rule: one name saved with "Qty 2" on a label for 1: the label is what ships (the box says to check)
+            if checked and names:  # each set's name in its own row: "Asha" and "Ravi" for 2 sets are one each, not two each
+                rows = sum(any(same_item(i, item) for i in t) and bool(piece_names(x)) for x, t in zip(orders, tagged))
+                n = n // rows if rows > 1 and n % rows == 0 else n
             if len(names) == 1 and not front_back(names[0]):
                 split = [x.strip() for x in re.split(r"\s+/\s+", names[0]) if x.strip()]
                 if len(split) > 1 and n == len(split):  # "Mehtab / Ayesha" on 2 passport covers: one name each
@@ -292,7 +309,10 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
                 mine = [x for kinds, x in given_for if any(same_item(i, item) for i in kinds)]
                 # every name is labelled for other items ("Wallet: Asha" on a keychain): this item's name is missing
                 whole = "" if given_for and len(given_for) == len(names) else (o.get("product_name") or "").strip()
-                if len(mine) > 1 and n % len(mine) == 0 and not (item in TWO_SIDED and len(mine) == 2 and n == 1):
+                pool = mine or ([] if given_for else piece_names(o))  # "Dr. Asha / Asha Rao": a choice, kept whole
+                if n > 1 and len(pool) > 1:  # Rule: the customer's names are shared out set by set
+                    out += [(item, o, x, k) for x, k in share_names(pool, n)]
+                elif len(mine) > 1 and n % len(mine) == 0 and not (item in TWO_SIDED and len(mine) == 2 and n == 1):
                     out += [(item, o, x, n // len(mine)) for x in mine]  # "Wallet: Asha | Wallet: Ravi" for a set with 2 wallets
                 elif len(mine) == 2 and item in TWO_SIDED and n == 1:
                     out.append((item, o, PieceName(mine[0], back=mine[1]), n))  # Rule: a metal keychain's back side is free

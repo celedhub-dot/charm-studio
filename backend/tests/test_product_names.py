@@ -56,8 +56,8 @@ st = box([{"product_name": "Abhishek", "charm": "22"}], "wallet", 1, "MK Wallet"
 check("single: product, name and charm on one line", st[1] == [server.PANEL_NOTE, "MK Wallet  Name - Abhishek  Charm - 22"], st)
 st = box([{"product_name": "Wallet: Asha | Keychain: Ravi", "charm": "33"}], "wallet, metal keychain", 2, "Imported Wallet, Metal Keychain")
 lines = list(st[1])
-check("combo qty 2: Quantity 1 then Quantity 2 with the same names",
-      lines[1] == "Quantity 1" and lines[4] == "Quantity 2" and lines[2] == lines[5] and lines[2].startswith("Imported Wallet  Name - Asha")
+check("combo qty 2: Set 1 then Set 2 with the same names",
+      lines[1] == "Set 1" and lines[4] == "Set 2" and lines[2] == lines[5] and lines[2].startswith("Imported Wallet  Name - Asha")
       and lines[3] == "Metal Keychain  Name - Ravi", lines)
 check("no charm on a metal keychain", "Charm" not in lines[3], lines)
 st = box([{"product_name": "Asha | Ravi", "charm": "5 | 7", "quantity": "2"}], "wallet", 2, "MK Wallet")

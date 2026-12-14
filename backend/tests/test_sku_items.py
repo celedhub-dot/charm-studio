@@ -107,6 +107,56 @@ check(items([row(1, "Asha | Ravi")], P3) == [("keychain", "Asha", 1), ("keychain
       items([row(1, "Asha | Ravi")], P3))
 check(items([row(1, "Asha")], P3) == [("keychain", "Asha", 3)], "one name for the pack goes on all three")
 
+print("Combo sets: the label's quantity is the number of sets, names are shared out set by set")
+S = "[set: diary, pen] Diary Pen Set"
+
+
+def sets(names, charm="9", qty="", pen=None):
+    return [row(1, pen or names, "", "Item: Pen", quantity=qty), row(2, names, charm, "Item: Diary", quantity=qty)]
+
+
+b = box(sets("Asha | Ravi | Neha"), S, 3)
+check(b.splitlines()[1:] == ["Set 1", "ST Pen  Name - Asha", "Diary  Name - Asha  Charm - 9", "Set 2", "ST Pen  Name - Ravi", "Diary  Name - Ravi  Charm - 9",
+                             "Set 3", "ST Pen  Name - Neha", "Diary  Name - Neha  Charm - 9"], "3 names, 3 sets: one name per set", b)
+check(server.label_missing(sets("Asha | Ravi | Neha"), S, 3, None) == [], "nothing to ask")
+txt = engraving.txt_blocks_for_page(sets("Asha | Ravi | Neha"), S, 3, "")
+check([x[1][0] for x in txt if x[0] == "diary"] == ["Asha", "Ravi", "Neha"] and len(txt) == 6, "the .txt: one name per piece, in set order", txt)
+six = sets("Asha | Ravi | Neha | Tina | Veer | Zoya", qty="6")
+b = box(six, S, 3)
+check(b.count("Diary") == 3 and b.count("ST Pen") == 3 and "Set 3\nST Pen  Name - Neha, Tina, Veer, Zoya (extra)" in b and server.EXTRA_NOTE in b,
+      "6 names and 'qty 6' on a label for 3: 3 sets, the rest extra", b)
+check("Check: order saved as Qty 6, label is Qty 3" in b, "the team is told the two quantities differ", b)
+check(box(sets("Dr. Asha / Asha Rao"), S, 2).count("Dr. Asha / Asha Rao") == 4, "a choice of spellings isn't two names")
+msg = server.details_ask_text("360000000000000901", server.label_missing(six, S, 3, None))
+check("ST Pen + Diary: extra name Tina" in msg and "total \u20b960" in msg, "an extra name for both items is charged once", msg)
+two = sets("Asha | Ravi")
+b, miss = box(two, S, 3), server.label_missing(two, S, 3, None)
+check(b.endswith("Set 3\nST Pen\nDiary") and server.MISSING_NOTE in b, "2 names for 3 sets: the third set is blank, red note", b)
+check([(e["label"], e["need"], e["mode"]) for e in miss if e["need"]] == [("ST Pen (Set 3)", ["name"], "add"), ("Diary (Set 3)", ["name"], "add")],
+      "only set 3's names are asked for", miss)
+check({miss[k]["label"]: v for k, v in server.parse_detail_reply("Diary - Neha\nPen - Neha", miss).items()} ==
+      {"Diary (Set 3)": {"name": "Neha"}, "ST Pen (Set 3)": {"name": "Neha"}}, "the answer goes to set 3")
+check(server.add_piece("Asha | Ravi", "9", "", "Neha", "") == ("Asha | Ravi | Neha", "9"), "saved after the others, none is replaced")
+check(server.add_piece("Asha | Ravi", "9", "", "Neha", "5") == ("Asha | Ravi | Neha", "9 | 9 | 5"), "with its own charm")
+check(server.add_piece("Asha | Ravi", "4 | 5", "Ravi", "Ravi K", "") == ("Asha | Ravi K", "4 | 5"), "a corrected name stays in its place")
+b = box(sets("Asha | Ravi", charm="4 | 5"), S, 2)
+check("Diary  Name - Asha  Charm - 4" in b and "Diary  Name - Ravi  Charm - 5" in b, "each set its own charm", b)
+b = box(sets("Asha", charm="4, 5", qty="2"), S, 2)
+check(b.count("Name - Asha") == 4 and "Charm - 4\n" in b and b.endswith("Charm - 5"), "one name for all sets, 2 charms: one per set", b)
+b = box(sets("Asha | Ravi", pen="Tina | Veer"), S, 2)
+check("Set 2\nST Pen  Name - Veer\nDiary  Name - Ravi" in b, "different names for pens and diaries", b)
+own = [row(1, "Asha", "4", "Item: Diary"), row(2, "Ravi", "5", "Item: Diary"), row(3, "Asha | Ravi", "", "Item: Pen")]
+b = box(own, S, 2)
+check(b.count("Diary") == 2 and "Set 2\nST Pen  Name - Ravi\nDiary  Name - Ravi  Charm - 5" in b, "a row per set: one diary each", b)
+b = box([row(1, "Diary: Asha | Diary: Ravi | Pen: Tina | Pen: Veer", "9")], S, 2)
+check("Set 1\nST Pen  Name - Tina\nDiary  Name - Asha" in b, "names written with their item are shared out too", b)
+combo = [{**r, "id": str(k), "order_id": "360000000000000901"} for k, r in enumerate(sets("Asha | Ravi"))]
+plan = server.plan_labels([(["360000000000000901_1"], 1), (["360000000000000901_2"], 1)], combo)
+got = [[server.label_order(o, [f"360000000000000901_{p['piece']}"], p["piece"], p["pieces"], 1)["product_name"] for o in p["matches"]] for p in plan]
+check(got == [["Asha", "Asha"], ["Ravi", "Ravi"]], "a label for each set: each shows its own name", (plan, got))
+m3 = server.label_missing([row(1, "Asha | Ravi")], P3, 1, None)
+check([e["mode"] for e in m3 if e["need"]] == ["add"], "a pack's third name is added, not written over the others", m3)
+
 print("Unchanged")
 ok = [row(1, "Asha", "5", "Item: Wallet"), row(2, "Ravi", "", "Item: Keychain")]
 check(items(ok, W) == [("wallet", "Asha", 1), ("keychain", "Ravi", 1)], "a real combo keeps both items", items(ok, W))
