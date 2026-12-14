@@ -42,6 +42,11 @@ class FakeDB:
     async def fetch(self, q, *a):  # recent chat for context: the shop's greeting, if a test sets one
         if "make_interval(mins" in q:  # staff replies in the last few minutes: none in these tests
             return []
+        if "source='screenshot' AND product_name=''" in q:  # a misread screenshot ID: no screenshot orders in these tests
+            return []
+        if "make_interval(hours" in q:  # orders still waiting for details, newer than the last finished one
+            return [{"created_at": None, **{k: "" for k in ("product_name", "charm", "colour", "quantity")}, **o} for o in saved
+                    if o["channel"] == a[0] and o["customer_phone"] == a[1] and o.get("source") in ("screenshot", "pending")]
         if "FROM orders" in q:
             partial = "NOT IN ('screenshot','pending')" in q  # like the real query: early saves aren't finished orders
             return [o for o in saved if o["channel"] == a[0] and o["customer_phone"] == a[1]

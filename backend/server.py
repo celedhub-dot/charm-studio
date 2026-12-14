@@ -2929,7 +2929,7 @@ def missing_questions(fields: Dict[str, str]) -> str:
         if key == "notes" or step_filled(fields, key):
             continue
         if key == "order_id" and fields.get("_bad_id"):
-            lines.append(BAD_ID_QUESTION)
+            lines.append(BAD_ID_QUESTION_MEESHO if chat_platform.get() == "Meesho" else BAD_ID_QUESTION)
         elif key == "product_name" and fields.get("_set_staff"):
             continue  # staff confirm the set (the bot already told the customer)
         elif key == "product_name" and fields.get("_items"):
@@ -3292,11 +3292,15 @@ FLIPKART_ID_DIGITS = 18  # every Flipkart Order ID is OD + 18 digits (as printed
 def bad_od_id(value: Any) -> bool:
     """'OD' + a digit count Flipkart never uses: a misread or mistyped ID. Saving it would never match the label."""
     m = re.fullmatch(r"OD(\d+)", re.sub(r"[\s#:\-]", "", str(value or "")), re.I)
-    return bool(m) and len(m.group(1)) != FLIPKART_ID_DIGITS
+    if not m:  # Meesho: 18 digits (and "_1"); more than 20 is a typing slip no label will ever match
+        return len(id_core(str(value or ""))) > 20
+    return len(m.group(1)) != FLIPKART_ID_DIGITS
 
 
 BAD_ID_QUESTION = ("The Order ID isn't fully clear. Please type your Order ID from the order details page: "
                    "it starts with OD and has 18 digits.")
+BAD_ID_QUESTION_MEESHO = ("The Order ID isn't fully clear. Please type your Order ID from the order details page (it has "
+                          "18 digits), or send a screenshot of that page.")
 
 
 def too_short_for_id(value: str) -> bool:
@@ -4856,15 +4860,27 @@ human_request, payment, cancellation_refund, order_problem, urgent_delivery, pac
 additional_quantity requires an explicit request to buy more pieces, referencing an additional quantity or a
 new total above the existing order quantity. An ordinary order quantity, a quantity correction, or a generic
 bulk price question without a request to buy extra pieces is not sufficient.
-custom_order covers special designs, custom packaging, unusual engraving and non-catalogue requests. Route any
-customer logo request as logo. A photo alone is not necessarily a logo request.
-add_on means the customer actually requests an extra on the same order, including gift wrap, a gift note, a charm,
-or another product. Handle simple price or availability questions in the regular bot, without flagging them.
-Also route explicit human requests, payment issues, cancellations or refunds, damaged/wrong/missing items, urgent
+custom_order covers only what the shop has to check: the customer's own artwork or design, a special font or
+handwriting style, custom packaging, removing or changing a part of the product, or an item the shop doesn't sell.
+Every product here is customised, so "I want a customised pen", "make a keychain with my name", "name change",
+sending a name, a list of names for several pieces, different names for each piece, text for the front and back, an
+emoji or heart beside the name, a colour, or a photo of the product they bought is the normal order, not custom_order.
+The shop's charm chart has numbers 1 to 55 (aeroplane, crown, infinity, moustache, anchor, doctor, pistol, camera,
+love, skull, horse, glasses, Eiffel tower, bike, elephant, peace, wing, compass, pilot, Mr, Mrs, scooter, fairy,
+guitar, jeep, car, robot, brooch, music, bow, I love you, heart, India flag, Om, CA, advocate and more). Customers
+often call a charm a "logo", "symbol", "sign", "design" or "tag". A charm number or any of these names is a normal
+order detail, also when they say "logo number 9", "advocate logo" or "add charm 44". Use logo only for a logo that
+is not on the chart (a company, college or brand logo, or their own logo picture).
+add_on means the customer asks for something extra on an order whose name and charm are already saved: gift wrap, a
+gift note, an additional charm on top of the one they chose, or another product. Choosing the charms of their order,
+also two or more, is not add_on. Handle simple price or availability questions in the regular bot, without flagging them.
+Also route explicit human requests, payment issues or a customer saying they have paid, cancellations or refunds, damaged/wrong/missing items, urgent
 delivery, changes after packing, complaints, and repeated misunderstandings. Do not flag routine names, colours,
-charms, tracking requests, confirmations or routine corrections.
+charms, order IDs, order screenshots, questions about how it will look, tracking requests, confirmations or routine
+corrections. A message with order details AND one of the requests above is still routed for that request.
 Use clarify only when there is a plausible staff inquiry and one short question about the order or requested item
-would determine the customer's intent. Supply it in the customer's language. Never include links, requests for
+would determine the customer's intent. A second Order ID or order screenshot is simply another order: never ask
+whether it is separate. Never use clarify for a name, a charm, a colour or an order ID. Supply it in the customer's language. Never include links, requests for
 credentials, payment instructions, a promise, or an offer in this question. Never flag a historical request
 based only on old history."""
 
@@ -4904,6 +4920,7 @@ async def route_staff_inquiry(cfg, customer, text, history, known, language):
     reason = data["reason"]
     active = contact["inquiry_status"] in ("open", "in_progress")
     if reason == "clarify" and active:
+        await tell_saved(cfg, customer, await save_chat_details(label, customer), language)
         return True
     if reason == "clarify" and not contact["inquiry_clarified"]:
         question = data.get("question")
@@ -4912,6 +4929,7 @@ async def route_staff_inquiry(cfg, customer, text, history, known, language):
                AND NOT inquiry_clarified AND (inquiry_status IS NULL OR inquiry_status IN ('resolved','dismissed'))
                RETURNING true""", label, customer,
         ):
+            await save_chat_details(label, customer)
             await send_wa(cfg, customer, question.strip())
             return True
     if reason not in INQUIRY_REASONS:
@@ -4924,10 +4942,113 @@ async def route_staff_inquiry(cfg, customer, text, history, known, language):
     order_id = known["order_id"] if known and any(
         norm_id(oid) == norm_id(known["order_id"]) for oid in detect_ids(text)
     ) else ""
+    # Rule: the order details in the chat are saved first, then staff take over. Messages after that are saved too.
+    saved = await save_chat_details(label, customer)
     if not active and await flag_staff_inquiry(label, customer, reason, text, order_id):
-        reply = await localize_reply("I’ve shared this with our team. Someone will reply here.", language)
-        await send_wa(cfg, customer, reply)
+        await tell_saved(cfg, customer, saved, language, "I’ve shared this with our team. Someone will reply here.")
+    else:
+        await tell_saved(cfg, customer, saved, language)
     return True
+
+
+async def save_chat_details(label: str, customer: str) -> List[Dict[str, Any]]:
+    """Save every order detail in the chat now (the same reading as staff's "Read chat": fills blanks, never overwrites).
+    Returns the orders that got something new. Never messages anyone."""
+    sql = f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND created_at > now() - interval '60 days'"
+    seen = ("product_name", "charm", "colour", "quantity")
+    before = {r["id"]: tuple(r[k] for k in seen) for r in await db().fetch(sql, label, customer)}
+    try:
+        await read_order_details(label, customer, in_progress=True)
+    except Exception:  # noqa: BLE001  (the handover still happens; the worker tries the reading again)
+        log.exception("Saving the details before a handover failed for %s", customer)
+        await schedule_read(label, customer)
+        return []
+    return [row_dict(r) for r in await db().fetch(sql + " ORDER BY created_at", label, customer)
+            if tuple(r[k] for k in seen) != before.get(r["id"], ("",) * 4) and (r["product_name"] or r["charm"] or r["colour"])]
+
+
+def saved_lines(order: Dict[str, Any]) -> str:
+    names, each = name_parts(order.get("product_name") or ""), (order.get("charm") or "").split(" | ")
+    if len(names) > 2 and len(each) == len(names):
+        lines = [f"{i}. {n}" + (f" - charm {c}" if c.strip(" -") else "") for i, (n, c) in enumerate(zip(names, each), 1)]
+    else:
+        lines = [f"{title}: {value}" for title, value in (
+            ("Name", order.get("product_name")), ("Charm", charms_by_name(order.get("product_name") or "", order.get("charm") or ""))) if value]
+    lines += [f"{title}: {order[k]}" for k, title in (("colour", "Colour"), ("quantity", "Quantity")) if order.get(k)]
+    return "\n".join([f"Order ID: {order['order_id']}", *lines])
+
+
+async def tell_saved(cfg: Dict[str, Any], customer: str, orders: List[Dict[str, Any]], language: str, then: str = "") -> None:
+    """One message: what was saved just now (if anything), then `then`."""
+    parts = []
+    if orders:
+        parts = [await localize_reply("Your order details are saved.", language), *(saved_lines(o) for o in orders[:8])]
+    if then:
+        parts.append(await localize_reply(then, language))
+    if parts:
+        await send_wa(cfg, customer, "\n\n".join(parts)[:3900])
+
+
+# ---------------------------------------------------------------------------
+# Which order a message is about
+# ---------------------------------------------------------------------------
+OPEN_ORDER_HOURS = 48
+
+
+async def open_orders(label: str, customer: str, known=None) -> List[asyncpg.Record]:
+    """Orders of this chat still waiting for details (seen on a screenshot or typed), newer than the last saved one."""
+    rows = await db().fetch(
+        f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND source IN ('screenshot','pending') "
+        "AND order_id NOT LIKE 'wa-%' AND created_at > now() - make_interval(hours => $3) "
+        "AND ($4::timestamptz IS NULL OR created_at > $4) ORDER BY created_at", label, customer, OPEN_ORDER_HOURS,
+        known["created_at"] if known else None)
+    return [r for r in rows if not bad_od_id(r["order_id"]) and not (known and norm_id(r["order_id"]) == norm_id(known["order_id"]))]
+
+
+OLDER_ORDER_RE = re.compile(r"\b(?:first|1st|old|older|earlier|previous|pehle|pehla|pehli|purana|purani)\b(?:\s+\w+)?\s+order\b", re.I)
+CHANGE_RE = re.compile(r"\b(?:chang(?:e|ed|ing)|correct(?:ion)?|galat|wrong|mistake|instead|badal|badlo|badalna|update|edit)\b", re.I)
+WHICH_ORDER = "Which order is this for? Please send its Order ID:"
+
+
+def id_core(value: str) -> str:
+    """The digits of an Order ID without Flipkart's OD and Meesho's "_1"."""
+    return id_digits(re.sub(r"[_-]\d{1,2}$", "", re.sub(r"\s+", "", value or "")))
+
+
+def misread_pair(a: str, b: str) -> bool:
+    """Two readings of one Order ID: at most two digits differ, are missing or are extra."""
+    a, b = id_core(a), id_core(b)
+    if a == b or min(len(a), len(b)) < 15 or abs(len(a) - len(b)) > 2:
+        return False
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (x != y))
+    return row[-1] <= 2
+
+
+async def settle_order_id(label: str, customer: str, order_id: str) -> str:
+    """The customer typed an ID that is their own screenshot's ID with a digit or two different: one order, not two.
+    Rule: only this customer's own order, and only while it holds no name or charm yet, so nobody's details ever move.
+    The typed ID wins, unless it has a digit count no order has and the screenshot's is right. Returns the ID to use."""
+    if len(id_core(order_id)) < 15:
+        return order_id
+    rows = await db().fetch(
+        f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND source='screenshot' AND product_name='' "
+        "AND charm='' AND created_at > now() - interval '3 days'", label, customer)
+    near = [r for r in rows if misread_pair(r["order_id"], order_id)]
+    if len(near) != 1:
+        return order_id
+    shot = near[0]
+    if len(id_core(order_id)) != FLIPKART_ID_DIGITS and len(id_core(shot["order_id"])) == FLIPKART_ID_DIGITS:
+        return shot["order_id"]
+    new = clean_order_id(order_id, label)
+    if await db().fetchval("SELECT 1 FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 LIMIT 1", label, customer, new):
+        await db().execute("DELETE FROM orders WHERE id=$1 AND source='screenshot' AND product_name='' AND charm=''", shot["id"])
+    else:
+        await db().execute("UPDATE orders SET order_id=$2 WHERE id=$1", shot["id"], new)
+    return order_id
 
 
 DETAILS_ASK_DAYS = 4  # a request for missing details is answered within this many days
@@ -5219,11 +5340,25 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     ):
         return
     conv_id = (conv["fields"] or {}).get("order_id") if conv else ""
+    if known and last_outbound and last_outbound["source"] == "bot" and detect_ids(cleaned) and not conv_id:
+        asked_about = {norm_id(i) for i in detect_ids(last_outbound["body"])}
+        if len(asked_about) > 1 and norm_id(known["order_id"]) in asked_about and not re.sub(r"[\W\d_]|OD", "", cleaned, flags=re.I):
+            # their answer to "Which order is this for?": read it together with the change they asked for
+            asked = next((m["body"] for m in reversed(history) if m["direction"] == "in" and CHANGE_RE.search(m["body"] or "")), "")
+            cleaned = f"{asked}\n{cleaned}" if asked else cleaned
     other_ids = [i for i in detect_ids(cleaned) if not bad_od_id(i) and (not known or norm_id(i) != norm_id(known["order_id"]))]
+    waiting_orders = [] if conv_id or other_ids else await open_orders(biz, customer, known)
+    if known and (OLDER_ORDER_RE.search(cleaned) or detect_ids(cleaned)):
+        waiting_orders = []  # they named the saved order
+    if known and len(waiting_orders) == 1 and known["product_name"] and CHANGE_RE.search(cleaned):
+        # Rule: a change while a second order is open: ask which order, never guess
+        ask = await localize_reply(WHICH_ORDER, language)
+        await send_wa(cfg, customer, f"{ask}\n{waiting_orders[0]['order_id']}\n{known['order_id']}")
+        return
     if known and len(other_ids) == 1 and ORDER_ID_CHANGED_RE.search(cleaned) and not conv_id:
         await move_to_new_id(cfg, customer, known, other_ids[0], language)
         return
-    if known and not other_ids and not conv_id and not s_code and not NEW_ORDER_RE.search(cleaned):
+    if known and not other_ids and not conv_id and not s_code and not waiting_orders and not NEW_ORDER_RE.search(cleaned):
         if conv:  # a half-started intake after the order was saved: drop it
             await db().execute("DELETE FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2", biz, customer)
         await follow_up(cfg, customer, known, cleaned, history, language)
@@ -5231,6 +5366,24 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
 
     is_new = conv is None
     fields: Dict[str, str] = dict(conv["fields"] or {}) if conv else {}
+    if len(waiting_orders) == 1 and not fields.get("order_id"):
+        # Rule: their order is already here (its screenshot or ID came earlier): the name and charm go on it
+        row = waiting_orders[0]
+        is_new = False
+        if not any(fields.get(k) for k in ("_product", "_no_charm", "_items")):
+            fields = {**await chat_product(biz, customer), **fields}
+        fields["order_id"] = row["order_id"]
+        for k in ("product_name", "charm", "colour", "quantity"):
+            if row[k] and not fields.get(k):
+                fields[k] = row[k]
+    typed = list(dict.fromkeys(i for i in detect_ids("\n".join(
+        ln for ln in cleaned.splitlines() if not ln.startswith(SCREENSHOT_NOTE))) if not bad_od_id(i)))
+    if (conv_id and fields.get("product_name") and len(typed) == 1 and len(detect_ids(cleaned)) == 1
+            and not ids_match(typed[0], conv_id) and not misread_pair(typed[0], conv_id) and not ORDER_ID_CHANGED_RE.search(cleaned)):
+        # Rule: another Order ID starts another order. The first one is already in Orders with what they gave for it,
+        # and its name never moves to the new one.
+        await save_draft(biz, customer, fields)
+        fields = {"_guide_sent": "yes"} if fields.get("_guide_sent") else {}
     for m in PRODUCT_NOTE_RE.finditer(cleaned):  # read from an order screenshot
         apply_product(fields, m.group(1).strip(), seen=m.group(2) or "")
     logo_now = False
@@ -5394,6 +5547,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             fields["_bad_id"] = "yes"
     if fields.get("order_id"):
         fields.pop("_bad_id", None)
+        fields["order_id"] = await settle_order_id(biz, customer, fields["order_id"])
     details_open = bool(fields.get("_set_choices") or fields.get("_set_staff")
                         or (fields.get("_items") and not step_filled(fields, "product_name")))
     if not details_open and (ids or not re.search(r"\b(?:new|another|second)\s+order\b", cleaned, re.I)) and (
@@ -5564,10 +5718,32 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     await db().execute(UPSERT_CONV_SQL, biz, customer, step, fields)
     # Rule: once the Order ID is known it's in Orders straight away ("in progress"), so staff and Label Studio see
     # it even if the customer stops replying; the bot fills in the rest when it arrives.
-    if fields.get("order_id") and not fields["order_id"].startswith("wa-") and not S_CODE_RE.fullmatch(fields["order_id"]):
-        await save_extracted_order(biz, customer, {"order_id": fields["order_id"], "source": "pending",
-                                                   "product_name": fields.get("product_name", "")[:2000]})
+    # Each detail is saved as it comes: a name is never kept waiting for the charm.
+    await save_draft(biz, customer, fields)
+    if not fields.get("order_id") and fields.get("product_name") and await open_orders(biz, customer):
+        await schedule_read(biz, customer)  # several orders are open: the whole chat tells which one the name is for
     await prompt_for_details(cfg, customer, fields, step, language, answer)
+
+
+async def save_draft(label: str, customer: str, fields: Dict[str, str]) -> None:
+    """Put what the bot has so far on the order ("in progress"). A correction replaces the earlier draft value;
+    an order that is already complete is never touched."""
+    oid = fields.get("order_id") or ""
+    if not oid or oid.startswith("wa-") or S_CODE_RE.fullmatch(oid) or bad_od_id(oid):
+        return
+    got = {k: (fields.get(k) or "")[:2000] for k in ("product_name", "charm", "colour", "quantity") if fields.get(k)}
+    if fields.get("_charm_pick"):
+        got.pop("charm", None)  # "crown" fits several numbers: not a charm yet
+    row = await save_extracted_order(label, customer, {"order_id": oid, "source": "pending", **got})
+    if row and row.get("source") in PARTIAL_SOURCES:
+        if got.get("product_name"):
+            got["product_name"] = capitalize_engraving_name(got["product_name"])
+        if got.get("charm"):
+            got["charm"] = piece_charms(got.get("product_name") or row.get("product_name") or "", got["charm"])
+        changed = {k: v for k, v in got.items() if v != (row.get(k) or "")}
+        if changed:
+            sets = ", ".join(f"{k}=${i}" for i, k in enumerate(changed, 2))
+            await db().execute(f"UPDATE orders SET {sets} WHERE id=$1", row["id"], *changed.values())
 
 
 FULL_ID_RE = re.compile(r"OD\d{18}(?!\d)|\d{15,20}(?:_\d{1,2})?", re.I)  # complete Flipkart / Meesho order IDs
@@ -5931,7 +6107,7 @@ async def save_extracted_order(label: str, customer: str, row: Dict[str, str]) -
     return row_dict(updated)
 
 
-async def read_order_details(label: str, customer: str, days: int = 3, limit: int = 20) -> Dict[str, Any]:
+async def read_order_details(label: str, customer: str, days: int = 3, limit: int = 20, in_progress: bool = False) -> Dict[str, Any]:
     if is_group_chat(customer):
         return {"orders": [], "used_ai": False, "group": True}  # group chats are never read
     if await is_saved_contact(customer):
@@ -5989,6 +6165,12 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
     for row in found:
         if row.get("product_name"):
             row["product_name"] = capitalize_engraving_name(row["product_name"])
+        if len(id_core(row.get("order_id") or "")) > 20:
+            row["order_id"] = ""  # a typing slip: the details wait for the right ID
+        if row.get("order_id") and not bad_od_id(row["order_id"]):
+            row["order_id"] = await settle_order_id(label, customer, row["order_id"])
+        if in_progress and not (row.get("product_name") and row.get("charm")):
+            row["source"] = "pending"  # something is still missing: the bot carries on with this order
     saved = [o for o in [await save_extracted_order(label, customer, r) for r in found] if o]
     if used_ai and rows:
         await db().execute(
@@ -6089,6 +6271,7 @@ async def run_due_bot_replies() -> int:
             done += 1
         except Exception:  # noqa: BLE001  (no retry: a half-sent reply must not be sent twice)
             log.exception("Bot reply failed for %s", r["customer_phone"])
+            await schedule_read(r["number_label"], r["customer_phone"])  # nothing they sent is lost
     return done
 
 
