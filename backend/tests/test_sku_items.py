@@ -56,6 +56,22 @@ m = server.PRODUCT_NOTE_RE.search("x Product: Leather Diary | A5 | Quantity: 1 |
 check((m.group(1), m.group(2).strip()) == ("Leather Diary | A5", "diary, pen"), "title and picture items are read apart", m.groups())
 check(server.PRODUCT_NOTE_RE.search("Product: Leather Diary").group(1) == "Leather Diary", "a title alone")
 
+print("Only the title is taken from the screen")
+O = "Order ID: 360000000000000901\n"
+for line, want in (("Gu) «= Personalized Name Leather Diary | Premium Cust...", f"[set: diary] {DIARY}"),
+                   ("ms Pe > Personalized Name Leather Diary | Premium Cust...", f"[set: diary] {DIARY}"),
+                   ("we Personalized Name Leather Diary | Premium Cust...", f"[set: diary] {DIARY}"),
+                   ("® Estimated Delivery by Thursday, 17th... TRACK ORDER >", ""), ("g, Order Placed", ""), ("Supplier : CELED HUB", ""),
+                   ("Mr Asha Kumar Verma", ""), ("; Handmade Passport Cover Rs.199", "Handmade Passport Cover")):
+    got = server.ocr_order(O + line, server.listings_for("CELED HUB Meesho"))
+    check(got["product"] == want, f"{line[:45]!r} -> {want[:30] or 'nothing'!r}", got)
+got = server.ocr_order(O + "Wallet Key Chain Combo STEP 1:-Place Your Ord...", server.listings_for("Meestuffs Meesho"))
+check(got["product"] == "[set: wallet, metal keychain] Wallet Key Chain Combo", "ordering steps in a listing's title are left out", got)
+for raw, want in (("CELED Men Formal Wallet (Color: Grey)", "CELED Men Formal Wallet"), ("Keychain (Free Size)", "Keychain"),
+                  ("CELED Travel Wallet... Color: Yellow,Red", "CELED Travel Wallet..."), ("Leather Diary, Size: A5, Qty: 1", "Leather Diary"),
+                  (DIARY, DIARY), ("Wallet \u20b9499", "Wallet")):
+    check(server.product_title(raw) == want, f"{raw[:40]!r} -> {want[:30]!r}", server.product_title(raw))
+
 print("The label: only the SKU's items")
 D, W = f"[set: diary] {DIARY}", "[set: wallet, metal keychain] Wallet Keychain Combo"
 
@@ -86,9 +102,14 @@ check(items(od, D) == [("diary", "", 1)], "Flipkart: a name for another SKU of t
 lab = [row(1, "Diary: Asha | Wallet: Ravi")]
 check(items(lab, D) == [("diary", "Asha", 1)], "names written with their item", items(lab, D))
 
+P3 = "[set: 3 keychain] Name Keychain Pack of 3"
+check(items([row(1, "Asha | Ravi")], P3) == [("keychain", "Asha", 1), ("keychain", "Ravi", 1), ("keychain", "", 1)], "a pack of 3 with 2 names: the third is asked for",
+      items([row(1, "Asha | Ravi")], P3))
+check(items([row(1, "Asha")], P3) == [("keychain", "Asha", 3)], "one name for the pack goes on all three")
+
 print("Unchanged")
 ok = [row(1, "Asha", "5", "Item: Wallet"), row(2, "Ravi", "", "Item: Keychain")]
-check(items(ok, W) == [("wallet", "Asha", 1), ("metal keychain", "Ravi", 1)], "a real combo keeps both items", items(ok, W))
+check(items(ok, W) == [("wallet", "Asha", 1), ("keychain", "Ravi", 1)], "a real combo keeps both items", items(ok, W))
 check(items(ok[:1], W)[1][1] == "", "a missing item is still printed blank and asked for")
 check(len(items(both, "Personalised Diary")) == 2,
       "a SKU whose contents aren't checked: nothing is left out")

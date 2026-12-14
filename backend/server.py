@@ -2996,6 +2996,8 @@ async def chat_product(biz: str, customer: str) -> Dict[str, str]:
     found: Dict[str, str] = {}
     for r in rows:
         m = PRODUCT_NOTE_RE.search(r["ai_note"] or "")
+        if m and "STEP 1:-" in m.group(1) and "read by free OCR" in r["ai_note"]:
+            continue  # read before 14 Dec 2026: the screen's words were taken for this listing, not the product
         if m:
             apply_product(found, m.group(1).strip(), seen=m.group(2) or "")
             return found
@@ -3558,7 +3560,8 @@ SCREENSHOT_SYSTEM = (
     "Flipkart: OD followed by digits). If the app cuts the number off with '...', return only the digits you can "
     "see followed by '...' (e.g. 361086168985...); never guess hidden digits. "
     "Never a tracking/AWB number, phone number, pincode or amount. "
-    "product: the product title as shown (it may be cut off). quantity: only if shown. "
+    "product: only the product title as shown (it may be cut off), without its colour, size, price, seller, rating, "
+    "order status or delivery date. quantity: only if shown. "
     "items_seen: every separate item you can see in the small product picture, one entry per piece, using only these "
     "words: wallet, purse, clutch, passport cover, keychain, leather keychain, metal keychain, pen, metal pen, diary, "
     "belt, sunglasses cover, luggage tag, card holder, chain (a name necklace or pendant), bracelet, kada, rose, card "
@@ -3611,8 +3614,39 @@ def listings_for(label: str) -> List[Dict[str, str]]:
             and (not shop or (p.get("shop") or shop).casefold() == shop)]
 
 
-_SCREEN_LINE_RE = re.compile(r"\s*(?:supplier|sold by|seller|order|sub\s*order|delivery|delivered|shipped|estimated|track|share|size|qty|"
-                             r"payment|download|invoice|help|cancel|return|free size)\b", re.I)
+# words of the app's own screen, also behind a misread icon ("® Estimated Delivery by", "g, Order Placed")
+_SCREEN_LINE_RE = re.compile(r"(?:\W*\b\w{0,2}\b\W+){0,2}\W*(?:supplier|sold by|seller|order|sub\s*order|delivery|delivered|shipped|estimated|"
+                             r"track|share|size|qty|payment|download|invoice|help|cancel|returns?(?!\s+gift)|free size)\b", re.I)
+_NOT_TITLE_RE = re.compile(r"\s*[,;(|\-]*\s*(?:\b(?:colou?rs?|size|qty|quantity)\s*:.*|\bfree\s*size\b\s*\)?|\bSTEP\s*1\b.*)$", re.I)
+
+
+def product_title(value: object) -> str:
+    """Only the product's title: no price, colour, size, quantity, or ordering steps written into a listing's title."""
+    t = re.sub(r"\s+", " ", str(value or "")).strip()
+    t = re.sub(r"(?:\u20b9|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", "", t, flags=re.I)
+    for _ in range(3):
+        t = _NOT_TITLE_RE.sub("", t).strip(" ,|-")
+    return t[:200]
+
+
+def ocr_title(line: str, products: List[Dict[str, str]]) -> str:
+    """The product title in one line of OCR text ("" when the line isn't one). The small product picture beside the
+    title is often read as a few odd letters ("ms Pe > Superb Name Keychain..."): they are dropped."""
+    if _SCREEN_LINE_RE.match(line):
+        return ""
+    words = line.split()
+    for k in range(min(5, len(words) - 1)):
+        part = " ".join(words[k:])
+        if not re.match(r"\w", part):
+            continue
+        hits, score = cat._ranked(part, products, penalise=False)
+        if score >= 1.6:  # a listing begins with these words
+            hit = cat.best_match(part, products)
+            return product_title(cat.product_text(hit) if hit else part)
+    if not cat.items_in(line):
+        return ""
+    hit = cat.best_match(line, products)
+    return product_title(cat.product_text(hit) if hit else re.sub(r"^(?:[^\w]+|\w{1,2}[^\w\s]+\s*)+", "", line))
 
 
 def ocr_order(text: str, products: Optional[List[Dict[str, str]]] = None) -> Optional[Dict[str, str]]:
@@ -3627,21 +3661,14 @@ def ocr_order(text: str, products: Optional[List[Dict[str, str]]] = None) -> Opt
         oid = cands.pop() if len(cands) == 1 else ""
     if not oid:
         return None
-    lines = [ln.strip() for ln in text.splitlines() if len(re.findall(r"[A-Za-z]{3,}", ln)) >= 2]
-    product = ""
-    for ln in lines:
-        # Rule: only a line that names a product is compared with the listings. "Order ID" or "Share" on the screen also
-        # fits a listing whose title holds ordering instructions ("... Share the below details ... Order ID Number").
-        hit = cat.best_match(ln, products) if cat.items_in(ln) and not _SCREEN_LINE_RE.match(ln) else None
-        if hit:
-            product = cat.product_text(hit)
-            break
-    if not product:  # Meesho lists the product title on the line(s) right after the order number
-        raw = text.splitlines()
-        at = next((i for i, ln in enumerate(raw) if oid[-8:] in re.sub(r"\s+", "", ln)), -1)
-        product = next((ln.strip() for ln in raw[at + 1: at + 4]
-                        if len(re.findall(r"[A-Za-z]{3,}", ln)) >= 2 and not _SCREEN_LINE_RE.match(ln)), "") if at >= 0 else ""
-    product = re.sub(r"(?:₹|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", "", product, flags=re.I).strip(" ,|-")[:200]
+    # Rule: only a line that names a product is a title, never the screen's own words: "Order ID" or "Share" also fit a
+    # listing whose title holds ordering steps ("... Share the below details ... Order ID Number"). Meesho prints the
+    # title right after the order number, so those lines are tried first; a cut-off one may not name the item.
+    raw = [ln.strip() for ln in text.splitlines()]
+    at = next((i for i, ln in enumerate(raw) if oid[-8:] in re.sub(r"\s+", "", ln)), -1)
+    near = raw[at + 1: at + 4] if at >= 0 else []
+    lines = [ln for ln in near + [ln for ln in raw if cat.items_in(ln)] if len(re.findall(r"[A-Za-z]{3,}", ln)) >= 2]
+    product = next((t for t in (ocr_title(ln, products) for ln in dict.fromkeys(lines)) if t), "")
     return {"order_page": "yes", "order_id": oid, "product": product, "quantity": "", "via": "ocr"}
 
 
@@ -3748,8 +3775,8 @@ async def read_screenshot(cfg: Dict[str, Any], media_id: str) -> Optional[Dict[s
     if mime not in ("image/jpeg", "image/png", "image/webp") or len(data) > 4_500_000:
         return None
     text = await ocr_text(data)
-    free = ocr_order(text, listings_for(cfg["logical_id"]) if cfg else None)
-    if free and not _ADDRESS_SEEN.search(text) and not picture_matters(free.get("product") or ""):
+    free = await asyncio.to_thread(ocr_order, text, listings_for(cfg["logical_id"]) if cfg else None)
+    if free and free.get("product") and not _ADDRESS_SEEN.search(text) and not picture_matters(free["product"]):
         return free  # no address on the picture, so no name to read (and the title alone tells the product)
     if AI_PROVIDER != "anthropic" or not ai_ready():
         return free
@@ -3765,7 +3792,8 @@ async def read_screenshot(cfg: Dict[str, Any], media_id: str) -> Optional[Dict[s
     if isinstance(got, list):
         got = got[0] if got else {}
     if free:  # the ID and product from the free OCR stay; only the name is added
-        return {**free, "customer_name": clean_buyer_name(got.get("customer_name")) if isinstance(got, dict) else "",
+        seen_title = product_title(got.get("product")) if isinstance(got, dict) and got.get("order_page") is True else ""
+        return {**free, "product": free.get("product") or seen_title, "customer_name": clean_buyer_name(got.get("customer_name")) if isinstance(got, dict) else "",
                 "items_seen": items_seen(got.get("items_seen")) if isinstance(got, dict) else ""}
     if not isinstance(got, dict) or got.get("order_page") is not True:
         return {"order_page": ""}
@@ -3777,8 +3805,7 @@ async def read_screenshot(cfg: Dict[str, Any], media_id: str) -> Optional[Dict[s
     if bad_od_id(oid):  # e.g. OD + 17 digits: a digit was dropped
         again = await reread_order_id(content)
         oid, unclear = (again, "") if again else ("", oid)
-    product = re.sub(r"\s+", " ", str(got.get("product") or "")).strip()[:200]
-    product = re.sub(r"(?:\u20b9|rs\.?|inr)\s*[\d,]+(?:\.\d+)?", "", product, flags=re.I).strip(" ,|-")  # never keep a price
+    product = product_title(got.get("product"))  # never a price, colour or size
     qty = str(got.get("quantity") or "").strip()
     return {"order_page": "yes", "order_id": oid, "product": product, "cut": "yes" if cut else "", "unclear_id": unclear,
             "quantity": qty if re.fullmatch(r"\d{1,3}", qty) else "", "customer_name": clean_buyer_name(got.get("customer_name")),

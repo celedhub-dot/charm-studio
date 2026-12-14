@@ -299,6 +299,7 @@ try:
 
         print("Order cancelled and placed again: the details move to the new Order ID")
         G = "919000000310"
+        BOT_TURNS.clear()  # the set's item-wise answer above needs no AI, so its turn is still waiting
         BOT_TURNS.append({"order_id": "357122222222222222", "product_name": "Kiran", "charm": "5", "action": "collect"})
         msg("g-1", G, "Order 357122222222222222, Name Kiran, charm 5")
         wait_reply(G, 1, timeout=60)

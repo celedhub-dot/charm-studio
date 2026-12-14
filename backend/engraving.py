@@ -214,8 +214,9 @@ def sku_rows(orders: List[Dict[str, Any]], title: str) -> List[Dict[str, Any]]:
         own, names = items_of(o), piece_names(o)
         labelled = item_names(names)
         if names and len(labelled) == len(names):  # "Diary: Asha | Wallet: Asha": each name says its item
-            mine = [x for x, (kinds, _) in zip(names, labelled) if any(fits(i) for i in kinds)]
-            if len(mine) < len(names):
+            # for a one-item SKU the item's own word isn't part of the name ("Diary: Asha" -> Asha)
+            mine = [clean if len(sku) == 1 else x for x, (kinds, clean) in zip(names, labelled) if any(fits(i) for i in kinds)]
+            if len(mine) < len(names) or mine != names:
                 strays += [(kinds[0], x, o.get("charm") or "") for kinds, x in labelled if not any(fits(i) for i in kinds)]
                 if not mine:
                     continue
@@ -302,6 +303,8 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
             elif len(names) > 1 and (_PAIR_RX.search(title or "") or n >= len(names) or all(front_back(x) for x in names)):
                 each = n // len(names) if n % len(names) == 0 and n > len(names) else 1
                 out += [(item, o, _WHOSE_RX.sub("", x) or x, each) for x in names]
+                if per_set > 1 and n > each * len(names):  # a pack of 3 with 2 names: the third is still to be asked
+                    out.append((item, o, "", n - each * len(names)))
             elif len(names) > 1:
                 clean = [_WHOSE_RX.sub("", x) or x for x in names]
                 if item in TWO_SIDED and len(clean) == 2 and n == 1:  # Rule: a metal keychain's back side is free
