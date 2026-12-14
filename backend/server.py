@@ -5110,18 +5110,33 @@ async def send_detail_asks(asks: List[Dict[str, Any]]) -> int:
 
 
 def _charm_value(v: str) -> str:
-    m = re.fullmatch(r"\s*(?:charm|logo)?\s*(?:no\.?|number|#)?\s*(\d{1,2})\s*", v or "", re.I)
-    if not m:
-        return v.strip()
-    try:
-        return charms.label(int(m.group(1)))
-    except Exception:  # noqa: BLE001
-        return m.group(1)
+    v = re.sub(r"^\s*(?:(?:charm|logo)\b\s*)?(?:(?:no|number|num)\b\.?|#)?[\s:=\-–.]*", "", v or "", flags=re.I).strip(" ,.")
+    m = re.fullmatch(r"(\d{1,2})(?:\s*\(.*\))?", v)
+    if m:
+        try:
+            return charms.label(int(m.group(1)))
+        except Exception:  # noqa: BLE001
+            return m.group(1)
+    return charms.resolve(v)[0] or v  # "advocate charm" -> 55 (Advocate)
+
+
+# "Charm No - 3", "Charm number: 53", "Charm :- advocate charm", "logo 9": a charm, never a name ("Charm 48: Daksh" isn't one)
+_CHARM_PART_RE = re.compile(
+    r"(?:^|[,;|\s]+)(?:charm|logo)\s*(?:(?:no|number|num)\b\.?|#)?\s*(?:"
+    r"[:=\-–.]*\s*(?P<n>\d{1,2}(?:\s*\(.*\))?)[^\w\s]*(?:\s+[^\w\s]+)*|[:=\-–]+\s*(?P<w>[^\d\s?][^?]{0,39}|\?))\s*$", re.I)
+_NAME_PART_RE = re.compile(r"^\s*(?:(?:customer|print|printed)\s+)?(?:name|naam)\s*(?:(?:to|for)\s+print\s*)?(?:[:=\-–]+\s*|is\s+)", re.I)
+_LABELLED_RE = re.compile(r"\s*(?:charm|logo|name|naam)\s*(?:(?:no|number|num)\b\.?|#)?\s*(?:[:=\-–]|\d)", re.I)
+# Other details, and lines of our own message sent back: never a name
+_OTHER_PART_RE = re.compile(r"\s*(?:(?:colou?r|rang|qty|quantity|order\s*(?:id|no|number)|product|platform)\s*[:=\-–.]"
+                            r"|hi! we are preparing your order|please send the missing details|you can send letters"
+                            r"|you sent more than your set|thank you! your (?:order )?details)", re.I)
+_SAMPLE_NAME_RE = re.compile(r"(?:your\s+name|name|charm(?:\s*(?:no|number))?\.?|[\s,?|&-]|and)+", re.I)
 
 
 def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Dict[str, str]]:
     """The customer's answers to the item list: "Metal Keychain - Asha", "2. Asha", "Pen pe Ravi", "Wallet - Asha, charm 5",
-    or a plain answer when only one item is missing. Anything is kept as written (letters, numbers, a vehicle number)."""
+    the list itself sent back filled in, or a plain answer when only one item is missing. Names are kept as written
+    (letters, numbers, a vehicle number), without the words "Name:" / "Charm No:" around them."""
     pending = [k for k, e in enumerate(entries) if e["need"]]
     got: Dict[int, Dict[str, str]] = {}
 
@@ -5135,35 +5150,57 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
         return hits[0] if len(hits) == 1 else None
 
     def put(k: int, v: str) -> None:
-        e, v = entries[k], v.strip().strip("\"'")
+        e, v = entries[k], re.sub(r"[\s✅]+$", "", v).strip().strip("\"'")
+        head = re.match(r"(.{1,40}?)\s*[:=\-–]\s*(.+)$", v)
+        if head and not _LABELLED_RE.match(v) and e["label"].lower() == head.group(1).strip().lower():
+            v = head.group(2)  # "1. MK Wallet - Name: Asha": the item's own label isn't part of the name
         if not v:
             return
         out = got.setdefault(k, {})
         if _NO_CHARM_RE.search(v):
             out["charm"] = "-"
             v = _NO_CHARM_RE.sub("", v).strip(" ,.-")
-        m = re.search(r"[,\s]+(?:charm|logo)\s*(?:no\.?|number|#)?\s*[:=\-]?\s*(\d{1,2})\s*$", v, re.I)
+        m = _CHARM_PART_RE.search(v)
         if m:
-            out["charm"] = _charm_value(m.group(1))
+            value = (m.group("n") or m.group("w")).strip()
+            only = not v[:m.start()].strip(" ,")
+            if value != "?" and not _SAMPLE_NAME_RE.fullmatch(value) and not (only and "charm" not in e["need"] and not e["charm"]):
+                out["charm"] = _charm_value(value)  # (an item that takes no charm: the bot answers as usual)
             v = v[:m.start()].strip(" ,")
-        if not v:
+        v = re.sub(r"\s*,\s*charm\s*(?:no|number)\.?\s*$", "", v, flags=re.I)  # our example's "charm number", left unfilled
+        named = bool(_NAME_PART_RE.match(v))
+        v = _NAME_PART_RE.sub("", v).strip(" ,")
+        if not v or _SAMPLE_NAME_RE.fullmatch(v) or _OTHER_PART_RE.match(v):
             return
-        if "charm" in e["need"] and "name" not in e["need"]:
+        if not named and "charm" in e["need"] and "name" not in e["need"]:
             out.setdefault("charm", _charm_value(v))
-        elif "name" in e["need"] and "charm" in e["need"] and re.fullmatch(r"(?:charm|logo)?\s*\d{1,2}", v, re.I) and "name" not in out:
-            out["charm"] = _charm_value(v)  # a bare 1-2 digit number while both are missing: the charm
+        elif not named and "charm" in e["need"] and "charm" not in out and re.fullmatch(r"\d{1,2}", v):
+            out["charm"] = _charm_value(v)  # a bare 1-2 digit number while the charm is missing: the charm
         else:
             out["name"] = v[:80]
 
+    last: Optional[int] = None
     for line in [ln.strip() for ln in (said or "").splitlines() if ln.strip()]:
-        m = re.match(r"(\d{1,2})\s*[.)]\s*(.+)$", line) or \
+        if _OTHER_PART_RE.match(line):
+            continue
+        m = None if _LABELLED_RE.match(line) else \
+            re.match(r"(\d{1,2})\s*[.)]\s*(.+)$", line) or \
             re.match(r"(.{1,40}?)\s*(?:[:=\-–]|\s(?:pe|pr|par|per|on|ke\s+liye)\s)\s*(.+)$", line, re.I)
         k = find(m.group(1)) if m else None
         if k is not None:
             put(k, m.group(2))
+            last = k
+        elif last is not None and _LABELLED_RE.match(line):
+            put(last, line)  # "Diary: Asha", then "Charm number: 53" on the next line: the same item
         elif len(pending) == 1 and not _OK_RE.fullmatch(line) and "?" not in line and len(line) <= 80:
             put(pending[0], line)
-    return got
+    for k, vals in got.items():  # what we already have, sent back to us, isn't a change
+        e = entries[k]
+        if vals.get("name") == e["name"]:
+            vals.pop("name", None)
+        if vals.get("charm") and e["charm"] and _charm_value(e["charm"]) == vals["charm"]:
+            vals.pop("charm")
+    return {k: v for k, v in got.items() if v}
 
 
 async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> bool:
@@ -5187,10 +5224,12 @@ async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> b
             got.setdefault(waiting[0], {})["name"] = "Photo / logo sent on WhatsApp (see chat)"
     language = await chat_language(label, customer, said)
     if not got:
-        if said and not _OK_RE.fullmatch(said):
+        if said and not _OK_RE.fullmatch(said) and not said.lower().startswith("hi! we are preparing your order"):
             return False  # a question or something else: the bot handles it as usual
         await send_wa(cfg, customer, await localize_reply(details_ask_text(ask["order_id"], entries), language))
         return True
+    if len(said.splitlines()) > 1:
+        await schedule_read(label, customer)  # a colour or quantity in the same message is read from the chat (blanks only)
     combo = len(entries) > 1
     for k, vals in got.items():
         e = entries[k]

@@ -136,6 +136,33 @@ try:
               server.parse_detail_reply("Wallet - Asha no charm", E))
         check(server.parse_detail_reply("ok", E) == {} and server.parse_detail_reply("kab tak aayega?", E) == {}, "'ok' and questions are not answers")
 
+        print("Labels are never saved as the name")
+        read = server.parse_detail_reply
+        one = [{"item": "diary", "label": "Diary", "name": "", "charm": "", "need": ["name", "charm"]}]
+        C3, C55 = server.charms.label(3), server.charms.label(55)
+        for said in ("Charm No - 3", "Charm no. :- 3", "charm number: 3", "Charm 3", "logo no 3", "Logo: 3", "3"):
+            check(read(said, one) == {0: {"charm": C3}}, f"{said!r} is the charm", read(said, one))
+        check(read("Charm :- Om", one) == {0: {"charm": server.charms.label(52)}}, "a charm given in words", read("Charm :- Om", one))
+        check(read("Name:- Asha jii\nCharm :- advocate charm", one) == {0: {"name": "Asha jii", "charm": "advocate charm"}},
+              "name and charm on two lines; words that fit two charms (54, 55) are kept as written")
+        check(read("Asha\n3", one) == {0: {"name": "Asha", "charm": C3}}, "a name, then only a number")
+        check(read("Name: ASHA ♥️", one) == {0: {"name": "ASHA ♥️"}}, "'Name:' isn't printed; the heart is kept")
+        check(read("Blue Diary\nCharm 3 👑\nName  -  Asha", one) == {0: {"name": "Asha", "charm": C3}}, "an emoji after the charm number")
+        check(read("Diary - Asha, charm number", one) == {0: {"name": "Asha"}}, "our example's 'charm number' left in: not part of the name")
+        check(read("Name: 07", one) == {0: {"name": "07"}}, "a number given as the name stays the name", read("Name: 07", one))
+        check(read("Asha\nColour - black", one) == {0: {"name": "Asha"}} and read("Colour: black", one) == {}, "a colour is never the name")
+        done = [{**one[0], "name": "Asha", "charm": C55, "need": []}, {"item": "pen", "label": "ST Pen", "name": "", "charm": "", "need": ["name"]}]
+        check(read("Charm no - 3", done) == {}, "a charm is never the pen's name", read("Charm no - 3", done))
+        E3 = [{"item": "diary", "label": "Diary", "name": "", "charm": "", "need": ["name", "charm"]},
+              {"item": "wallet", "label": "MK Wallet", "name": "Asha", "charm": C55, "need": []}]
+        check(read("Diary :Asha\nCharm number: 3", E3) == {0: {"name": "Asha", "charm": C3}}, "the charm line goes to the item named just before it")
+        back = server.details_ask_text("360000000000000801", E3)
+        check(read(back, E3) == {}, "our own message sent back unchanged saves nothing", read(back, E3))
+        filled = back.replace("Name: ?, Charm number: ?", "Name: Riya, Charm number:3")
+        check(read(filled, E3) == {0: {"name": "Riya", "charm": C3}}, "our list sent back filled in: only the new details", read(filled, E3))
+        check(read("MK Wallet - Name: Asha Rao, Charm: 3", E3) == {1: {"name": "Asha Rao", "charm": C3}}, "a correction to a finished item")
+        check(read("Diary - Charming Riya", E3) == {0: {"name": "Charming Riya"}}, "a name that starts like 'charm' is kept")
+
         print("Greetings")
         P3 = "919000000503"
         run(server.record_message, "Shop", P3, "in", "text", "Hi", "g1", "received", "customer")
