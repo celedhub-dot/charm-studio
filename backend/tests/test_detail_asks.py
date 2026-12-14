@@ -148,6 +148,7 @@ try:
         check(read("Asha\n3", one) == {0: {"name": "Asha", "charm": C3}}, "a name, then only a number")
         check(read("Name: ASHA ♥️", one) == {0: {"name": "ASHA ♥️"}}, "'Name:' isn't printed; the heart is kept")
         check(read("Blue Diary\nCharm 3 👑\nName  -  Asha", one) == {0: {"name": "Asha", "charm": C3}}, "an emoji after the charm number")
+        check(read("Charm 3\nName - Asha\nTodays order", one) == {0: {"name": "Asha", "charm": C3}}, "a later remark never replaces a labelled name")
         check(read("Diary - Asha, charm number", one) == {0: {"name": "Asha"}}, "our example's 'charm number' left in: not part of the name")
         check(read("Name: 07", one) == {0: {"name": "07"}}, "a number given as the name stays the name", read("Name: 07", one))
         check(read("Asha\nColour - black", one) == {0: {"name": "Asha"}} and read("Colour: black", one) == {}, "a colour is never the name")

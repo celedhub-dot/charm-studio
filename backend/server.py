@@ -5139,6 +5139,7 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
     (letters, numbers, a vehicle number), without the words "Name:" / "Charm No:" around them."""
     pending = [k for k, e in enumerate(entries) if e["need"]]
     got: Dict[int, Dict[str, str]] = {}
+    labelled: set = set()  # items whose name came with "Name:"
 
     def find(left: str) -> Optional[int]:
         left = left.strip().lower()
@@ -5176,8 +5177,10 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
             out.setdefault("charm", _charm_value(v))
         elif not named and "charm" in e["need"] and "charm" not in out and re.fullmatch(r"\d{1,2}", v):
             out["charm"] = _charm_value(v)  # a bare 1-2 digit number while the charm is missing: the charm
-        else:
+        elif named or k not in labelled:  # "Name - Asha", then "Todays order": the labelled name stays
             out["name"] = v[:80]
+            if named:
+                labelled.add(k)
 
     last: Optional[int] = None
     for line in [ln.strip() for ln in (said or "").splitlines() if ln.strip()]:
