@@ -54,9 +54,10 @@ check(people[0]["orders"] == 1 and people[0]["category"] == "bulk", "Meesho sub-
 print("Suspicious: no customisation details 3 times")
 three = [lab("OD1001", batch="a"), lab("OD1002", batch="b"), lab("OD1003", batch="c")]
 people = c.build(three, [], [])
-check(people[0]["suspicious"] and "No customisation details on 3" in people[0]["reasons"][0], "3 orders without details", people[0]["reasons"])
+check(people[0]["suspicious"] and "No customisation details in 3 separate label uploads" in people[0]["reasons"][0], "3 uploads without details", people[0]["reasons"])
 check(c.label_warning(people[0]).startswith("SUSPICIOUS CUSTOMER: "), "the label line")
 check(not c.build(three[:2], [], [])[0]["suspicious"], "2 is not enough")
+check(not c.build([dict(x, batch="same") for x in three], [], [])[0]["suspicious"], "3 orders in one label upload count once")
 with_details = [{"order_id": "1002", "product_name": "Asha", "charm": "", "customer_phone": "910000000001"}]
 people = c.build(three, with_details, [])
 check(not people[0]["suspicious"] and people[0]["phone"] == "910000000001", "details for one of them: not suspicious; phone from WhatsApp")

@@ -5,8 +5,8 @@ Rules (owner, 16 Dec 2026):
 - Normal: every order of 1 to 5 pieces. Bulk: an order of 6 or more, or several order IDs of one customer in the
   same label upload that add up to 6 or more.
 - Suspicious, matched by name and address only (both must be on the labels):
-  1. 3 or more orders whose label was uploaded with no customisation details found, counting only products that
-     need a name or a charm (a product without engraving needs no details);
+  1. no customisation details found on orders in 3 or more separate label uploads (several orders in one upload
+     count once), counting only products that need a name or a charm (a product without engraving needs no details);
   2. 3 or more orders that came back as a return or RTO, from an uploaded marketplace returns report.
   Without that proof a customer is never marked, and nothing is written on the label.
 """
@@ -178,6 +178,7 @@ def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], re
         o["needs"] = o["needs"] or bool(lab.get("needs_custom"))
         if lab.get("product"):
             o["products"].add(lab["product"])
+        o.setdefault("uploads", set()).add(lab.get("batch") or b)
         p["batches"].setdefault(lab.get("batch") or b, {}).setdefault(b, 0)
         p["batches"][lab.get("batch") or b][b] += int(lab.get("qty") or 1)
         p["marketplaces"].add(lab.get("marketplace") or "")
@@ -218,8 +219,10 @@ def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], re
         matched = not p["key"].startswith(("order|", "phone|"))  # name and address both known
         if matched:
             bare = [b for b, o in p["orders"].items() if o["needs"] and not has_details(details.get(b))]
-            if len(bare) >= SUSPICIOUS_AFTER:
-                reasons.append(f"No customisation details on {len(bare)} orders that need a name/charm ({', '.join(p['orders'][b]['order_id'] for b in bare[:6])})")
+            uploads = {u for b in bare for u in p["orders"][b].get("uploads", ())}
+            if len(uploads) >= SUSPICIOUS_AFTER:
+                reasons.append(f"No customisation details in {len(uploads)} separate label uploads ({len(bare)} orders that need a "
+                               f"name/charm: {', '.join(p['orders'][b]['order_id'] for b in bare[:6])})")
             came_back = [b for b in p["orders"] if b in back]
             if len(came_back) >= SUSPICIOUS_AFTER:
                 kinds = [back[b]["kind"] for b in came_back]
