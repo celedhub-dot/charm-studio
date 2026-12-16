@@ -346,3 +346,34 @@ CREATE TABLE IF NOT EXISTS label_new_skus (
     PRIMARY KEY (marketplace, sku)
 );
 ALTER TABLE label_new_skus ENABLE ROW LEVEL SECURITY;
+
+-- Customer database: each order's customer as printed on its shipping label (name, address, state), recorded when
+-- labels are downloaded. Phone numbers come from the WhatsApp orders with the same order ID.
+CREATE TABLE IF NOT EXISTS label_customers (
+    order_key    text PRIMARY KEY,
+    order_id     text NOT NULL DEFAULT '',
+    marketplace  text NOT NULL DEFAULT '',
+    buyer_name   text NOT NULL DEFAULT '',
+    address      text NOT NULL DEFAULT '',
+    city         text NOT NULL DEFAULT '',
+    state        text NOT NULL DEFAULT '',
+    pincode      text NOT NULL DEFAULT '',
+    sku          text NOT NULL DEFAULT '',
+    product      text NOT NULL DEFAULT '',
+    qty          integer NOT NULL DEFAULT 1,
+    needs_custom boolean,
+    batch        text NOT NULL DEFAULT '',
+    first_seen   timestamptz NOT NULL DEFAULT now(),
+    last_seen    timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE label_customers ENABLE ROW LEVEL SECURITY;
+-- Returns and RTO from the marketplaces' returns reports (proof for the suspicious-customer rule)
+CREATE TABLE IF NOT EXISTS customer_returns (
+    order_id   text PRIMARY KEY,
+    kind       text NOT NULL DEFAULT 'return',
+    reason     text NOT NULL DEFAULT '',
+    returned   text NOT NULL DEFAULT '',
+    source     text NOT NULL DEFAULT '',
+    added_at   timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE customer_returns ENABLE ROW LEVEL SECURITY;

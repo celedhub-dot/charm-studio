@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
-import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode, Star } from "@phosphor-icons/react";
+import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode, Star, AddressBook } from "@phosphor-icons/react";
 import BrandMark, { useBrandLogo } from "./BrandMark";
 import { cn } from "../lib/utils";
 import { useSession } from "../lib/session";
@@ -12,6 +12,7 @@ export const NAV = [
   { to: "/important", label: "Important Chat/Order", icon: Star, id: "important", badge: "important_unread" },
   { to: "/staff-inquiries", label: "Staff inquiry chats", icon: ChatsCircle, id: "staff-inquiries", badge: "staff_unread" },
   { to: "/customer-data", label: "Customer Data", icon: ChatsCircle, id: "customer-data" },
+  { to: "/customer-database", label: "Customer Database", icon: AddressBook, id: "customer-database" },
   { to: "/orders", label: "Orders", icon: Package, id: "orders" },
   { to: "/extract", label: "WhatsApp Extract", icon: ChatsCircle, id: "extract" },
   { to: "/labels", label: "Label Studio", icon: Tag, id: "labels" },
@@ -19,9 +20,9 @@ export const NAV = [
   { to: "/bot", label: "WhatsApp Bot", icon: Robot, id: "bot" },
 ];
 // Pages with wide tables use the whole screen width (no horizontal scrolling)
-const WIDE_PAGES = ["/orders", "/customer-data"];
+const WIDE_PAGES = ["/orders", "/customer-data", "/customer-database"];
 const SETTINGS_NAV ={ to: "/settings", label: "Settings", icon: GearSix, id: "settings" };
-const pagePermissions = { "/": "dashboard", "/chats": "chats", "/important": "chats", "/staff-inquiries": "chats", "/customer-data": "customers",
+const pagePermissions = { "/": "dashboard", "/chats": "chats", "/important": "chats", "/staff-inquiries": "chats", "/customer-data": "customers", "/customer-database": "customers",
   "/orders": "orders", "/extract": "extract", "/labels": "labels", "/products": "create" };
 function allowed(me, path) {
   return me?.role !== "employee" || me.permissions.includes(pagePermissions[path]);

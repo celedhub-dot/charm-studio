@@ -11,6 +11,7 @@ import hashlib
 from contextvars import ContextVar
 import catalogue as cat
 import charms
+import customers
 import engraving
 import employees
 from label_pdf import (
@@ -2790,6 +2791,7 @@ async def pdf_annotate(
     page_rows: Dict[int, List[Dict[str, Any]]] = {}  # label index -> its orders, for the label order
     asks: List[Dict[str, Any]] = []  # orders whose SKU items still lack a name / charm: the bot asks the customer
     new_skus: Dict[Tuple[str, str], str] = {}  # (marketplace, SKU) -> description, for Products > New from labels
+    seen_customers: List[Dict[str, Any]] = []  # each label's customer, for the customer database
     try:
         labels = []  # (text, order IDs, product, quantity) of each label
         listings = []  # the catalogue listing of each label's SKU (None if unknown)
@@ -2802,7 +2804,9 @@ async def pdf_annotate(
                 sku, market, desc = engraving.label_sku(text)
                 if sku:
                     new_skus[(market, sku)] = desc or title
+            seen_customers.append(label_customer(text, title, qty, hit))
             await breathe()
+        warnings = await record_label_customers(seen_customers, file.filename or "labels.pdf")
         plan = await asyncio.to_thread(plan_labels, [(ids, q) for _, ids, _, q in labels], orders)
         for i, (text, detected, title, qty) in enumerate(labels):
             pno = str(i + 1)
@@ -2869,6 +2873,11 @@ async def pdf_annotate(
                 else:
                     detail = f"ID: {truncate(detected[0], 34)}" if detected else "No order ID detected"
                     stamps.append(("ORDER NOT FOUND", [detail, "Check the order in Custom Label", ""], RED))
+        # Rule: a suspicious customer's label says so in red bold, with the reason (Customer database)
+        for i, warn in enumerate(warnings):
+            if warn and i < len(stamps):
+                head, lines, colour = stamps[i] or ("SUSPICIOUS CUSTOMER", [], RED)
+                stamps[i] = (head, [Alert(warn)] + list(lines), colour)
         # Rule: labels come out in the shop's order (courier, then names A-Z / numbers / misc / blank, then set size)
         sort_cfg = SETTINGS.get("label_order") or DEFAULT_SETTINGS["label_order"]
         perm = list(range(len(labels)))
@@ -8584,6 +8593,177 @@ class NewSkuKey(BaseModel):
 async def dismiss_new_sku(body: NewSkuKey):
     await db().execute("DELETE FROM label_new_skus WHERE marketplace=$1 AND sku=$2", body.marketplace, body.sku)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Customer database (name / address / state from labels, phone from WhatsApp; Normal, Bulk, Suspicious)
+# ---------------------------------------------------------------------------
+def label_customer(text: str, title: str, qty: int, hit: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The customer printed on one label page, with what was ordered."""
+    ids = detect_ids(text)
+    addr = customers.label_address(text)
+    sku, market, _ = engraving.label_sku(text)
+    product = cat.product_text(hit) if hit else (title or "")
+    return {"order_id": ids[0] if ids else "", "marketplace": market, "buyer_name": clean_buyer_name(addr["name"]) or addr["name"],
+            "address": addr["address"], "city": addr["city"], "state": addr["state"], "pincode": addr["pincode"],
+            "sku": sku, "product": (title or product)[:300], "qty": max(1, int(qty or 1)),
+            "needs_custom": customers.label_needs(product, cat.items_in, cat.needs_for)}
+
+
+async def save_label_customers(rows: List[Dict[str, Any]], batch: str) -> int:
+    saved = 0
+    for r in rows:
+        if not r.get("order_id") or not r.get("buyer_name"):
+            continue
+        key = r["order_id"].strip().upper().replace("-", "_")
+        await db().execute(
+            "INSERT INTO label_customers (order_key, order_id, marketplace, buyer_name, address, city, state, pincode, sku, product, "
+            "qty, needs_custom, batch) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (order_key) DO UPDATE SET "
+            "buyer_name=EXCLUDED.buyer_name, address=CASE WHEN EXCLUDED.address<>'' THEN EXCLUDED.address ELSE label_customers.address END, "
+            "city=EXCLUDED.city, state=EXCLUDED.state, pincode=EXCLUDED.pincode, sku=EXCLUDED.sku, product=EXCLUDED.product, qty=EXCLUDED.qty, "
+            "needs_custom=COALESCE(EXCLUDED.needs_custom, label_customers.needs_custom), last_seen=now()",
+            key, r["order_id"], r.get("marketplace") or "", r["buyer_name"], r.get("address") or "", r.get("city") or "",
+            r.get("state") or "", r.get("pincode") or "", r.get("sku") or "", r.get("product") or "", r.get("qty") or 1,
+            r.get("needs_custom"), batch)
+        saved += 1
+    return saved
+
+
+async def record_label_customers(rows: List[Dict[str, Any]], filename: str) -> List[str]:
+    """Rule: every downloaded label's customer goes into the customer database; returns, per label, the red line
+    for a suspicious customer ('' for everyone else). Never stops the label download."""
+    try:
+        await save_label_customers(rows, f"{filename[:80]}|{uuid.uuid4().hex[:8]}")
+        people = await customer_list()
+        return [customers.label_warning(customers.match_on_label(people, r.get("buyer_name"), r.get("address"))) for r in rows]
+    except Exception:  # noqa: BLE001
+        log.exception("Recording label customers failed")
+        return [""] * len(rows)
+
+
+async def customer_list() -> List[Dict[str, Any]]:
+    labels = [dict(r) for r in await db().fetch("SELECT * FROM label_customers")]
+    returns = [{"order_id": r["order_id"], "kind": r["kind"]} for r in await db().fetch("SELECT order_id, kind FROM customer_returns")]
+    orders = await load_all_orders()
+    names = {r["customer_phone"]: r["name"] for r in await db().fetch(
+        "SELECT DISTINCT ON (customer_phone) customer_phone, name FROM wa_contacts WHERE name <> '' ORDER BY customer_phone, last_message_at DESC")}
+    for o in orders:  # a WhatsApp-only customer's name: the label name they gave, else their WhatsApp name
+        if not o.get("buyer_name") and o.get("customer_phone"):
+            o["buyer_name"] = names.get(o["customer_phone"], "")
+    return await asyncio.to_thread(customers.build, labels, orders, returns)
+
+
+def pick_customers(people: List[Dict[str, Any]], q: str = "", category: str = "", suspicious: str = "", region: str = "",
+                   state: str = "") -> List[Dict[str, Any]]:
+    q = " ".join((q or "").lower().split())
+    digits = re.sub(r"\D", "", q)
+    out = []
+    for p in people:
+        if category in ("normal", "bulk") and p["category"] != category:
+            continue
+        if suspicious == "yes" and not p["suspicious"] or suspicious == "no" and p["suspicious"]:
+            continue
+        if region and (p["region"] or "Unknown") != region or state and p["state"] != state:
+            continue
+        if q and not (q in f"{p['name']} {p['address']} {p['city']} {p['state']} {' '.join(p['order_ids'])}".lower()
+                      or (len(digits) >= 5 and (digits in p["phone"] or any(digits in re.sub(r"\D", "", x) for x in p["order_ids"])))):
+            continue
+        out.append(p)
+    return out
+
+
+@api.get("/customers")
+async def customer_database(q: str = "", category: str = "", suspicious: str = "", region: str = "", state: str = "",
+                            limit: int = 100, offset: int = 0):
+    people = await customer_list()
+    picked = pick_customers(people, q, category, suspicious, region, state)
+    regions: Dict[str, int] = {}
+    for p in people:
+        regions[p["region"] or "Unknown"] = regions.get(p["region"] or "Unknown", 0) + 1
+    return {
+        "total": len(picked),
+        "counts": {"all": len(people), "normal": sum(p["category"] == "normal" for p in people),
+                   "bulk": sum(p["category"] == "bulk" for p in people), "suspicious": sum(p["suspicious"] for p in people)},
+        "regions": regions, "states": sorted({p["state"] for p in people if p["state"]}),
+        "returns_on_file": await db().fetchval("SELECT count(*) FROM customer_returns"),
+        "customers": picked[max(0, offset): max(0, offset) + max(1, min(limit, 500))],
+    }
+
+
+@api.get("/customers/export.xlsx")
+async def export_customer_database(q: str = "", category: str = "", suspicious: str = "", region: str = "", state: str = ""):
+    """One Excel file: the customers shown (page filters), then a sheet each for Normal, Bulk, Suspicious and every region."""
+    import openpyxl
+    from openpyxl.styles import Alignment, Font, PatternFill
+    people = await customer_list()
+    cols = customers.columns()
+    sheets = [("Customers", pick_customers(people, q, category, suspicious, region, state)),
+              ("Normal (1-5)", [p for p in people if p["category"] == "normal"]),
+              ("Bulk (6+)", [p for p in people if p["category"] == "bulk"]),
+              ("Suspicious", [p for p in people if p["suspicious"]])]
+    sheets += [(f"Region - {r}", sorted([p for p in people if (p["region"] or "Unknown") == r], key=lambda p: (p["state"], p["city"])))
+               for r in customers.REGIONS + ["Unknown"]]
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    head_font, head_fill, red = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="2D4A22"), Font(bold=True, color="C0392B")
+    for title, rows in sheets:
+        if not rows and title.startswith("Region"):
+            continue
+        ws = wb.create_sheet(title[:31])
+        ws.append([label for _, label in cols])
+        for cell in ws[1]:
+            cell.font, cell.fill = head_font, head_fill
+        for p in rows:
+            vals = []
+            for k, _ in cols:
+                v = p[k]
+                v = ", ".join(v) if isinstance(v, list) and k != "reasons" else "; ".join(v) if isinstance(v, list) else v
+                v = ("Yes" if v else "No") if k == "suspicious" else ("Bulk" if v == "bulk" else "Normal") if k == "category" else v
+                vals.append(f"+{v}" if k == "phone" and v else v)
+            ws.append(vals)
+            if p["suspicious"]:
+                for cell in ws[ws.max_row]:
+                    cell.font = red
+        for i, (k, _) in enumerate(cols, start=1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = {"address": 45, "reasons": 50, "order_ids": 30, "name": 22}.get(k, 14)
+        for row in ws.iter_rows(min_row=2):
+            for cell in row:
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+                cell.number_format = "@"
+        ws.freeze_panes = "A2"
+        ws.auto_filter.ref = ws.dimensions
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(content=buf.getvalue(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="customer-database-{shop_today().isoformat()}.xlsx"'})
+
+
+@api.post("/customers/returns")
+async def upload_customer_returns(file: UploadFile = File(...)):
+    """A Flipkart / Meesho returns or RTO report: each order that came back is kept as proof for the suspicious rule."""
+    data = await file.read()
+    name = (file.filename or "").lower()
+    try:
+        if data[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" or name.endswith(".xls"):
+            rows = cat._rows_xls(data)
+        elif data[:2] == b"PK" or name.endswith((".xlsx", ".xlsm")):
+            rows = cat._rows_xlsx(data)
+        else:
+            rows = cat._rows_csv(data)
+        found = customers.parse_returns(rows)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "Could not read this file. Upload the returns / RTO report as an Excel or CSV file.")
+    for r in found:
+        await db().execute(
+            "INSERT INTO customer_returns (order_id, kind, reason, returned, source) VALUES ($1,$2,$3,$4,$5) "
+            "ON CONFLICT (order_id) DO UPDATE SET kind=EXCLUDED.kind, reason=EXCLUDED.reason, returned=EXCLUDED.returned",
+            r["order_id"], r["kind"], r["reason"], r["date"], (file.filename or "")[:120])
+    keys = {customers.base_order(r["order_id"]) for r in found}
+    on_labels = sum(1 for r in await db().fetch("SELECT order_id FROM label_customers") if customers.base_order(r["order_id"]) in keys)
+    return {"saved": len(found), "rto": sum(r["kind"] == "rto" for r in found), "returns": sum(r["kind"] == "return" for r in found),
+            "on_labels": on_labels}
 
 
 @api.get("/catalogue/listings")

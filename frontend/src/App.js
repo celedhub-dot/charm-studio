@@ -4,6 +4,7 @@ import { Toaster } from "sonner";
 import Layout from "./components/Layout";
 import Dashboard from "./pages/Dashboard";
 import CustomerData from "./pages/CustomerData";
+import CustomerDatabase from "./pages/CustomerDatabase";
 import Orders from "./pages/Orders";
 import WhatsAppExtract from "./pages/WhatsAppExtract";
 import LabelStudio from "./pages/LabelStudio";
@@ -124,6 +125,7 @@ function AppRoutes() {
           <Route path="important" element={<Chats key="important" important />} />
           <Route path="staff-inquiries" element={<StaffInquiries />} />
           <Route path="customer-data" element={<CustomerData />} />
+          <Route path="customer-database" element={<CustomerDatabase />} />
           <Route path="orders" element={<Orders />} />
           <Route path="extract" element={<WhatsAppExtract />} />
           <Route path="labels" element={<LabelStudio />} />
