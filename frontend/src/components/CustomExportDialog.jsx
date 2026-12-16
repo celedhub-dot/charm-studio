@@ -57,7 +57,7 @@ function Checks({ items, value, onChange, testId }) {
 
 /**
  * "Custom export": choose the columns, date range, WhatsApp numbers, statuses, product types and complete /
- * missing details, starting from the Customer Data page's filters. The last choices are remembered on this computer.
+ * missing details, starting from the Customer Order Data page's filters. The last choices are remembered on this computer.
  */
 export default function CustomExportDialog({ open, onClose, pageFilters, onExport, busy }) {
   const [numbers, setNumbers] = useState([]);

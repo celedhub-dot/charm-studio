@@ -11,7 +11,7 @@ export const NAV = [
   { to: "/chats", label: "Chats", icon: ChatCenteredText, id: "chats", badge: "unread" },
   { to: "/important", label: "Important Chat/Order", icon: Star, id: "important", badge: "important_unread" },
   { to: "/staff-inquiries", label: "Staff inquiry chats", icon: ChatsCircle, id: "staff-inquiries", badge: "staff_unread" },
-  { to: "/customer-data", label: "Customer Data", icon: ChatsCircle, id: "customer-data" },
+  { to: "/customer-data", label: "Customer Order Data", icon: ChatsCircle, id: "customer-data" },
   { to: "/customer-database", label: "Customer Database", icon: AddressBook, id: "customer-database" },
   { to: "/orders", label: "Orders", icon: Package, id: "orders" },
   { to: "/extract", label: "WhatsApp Extract", icon: ChatsCircle, id: "extract" },

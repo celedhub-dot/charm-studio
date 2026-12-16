@@ -85,7 +85,7 @@ export default function CustomerData() {
   };
   return <main>
     <PageHeader
-      title="Customer Data"
+      title="Customer Order Data"
       subtitle="Review order details and follow up with customers in Chats."
       actions={canExport && (
         <>
