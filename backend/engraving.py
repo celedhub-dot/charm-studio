@@ -62,17 +62,37 @@ def label_listing(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[Optio
             title = " ".join(desc).strip()
         except ValueError:
             pass
-    # Flipkart: "1 SKU | Product title"
+    # Flipkart: "1 SKU | Product title" rows (the 1 is the row number; "4 QTY - SKU" when the row holds 4)
     if not title:
-        for ln in lines:
-            m = re.match(r"^(\d{1,2})\s+(.+?\|\s*.+)$", ln)
-            if m:
-                qty = max(1, min(int(m.group(1)), 50))
-                sku, printed = m.group(2).split("|", 1)
-                hit = cat.sku_match(sku, products, "flipkart")
-                title = cat.product_text(hit) if hit else printed.strip()
-                break
+        rows = flipkart_rows(lines)
+        if rows:
+            sku, printed, _ = rows[0]
+            # Rule (Master Prompt): the label's quantity is the number of sets: every row of this SKU counts
+            qty = max(1, min(sum(q for s, _, q in rows if s.casefold() == sku.casefold()), 50))
+            hit = cat.sku_match(sku, products, "flipkart")
+            title = cat.product_text(hit) if hit else printed
     return hit, title[:300], qty
+
+
+_FK_ROW = re.compile(r"^\d{1,2}\s+(.+?)\s*\|\s*(.+)$")
+_FK_QTY = re.compile(r"^(\d{1,3})\s*QTY\s*-\s*", re.I)
+
+
+def flipkart_rows(lines: List[str]) -> List[Tuple[str, str, int]]:
+    """[(SKU, description, quantity)] of a Flipkart label's "SKU ID | Description" rows. Each row starts with its row
+    number; Flipkart puts "N QTY - " before the SKU when the row holds N pieces, so "1 20 QTY - Blue-Diary-StPen" is
+    the saved SKU Blue-Diary-StPen, 20 of it (not a new SKU)."""
+    rows: List[Tuple[str, str, int]] = []
+    for ln in lines:
+        m = _FK_ROW.match(ln)
+        if m:
+            sku, q = m.group(1).strip(), 1
+            pre = _FK_QTY.match(sku)
+            if pre:
+                sku, q = sku[pre.end():].strip(), int(pre.group(1))
+            if sku:
+                rows.append((sku, m.group(2).strip(), max(1, q)))
+    return rows
 
 
 def label_sku(text: str) -> Tuple[str, str, str]:
@@ -95,11 +115,9 @@ def label_sku(text: str) -> Tuple[str, str, str]:
             return sku[:120], "meesho", desc[:300]
     except ValueError:
         pass
-    for ln in lines:
-        m = re.match(r"^(\d{1,2})\s+(.+?\|\s*.+)$", ln)
-        if m:
-            sku, printed = m.group(2).split("|", 1)
-            return sku.strip()[:120], "flipkart", printed.strip()[:300]
+    rows = flipkart_rows(lines)
+    if rows:
+        return rows[0][0][:120], "flipkart", rows[0][1][:300]
     return "", "", ""
 
 

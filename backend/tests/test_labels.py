@@ -221,6 +221,18 @@ for what, args, limit in (("a crash", (b"not a pdf", *job[1:]), 60), ("taking to
         failed = True
     check(failed, f"{what} in the separate program is reported, not fatal")
 
+print("Flipkart: the first number is the row; \"N QTY - \" before the SKU is the quantity, not part of the SKU")
+import engraving  # noqa: E402
+fk_cat = [{"marketplace": "flipkart", "sku": "Test-Diary-Pen", "title": "Test Diary with Pen", "items": "", "items_fixed": "", "products_fixed": ""}]
+fk = "SKU ID | Description\nQTY\n1 20 QTY - Test-Diary-Pen | CELED 2026 A5 Diary Ruled 150\nPages\n20\nFMPP0000000000"
+hit, _, q = engraving.label_listing(fk, fk_cat)
+check(hit is fk_cat[0] and q == 20, "\"20 QTY - Test-Diary-Pen\" is the saved SKU, 20 of it", (hit, q))
+check(engraving.label_sku(fk)[0] == "Test-Diary-Pen", "a new-SKU suggestion never keeps the QTY prefix", engraving.label_sku(fk))
+fk3 = "SKU ID | Description\nQTY\n" + "".join(f"{r} Test-Diary-Pen | CELED 2026 A5 Diary\n1\n" for r in (1, 2, 3))
+check(engraving.label_listing(fk3, fk_cat)[2] == 3, "3 rows of the same SKU are 3 sets, not row number 1")
+fk_mix = "SKU ID | Description\nQTY\n1 Test-Diary-Pen | CELED Diary\n1\n2 Other-Pen | CELED Pen\n1"
+check(engraving.label_listing(fk_mix, fk_cat)[2] == 1, "another SKU's row does not add to the quantity")
+
 print("A crash still gives the browser an answer it can read")
 from fastapi.testclient import TestClient  # noqa: E402
 
