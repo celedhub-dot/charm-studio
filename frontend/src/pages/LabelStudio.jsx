@@ -78,12 +78,12 @@ function CopyIds({ ids }) {
   ));
 }
 
-/** "Matched on the first 12 digits": the saved order's ID differs from the label after that. */
+/** Meesho: the customer gave only the first 8+ digits of the Order ID and the label's ID starts with all of them. */
 function PartialNote({ page }) {
   if (!page?.match_digits) return null;
   return (
-    <div className="rounded-md bg-amber-50 px-2 py-1 text-xs font-medium text-amber-800" data-testid={`partial-${page.page}`}>
-      Matched on the first {page.match_digits} digits: saved as {page.match_order_id}. Please check.
+    <div className="rounded-md bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-800" data-testid={`partial-${page.page}`}>
+      Confirmed: the customer gave the first {page.match_digits} digits ({page.match_order_id}) and this label's Order ID starts with them.
     </div>
   );
 }

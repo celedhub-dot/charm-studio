@@ -2068,7 +2068,8 @@ def match_orders(detected: List[str], orders: List[Dict[str, Any]]) -> List[Dict
     # Rule: a short match counts only for a saved ID that was cut off (screenshots show "Order #3581446382401..."):
     # the label's ID must start with ALL of its digits, 8 or more. Two different complete IDs never match, however
     # many digits they share. The longest one wins; different orders tied on it come back together (needs review).
-    labels = {id_digits(re.sub(r"_\d+$", "", k)) for k in keys}
+    # Meesho labels only: a Flipkart label (OD...) needs the order's complete ID.
+    labels = {id_digits(re.sub(r"_\d+$", "", k)) for k in keys if not k.startswith("OD")}
     best, found = 0, []
     for order in orders:
         saved = id_digits(re.sub(r"[_-]\d{1,2}$", "", (order.get("order_id") or "").strip()))
@@ -2372,8 +2373,9 @@ def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
         what = " + ".join(dict.fromkeys(t.strip() for t in re.findall(r"Item: ([^;]+)", o.get("notes") or "")))
         lines.append(Big(f"{what or 'Item'}: {one_line(o.get('product_name')) or '-'}"))
         lines += caption_lines(o)
-        if o.get("charm"):
-            lines.append(f"Charm: {one_line(o['charm'])}")
+        if o.get("charm") or o.get("colour"):
+            lines.append(" · ".join(x for x in (f"Charm: {one_line(o['charm'])}" if o.get("charm") else "",
+                                                 f"Colour: {one_line(o['colour'])}" if o.get("colour") else "") if x))
     notes = next((n for n in (re.sub(r"(?:^|;\s*)Item:[^;]*", "", o.get("notes") or "").strip("; ") for o in items) if n), "")
     if notes:
         lines.append(f"Notes: {one_line(notes)}")
@@ -2478,7 +2480,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
             charm = per_item(charm, [item], False).get(item, "")
         if not one_line(name):
             charm = ""  # Rule: an item without its details is printed by its product name only (the bot asks for them)
-        colour = one_line(_piece_value(o, name, "colour")) if item in cat.COLOUR_CHANGE_OK else ""
+        # Rule: the colour the customer gave in the chat (saved by the bot) is printed with the item, whatever it is
+        colour = one_line(_piece_value(o, name, "colour"))
         caption = caption_lines(o) if item == "passport cover" else []
         takes_name = not item or cat.NEEDS.get(item, (True, True))[0]
         missing = missing or (takes_name and not one_line(name))
@@ -2514,8 +2517,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
                 line += f"  Name - {shown}"
                 if charm and charm != "-" and (not item or cat.NEEDS.get(item, (True, True))[1] or "logo" in charm.lower()):
                     line += f"  Charm - {one_line(charm)}"
-                if colour:
-                    line += f"  Colour - {colour}"
+            if colour:
+                line += f"  Colour - {colour}"
             sets[min(k, len(sets) - 1)] += [Big(line)] + caption
     lines: List[str] = [PANEL_NOTE]
     # Rule (Master Prompt): whenever the bot asks the customer back, the label says so in red bold for the team
@@ -3264,10 +3267,14 @@ def per_item(value: str, items: List[str], one_for_all: bool = True) -> Dict[str
         if not m:
             continue
         label, val = m.group(1).strip().lower(), m.group(2).strip()
+        # "Sunglass cover" is the sunglasses cover and "Keychain combo" the keychain: the item a label names wins;
+        # the last-word guess ("...cover") is only for labels that name no item, so it can't take another item's value
+        kinds = cat.items_in(label)
         for i in items:
             if not i.strip():
                 continue  # an item the listing doesn't name: nothing to match the label against
-            if label and (label in i or i.split()[-1].startswith(label.split()[-1][:4])):
+            if kinds and any(engraving.same_item(k, i) for k in kinds) or not kinds and label and (
+                    label in i or i.split()[-1].startswith(label.split()[-1][:4])):
                 out.setdefault(i, val[:80])
                 labelled = True
                 break
@@ -6003,6 +6010,19 @@ def bulk_talk(said: str, history: List[Dict[str, Any]], order) -> bool:
                 return True
     return False
 _follow_up_reply = "Updated your order {order_id}:"
+CHANGE_WORDS_RE = re.compile(r"\b(?:change|chang|correct|correction|instead|wrong|galat|badal|badlo|replace|update|not|nahi|nahin|mistake)\b", re.I)
+
+
+def another_piece(current: Dict[str, str], changes: Dict[str, str], said: str) -> bool:
+    """A saved order with one name gets a new name AND a different colour (each piece described by its colour) and the
+    customer doesn't say "change" or "wrong": that's the next piece's details, not a correction. Never on a Qty 1 order."""
+    names = name_parts(current["product_name"])
+    new_name, new_colour = (changes.get("product_name") or "").strip(), (changes.get("colour") or "").strip()
+    if len(names) != 1 or not new_name or "|" in new_name or not new_colour or not current["colour"].strip():
+        return False
+    if new_colour.casefold() == current["colour"].strip().casefold() or new_name.casefold() == names[0].casefold():
+        return False
+    return current["quantity"].strip() not in ("1", "01") and not CHANGE_WORDS_RE.search(said or "")
 _FIELD_TITLES = {"product_name": "Name", "caption": "Caption", "charm": "Charm", "colour": "Colour", "quantity": "Quantity", "notes": "Notes"}
 
 
@@ -6095,6 +6115,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
             v = clean_caption(v)
         if v and v != current[k]:
             changes[k] = v[:2000]  # a bulk order can have many names
+    if another_piece(current, changes, said):
+        # Rule: "Blue purse: 20, Ram" then "Lavender purse: 9, Aradhana" on a 2-piece order is the second piece's
+        # details: they are added after the first, never written over them
+        for k in ("product_name", "charm", "colour"):
+            changes[k] = f"{current[k] or '-'} | {changes.get(k) or '-'}"
+        if not current["quantity"].strip():
+            changes["quantity"] = "2"
+        names_now = changes["product_name"]
     note, added = (understood.get("notes") or "").strip(), []
     rows = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3",
                             order["channel"], customer, order["order_id"])
