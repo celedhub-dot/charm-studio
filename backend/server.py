@@ -8611,22 +8611,18 @@ def label_customer(text: str, title: str, qty: int, hit: Optional[Dict[str, Any]
 
 
 async def save_label_customers(rows: List[Dict[str, Any]], batch: str) -> int:
-    saved = 0
-    for r in rows:
-        if not r.get("order_id") or not r.get("buyer_name"):
-            continue
-        key = r["order_id"].strip().upper().replace("-", "_")
-        await db().execute(
+    args = [(r["order_id"].strip().upper().replace("-", "_"), r["order_id"], r.get("marketplace") or "", r["buyer_name"],
+             r.get("address") or "", r.get("city") or "", r.get("state") or "", r.get("pincode") or "", r.get("sku") or "",
+             r.get("product") or "", r.get("qty") or 1, r.get("needs_custom"), batch)
+            for r in rows if r.get("order_id") and r.get("buyer_name")]
+    if args:  # one round trip for the whole upload
+        await db().executemany(
             "INSERT INTO label_customers (order_key, order_id, marketplace, buyer_name, address, city, state, pincode, sku, product, "
             "qty, needs_custom, batch) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (order_key) DO UPDATE SET "
             "buyer_name=EXCLUDED.buyer_name, address=CASE WHEN EXCLUDED.address<>'' THEN EXCLUDED.address ELSE label_customers.address END, "
             "city=EXCLUDED.city, state=EXCLUDED.state, pincode=EXCLUDED.pincode, sku=EXCLUDED.sku, product=EXCLUDED.product, qty=EXCLUDED.qty, "
-            "needs_custom=COALESCE(EXCLUDED.needs_custom, label_customers.needs_custom), last_seen=now()",
-            key, r["order_id"], r.get("marketplace") or "", r["buyer_name"], r.get("address") or "", r.get("city") or "",
-            r.get("state") or "", r.get("pincode") or "", r.get("sku") or "", r.get("product") or "", r.get("qty") or 1,
-            r.get("needs_custom"), batch)
-        saved += 1
-    return saved
+            "needs_custom=COALESCE(EXCLUDED.needs_custom, label_customers.needs_custom), last_seen=now()", args)
+    return len(args)
 
 
 async def record_label_customers(rows: List[Dict[str, Any]], filename: str) -> List[str]:
@@ -8755,11 +8751,11 @@ async def upload_customer_returns(file: UploadFile = File(...)):
         raise HTTPException(400, str(e))
     except Exception:  # noqa: BLE001
         raise HTTPException(400, "Could not read this file. Upload the returns / RTO report as an Excel or CSV file.")
-    for r in found:
-        await db().execute(
+    if found:
+        await db().executemany(
             "INSERT INTO customer_returns (order_id, kind, reason, returned, source) VALUES ($1,$2,$3,$4,$5) "
             "ON CONFLICT (order_id) DO UPDATE SET kind=EXCLUDED.kind, reason=EXCLUDED.reason, returned=EXCLUDED.returned",
-            r["order_id"], r["kind"], r["reason"], r["date"], (file.filename or "")[:120])
+            [(r["order_id"], r["kind"], r["reason"], r["date"], (file.filename or "")[:120]) for r in found])
     keys = {customers.base_order(r["order_id"]) for r in found}
     on_labels = sum(1 for r in await db().fetch("SELECT order_id FROM label_customers") if customers.base_order(r["order_id"]) in keys)
     return {"saved": len(found), "rto": sum(r["kind"] == "rto" for r in found), "returns": sum(r["kind"] == "return" for r in found),
