@@ -719,9 +719,9 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
               className={cn("h-8 text-sm", cls)}
             />
           )}
-          {k === "charm" && (order.extra_charms || order.extra_names) && (
+          {k === "charm" && (order.extra_charms || order.extra_names || (order.extra_pens && !order.extra_paid)) && (
             <div className="rounded-md bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800" data-testid={`order-extra-${order.id}`}>
-              + extra {[order.extra_names && `Name: ${order.extra_names}`, order.extra_charms && `Charm: ${order.extra_charms}`].filter(Boolean).join(" · ")} · waiting for the ₹20 payment
+              + extra {[order.extra_names && `Name: ${order.extra_names}`, order.extra_charms && `Charm: ${order.extra_charms}`, order.extra_pens && !order.extra_paid && `Pen: ${order.extra_pens}`].filter(Boolean).join(" · ")} · waiting for the payment (₹20 a name or charm, ₹40 a pen)
               <div className="mt-1 flex gap-1">
                 <button type="button" className="rounded bg-forest px-1.5 py-0.5 font-semibold text-white"
                   onClick={async () => { try { await confirmExtraCharms(order.id, true); toast.success("Payment confirmed: the label shows the extra as paid"); onSaved(); } catch (e) { toast.error(errorMessage(e)); } }}

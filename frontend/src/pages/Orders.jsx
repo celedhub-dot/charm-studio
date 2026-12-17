@@ -576,9 +576,9 @@ export default function Orders() {
                       <TD className="max-w-[90px]">{o.colour || <span className="text-muted">—</span>}</TD>
                       <TD className="max-w-[150px]">
                         {o.charm || <span className="text-muted">—</span>}
-                        {(o.extra_charms || o.extra_names) && (
+                        {(o.extra_charms || o.extra_names || (o.extra_pens && !o.extra_paid)) && (
                           <div className="mt-1 rounded-md bg-amber-50 px-1.5 py-1 text-[11px] text-amber-800" data-testid={`extra-charms-${o.id}`}>
-                            <div title="Extra names and charms are Rs 20 each: added after the payment screenshot is checked">+ extra {[o.extra_names && `Name: ${o.extra_names}`, o.extra_charms && `Charm: ${o.extra_charms}`].filter(Boolean).join(" · ")} · waiting for ₹20 payment</div>
+                            <div title="Extra names and charms are Rs 20 each, extra pens Rs 40 each: added after the payment screenshot is checked">+ extra {[o.extra_names && `Name: ${o.extra_names}`, o.extra_charms && `Charm: ${o.extra_charms}`, o.extra_pens && !o.extra_paid && `Pen: ${o.extra_pens}`].filter(Boolean).join(" · ")} · waiting for payment</div>
                             {can("edit") && (
                               <div className="mt-1 flex gap-1">
                                 <button type="button" className="rounded bg-forest px-1.5 py-0.5 font-semibold text-white" onClick={() => extraCharms(o, true)} data-testid={`extra-confirm-${o.id}`}>Payment confirmed</button>

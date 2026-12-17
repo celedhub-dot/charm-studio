@@ -81,7 +81,7 @@ ORDER_COLUMNS = (
     "id, order_id, product_name, charm, notes, source, channel, created_at, customer_phone, order_date, colour, quantity, "
     "caption, extra_charms, buyer_name"
 )
-ORDER_SELECT = ORDER_COLUMNS + ", confirmed_at, extra_names, extra_paid"  # confirmed_at is set by sending a template, never inserted
+ORDER_SELECT = ORDER_COLUMNS + ", confirmed_at, extra_names, extra_paid, extra_pens"  # confirmed_at is set by sending a template, never inserted
 SOURCES = ("manual", "ai", "csv", "whatsapp", "screenshot", "pending")  # screenshot / pending: order ID known (photo / typed), details still to come
 PARTIAL_SOURCES = ("screenshot", "pending")
 
@@ -1613,8 +1613,8 @@ async def confirm_extra_charms(oid: str, payload: ExtraCharmsIn):
     row = await db().fetchrow(f"SELECT {ORDER_SELECT} FROM orders WHERE id = $1", oid)
     if not row:
         raise HTTPException(404, "Order not found")
-    if not row["extra_charms"] and not row["extra_names"]:
-        raise HTTPException(400, "This order has no extra names or charms waiting for payment.")
+    if not row["extra_charms"] and not row["extra_names"] and not row["extra_pens"]:
+        raise HTTPException(400, "This order has no extra names, charms or pens waiting for payment.")
     charm, name = row["charm"] or "", row["product_name"] or ""
     if payload.confirm:  # Rule (Master Prompt): the label then says "(paid for extra)"; the .txt lists them plainly
         if row["extra_charms"]:
@@ -1628,7 +1628,8 @@ async def confirm_extra_charms(oid: str, payload: ExtraCharmsIn):
                 parts.pop(hit)
         name = " | ".join(parts)
     updated = await db().fetchrow(
-        f"UPDATE orders SET charm = $2, product_name = $3, extra_charms = '', extra_names = '', extra_paid = $4 "
+        f"UPDATE orders SET charm = $2, product_name = $3, extra_charms = '', extra_names = '', extra_paid = $4, "
+        f"extra_pens = CASE WHEN $4 THEN extra_pens ELSE '' END "  # paid pens stay on the label as "(paid for extra)"
         f"WHERE id = $1 RETURNING {ORDER_SELECT}", oid, charm, name, payload.confirm)
     return row_dict(updated)
 
@@ -2225,6 +2226,8 @@ def label_order(order: Dict[str, Any], detected: List[str], piece: int, pieces: 
     if not piece or not base or sub_order([order.get("order_id") or ""])[0] != base and id_digits(order.get("order_id") or "") != base:
         return order
     out = {**order, "quantity": str(qty)}
+    if piece > 1:
+        out["extra_pens"] = ""  # an order's extra pens are printed once, on its first label
     aligned = piece_charms(order.get("product_name") or "", order.get("charm") or "")
     for key in ("product_name", "charm"):
         value = aligned if key == "charm" else order.get(key) or ""
@@ -2355,10 +2358,11 @@ def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
                for i, x in enumerate(names, 1)]
     else:
         big = [Big(one_line(order.get("product_name")) or "-")]
+    pens, due = extra_pen_lines([order])
     return (
         f"{'CHECK: ALL NAMES OF THIS ORDER' if check else 'CUSTOMISATION'}\tQty: {one_line(order.get('quantity')) or '1'}",
-        [PANEL_NOTE] + big
-        + caption_lines(order)
+        [PANEL_NOTE] + ([Alert(EXTRA_NOTE)] if due else []) + big
+        + caption_lines(order) + pens
         + [
             f"Charm: {one_line(order.get('charm')) or '-'}" + (f" · Colour: {one_line(order['colour'])}" if order.get("colour") else ""),
             f"Notes: {one_line(order.get('notes')) or '-'}",
@@ -2377,6 +2381,10 @@ def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
         if o.get("charm") or o.get("colour"):
             lines.append(" · ".join(x for x in (f"Charm: {one_line(o['charm'])}" if o.get("charm") else "",
                                                  f"Colour: {one_line(o['colour'])}" if o.get("colour") else "") if x))
+    pens, due = extra_pen_lines(items)
+    lines += pens
+    if due:
+        lines.insert(1, Alert(EXTRA_NOTE))
     notes = next((n for n in (re.sub(r"(?:^|;\s*)Item:[^;]*", "", o.get("notes") or "").strip("; ") for o in items) if n), "")
     if notes:
         lines.append(f"Notes: {one_line(notes)}")
@@ -2422,9 +2430,21 @@ def listing_products(listing: Optional[Dict[str, Any]]) -> Dict[str, List[str]]:
     return by_item
 
 
-EXTRA_NOTE = "EXTRA NAME / CHARM: Rs 20 EACH ASKED - ADD THE EXTRA ONLY AFTER PAYMENT"
+EXTRA_NOTE = "EXTRA NAME / CHARM (Rs 20) / PEN (Rs 40) ASKED - ADD THE EXTRA ONLY AFTER PAYMENT"
 MISSING_NOTE = "DETAILS MISSING: ASKED THE CUSTOMER - CHECK THE CHAT BEFORE MAKING"
 _PAID = " (paid for extra)"
+
+
+def extra_pen_lines(rows: List[Dict[str, Any]]) -> Tuple[List[str], bool]:
+    """Rule: extra pens the customer asked for (Rs 40 each) are listed "(extra)" until staff confirm the payment,
+    then "(paid for extra)". (lines, payment still due)."""
+    lines, due = [], False
+    for o in rows:
+        mark = _PAID if o.get("extra_paid") else " (extra)"
+        for name in pen_names(o.get("extra_pens") or ""):
+            lines.append(Big(f"Pen  Name - {one_line(name) if name != '-' else '? (ask the customer)'}{mark}"))
+            due = due or not o.get("extra_paid")
+    return lines, due
 
 
 def piece_extras(item: str, o: Dict[str, Any], name: str, charm: str, n: int) -> Tuple[List[str], List[str]]:
@@ -2521,6 +2541,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
             if colour:
                 line += f"  Colour - {colour}"
             sets[min(k, len(sets) - 1)] += [Big(line)] + caption
+    pens, pens_due = extra_pen_lines(rows)
+    extra_due = extra_due or pens_due
     lines: List[str] = [PANEL_NOTE]
     # Rule (Master Prompt): whenever the bot asks the customer back, the label says so in red bold for the team
     if missing:
@@ -2536,6 +2558,7 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         if qty > 1:
             lines.append(f"{'Set' if len(totals) > 1 else 'Quantity'} {k}")
         lines += items
+    lines += pens
     notes = next((n for n in (re.sub(r"(?:^|;\s*)(?:Item:[^;]*|Replaces cancelled order[^;]*)", "", o.get("notes") or "").strip("; ")
                               for o in rows) if n), "")
     if notes:
@@ -3335,6 +3358,55 @@ EXTRA_NAME_PRICE, EXTRA_CHARM_PRICE, EXTRA_PEN_PRICE = 20, 20, 40
 EXTRA_PRICES = (f"An extra name costs Rs {EXTRA_NAME_PRICE} per name, an extra charm Rs {EXTRA_CHARM_PRICE} per charm and an "
                 f"extra pen added to the order Rs {EXTRA_PEN_PRICE} per pen; our team shares the payment details and adds the "
                 "extra once the payment is confirmed. ")
+EXTRA_PEN_NOTE = ("Each extra pen is ₹{price} (total ₹{total}). Our team will share the payment details; the extra "
+                  "pen is added once the payment is confirmed.")
+EXTRA_PEN_NAME_ASK = "Please send the name to print on each extra pen."
+_NUM_WORDS = {"one": 1, "ek": 1, "a": 1, "an": 1, "two": 2, "do": 2, "three": 3, "teen": 3, "four": 4, "char": 4, "five": 5, "paanch": 5}
+EXTRA_PEN_RE = re.compile(r"\b(\d{1,2}|one|two|three|four|five|ek|do|teen|char|paanch|an?)?\s*(?:more|extra|additional|aur|another)\s+pens?\b"
+                          r"|\bpens?\s+(?:extra|aur)\b", re.I)
+
+
+def extra_pens_said(text: str) -> str:
+    """'add 2 more pens' -> '- | -' (one '-' per extra pen whose name isn't given yet); '' when no extra pen is asked."""
+    m = EXTRA_PEN_RE.search(text or "")
+    if not m:
+        return ""
+    word = (m.group(1) or "").lower() if m.lastindex else ""
+    n = int(word) if word.isdigit() else _NUM_WORDS.get(word, 1)
+    return " | ".join(["-"] * max(1, min(n, 20)))
+
+
+async def save_extra_pens(order: Dict[str, Any], new: str, language: str) -> str:
+    """Rule: extra pens are Rs 40 each, added after staff confirm the payment. Saves them on the order (waiting for
+    payment) and returns the message for the customer: the price, and a request for any name not given yet."""
+    pens = merge_extra_pens(order.get("extra_pens") or "", new)
+    await db().execute("UPDATE orders SET extra_pens=$2, extra_paid=false WHERE id=$1", order["id"], pens)
+    order["extra_pens"] = pens
+    n = len(pen_names(pens))
+    text = EXTRA_PEN_NOTE.format(price=EXTRA_PEN_PRICE, total=EXTRA_PEN_PRICE * n)
+    if "-" in pen_names(pens):
+        text += "\n" + EXTRA_PEN_NAME_ASK
+    return await localize_reply(text, language)
+
+
+def pen_names(value: str) -> List[str]:
+    return [x.strip() for x in (value or "").split("|") if x.strip()]
+
+
+def merge_extra_pens(saved: str, new: str) -> str:
+    """Names sent for extra pens already asked for fill their '-' places first; anything beyond is more pens."""
+    have, got = pen_names(saved), pen_names(new)
+    out = list(have)
+    for x in got:
+        if x != "-" and "-" in out:
+            out[out.index("-")] = x
+        elif x != "-" or not have:
+            out.append(x)
+        elif got.count("-") > have.count("-") and x == "-":
+            out.append(x)
+    return " | ".join(out)[:300]
+
+
 EXTRA_CHARM_NOTE = ("Extra charms are ₹20 each. Our team will share the payment details; please send the payment "
                     "screenshot here and we'll add the extra charm after confirming it.")
 
@@ -4607,6 +4679,8 @@ async def record_message(
     )
     if not row:
         return None
+    if direction == "out" and kind == "image" and source in ("staff", "phone_app") and media.get("media_id"):
+        asyncio.create_task(read_staff_picture(label, phone, row["id"], media["media_id"]))
     preview = message_preview(direction, kind, body, media.get("media_name", ""))
     await db().execute(
         """
@@ -4724,6 +4798,9 @@ BOT_TURN_SYSTEM = (
     "\"Happy journey\"...). Up to 4 lines, each on its own line (use \\n between lines). Never the name itself.\n"
     "- quantity: how many, as a number, only if stated.\n"
     "- notes: any other instruction (font, gift wrap, delivery request...).\n"
+    "- extra_pens: only when the customer asks to ADD pens beyond what they ordered: the name to print on each extra pen, "
+    "'Asha | Ravi'; '-' for a pen whose name isn't given yet ('2 more pens' -> '- | -'). Names sent later for extra pens "
+    "the shop asked about go here too, never in product_name. Empty otherwise.\n"
     "- order_date: when they placed the marketplace order, YYYY-MM-DD, only if stated (relative dates use the Today line).\n"
     "- no_notes: true if they say there's nothing else / no notes / skip, otherwise false.\n"
     "A bare value answering the bot's last question fills that field (a lone 'Aarav' after 'What name should we print?' "
@@ -4769,11 +4846,38 @@ STEP_ASKED = {
 async def recent_chat(label: str, customer: str, limit: int = 14) -> List[Dict[str, Any]]:
     """The chat's latest text messages, oldest first (both sides), for context."""
     rows = await db().fetch(
-        "SELECT direction, source, body, created_at FROM wa_messages WHERE number_label = $1 AND customer_phone = $2 "
-        "AND body <> '' ORDER BY created_at DESC, id DESC LIMIT $3",
-        label, customer, limit,
+        "SELECT direction, source, body, ai_note, created_at FROM wa_messages WHERE number_label = $1 AND customer_phone = $2 "
+        "AND (body <> '' OR (direction = 'out' AND ai_note LIKE $4)) ORDER BY created_at DESC, id DESC LIMIT $3",
+        label, customer, limit, STAFF_PICTURE_NOTE + ": %",
     )
-    return [dict(r) for r in reversed(rows)]
+    out = []
+    for r in reversed(rows):
+        m = dict(r)
+        note = m.pop("ai_note", "") or ""
+        if m["direction"] == "out" and note.startswith(STAFF_PICTURE_NOTE + ": "):  # the text on a staff picture
+            m["body"] = "\n".join(filter(None, (m["body"], note)))
+        out.append(m)
+    return out
+
+
+STAFF_PICTURE_NOTE = "\U0001F5BC Text on the shop's picture"
+
+
+async def read_staff_picture(label: str, phone: str, row_id: str, media_id: str) -> None:
+    """Rule: a picture staff send to a customer is read by OCR (only that picture, only its text); the text is kept with
+    the message so the bot reads it with the chat and replies in line with it. Never for groups or saved contacts."""
+    try:
+        cfg = next((c for c in WA_ALL if c["logical_id"] == label), None)
+        if not cfg or await bot_stays_out(phone):
+            return
+        data, mime = await fetch_media(cfg, media_id)
+        if mime not in ("image/jpeg", "image/png", "image/webp") or len(data) > 4_500_000:
+            return
+        text = " ".join((await ocr_text(data)).split())[:380]
+        await db().execute("UPDATE wa_messages SET ai_note=$2 WHERE id=$1",
+                           row_id, f"{STAFF_PICTURE_NOTE}: {text}" if text else f"{STAFF_PICTURE_NOTE} (no text)")
+    except Exception:  # noqa: BLE001
+        log.exception("Could not read the staff picture %s", row_id)
 
 
 def shop_menu(history: List[Dict[str, Any]]) -> List[str]:
@@ -4836,6 +4940,9 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
         out["order_date"] = d.isoformat()
     if data.get("no_notes") is True and "notes" not in out:
         out["notes"] = ""
+    pens = " | ".join(pen_names(str(data.get("extra_pens") or "")))[:300]
+    if pens:
+        out["extra_pens"] = pens
     action = data.get("action")
     answer = data.get("reply")
     if action == "answer" and isinstance(answer, str) and 0 < len(answer.strip()) <= 1200 and not _translation_preamble.match(answer.strip()):
@@ -5658,6 +5765,9 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         return
     if not turn and has_outbound and not ids and not labelled and ("?" in cleaned or is_new):
         return
+    pens_now = (understood.pop("extra_pens", "") if understood else "") or extra_pens_said(said)
+    if pens_now:  # extra pens (Rs 40 each) are kept with the order being collected and saved on it with the details
+        fields["_extra_pens"] = merge_extra_pens(fields.get("_extra_pens", ""), pens_now)
     if understood is not None and not understood and not ids:
         # The AI found no order details (off-topic, a question, "thanks"...): save nothing; the bot simply
         # asks its current question again below, so it never strays from taking the order.
@@ -5742,6 +5852,8 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
                                    biz, customer)
             template = await localize_reply(_updated_order_reply, language)
             confirmation = fill_template(template, {"order_id": updated["order_id"]})
+            if fields.get("_extra_pens"):
+                out_note = "\n\n".join(filter(None, (out_note, await save_extra_pens(row_dict(updated), fields["_extra_pens"], language))))
             await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, confirmation, out_note))))
             return
 
@@ -5878,6 +5990,8 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         )
         if order.get("caption"):
             summary += "\nCaption: " + order["caption"].replace("\n", " / ")
+        if fields.get("_extra_pens") and order.get("id"):
+            summary += "\n\n" + await save_extra_pens(order, fields["_extra_pens"], language)
         if waiting:  # Rule: extra charms are Rs 20 each, added after staff confirm the payment
             summary += "\n\n" + await localize_reply(EXTRA_CHARM_NOTE, language)
         if answer:
@@ -6062,6 +6176,11 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         understood = pattern_details(said)
     understood.pop("order_id", None)
     understood.pop("order_date", None)
+    pens = understood.pop("extra_pens", "") or extra_pens_said(said)
+    if pens:  # Rule: an extra pen is Rs 40; it waits on the order (marked "(extra)" on the label) until staff confirm payment
+        await send_wa(cfg, customer, await save_extra_pens(dict(order), pens, language))
+        if not any(understood.get(k) for k in ("product_name", "charm", "colour", "quantity", "caption")):
+            return
     if understood.get("product_name"):
         understood["product_name"] = keep_emojis(understood["product_name"], said)
     m = PREFIX_RE.search(said)

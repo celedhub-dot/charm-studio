@@ -112,6 +112,8 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_charms text NOT NULL DEFAULT '
 -- whether staff confirmed the payment for this order's extra names / charms (the label then says "(paid for extra)")
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_names text NOT NULL DEFAULT '';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_paid boolean NOT NULL DEFAULT false;
+-- extra pens the customer asked for (Rs 40 each): their names 'Asha | Ravi', '-' while a name isn't given yet
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS extra_pens text NOT NULL DEFAULT '';
 -- who the parcel goes to (from the order screenshot or the label): only for finding orders, never engraved
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS buyer_name text NOT NULL DEFAULT '';
 -- when the bot asked this order's customer for a rating, 10 days after the order (NULL = not yet)

@@ -501,7 +501,7 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
     A passport cover's caption lines follow its name."""
     if not orders:
         return [("missing", [detected or "no order ID"])]
-    orders = sku_rows(orders, title)
+    given, orders = orders, sku_rows(orders, title)
     out: List[Tuple[str, List[str]]] = []
     has_combo = len(cat.items_in(title)) > 1 or len({i for o in orders for i in items_of(o)}) > 1
     for item, o, name, n in label_pieces(orders, title, qty):
@@ -522,6 +522,13 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
             out += [(sec + "#front", lines + ([""] if len(lines) > 1 else [])), (sec + "#back", [back])] * n
             continue
         out += [(sec, lines + ([""] if len(lines) > 1 else []))] * n
+    # Rule: extra pens the customer asked for (Rs 40 each) are engraved as pens, "(extra)" until staff confirm payment
+    for o in given:
+        for name in [x.strip() for x in (o.get("extra_pens") or "").split("|") if x.strip()]:
+            if name == "-":
+                out.append(("missing", [(o.get("order_id") or detected or "no order ID") + " (extra pen)"]))
+            else:
+                out.append((txt_section("pen", "pen"), [name if o.get("extra_paid") else f"{name} (extra)"]))
     return out
 
 
