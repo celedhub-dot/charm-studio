@@ -3329,6 +3329,12 @@ def limit_charms(value: str, item: str, has_caption: bool) -> Tuple[str, str]:
     return ", ".join(parts[:free]), ", ".join(parts[free:])
 
 
+# Rule (Master Prompt + shop): what extras cost. The team shares the payment details and adds the extra after staff
+# confirm the payment.
+EXTRA_NAME_PRICE, EXTRA_CHARM_PRICE, EXTRA_PEN_PRICE = 20, 20, 40
+EXTRA_PRICES = (f"An extra name costs Rs {EXTRA_NAME_PRICE} per name, an extra charm Rs {EXTRA_CHARM_PRICE} per charm and an "
+                f"extra pen added to the order Rs {EXTRA_PEN_PRICE} per pen; our team shares the payment details and adds the "
+                "extra once the payment is confirmed. ")
 EXTRA_CHARM_NOTE = ("Extra charms are ₹20 each. Our team will share the payment details; please send the payment "
                     "screenshot here and we'll add the extra charm after confirming it.")
 
@@ -4741,6 +4747,7 @@ BOT_TURN_SYSTEM = (
     "the name, charm or colour (a product title may contain words like 'Name & Charm'). Never quote product or screenshot prices. "
     "For questions or requests about these options, choose action=answer and explain the relevant shop policy in the reply language: "
     "Gift wrap costs Rs 30 per order. A note placed inside the gift costs Rs 20 per note. "
+    + EXTRA_PRICES +
     "For a font change, say: Sorry, but font change is currently not available. Do not promise a font change. "
     "Mention only the options the customer brought up. An ordinary order instruction is not a paid gift note. "
     "Never ask the customer for a colour. A product type ('keychain', 'doctor keychain', 'kada') or 'not applicable' "
