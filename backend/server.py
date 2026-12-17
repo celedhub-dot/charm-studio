@@ -13,6 +13,7 @@ import catalogue as cat
 import charms
 import customers
 import engraving
+import product_search
 import employees
 from label_pdf import (
     ENGRAVING_EMBED, GREEN, INK, RED, WHITE, _EMOJI_RUN, Alert, Big, PdfFailed, build_label_pdf, make_filled_pdf, truncate,
@@ -8510,6 +8511,7 @@ def register_custom_item(item: str, name_req: bool, charms: int, kind: str) -> N
 
 
 async def load_catalogue() -> None:
+    _CAT_ROWS["checked"] = 0.0  # the Products search reloads the changed listings on its next call
     rows = await db().fetch("SELECT shop, marketplace, product_id, sku, title, items, items_fixed, products_fixed "
                             "FROM catalogue_products WHERE active")
     CATALOGUE[:] = [dict(r) for r in rows]
@@ -8603,13 +8605,15 @@ async def note_new_skus(found: Dict[Tuple[str, str], str]) -> None:
 
 
 @api.get("/catalogue/new-skus")
-async def new_skus_list():
-    """SKUs seen on labels that still need their products set (a saved SKU drops off the list)."""
-    rows = await db().fetch(
+async def new_skus_list(q: str = "", marketplace: str = ""):
+    """SKUs seen on labels that still need their products set (a saved SKU drops off the list); the Products page's
+    search and marketplace filter narrow it the same way as All SKUs."""
+    rows = [dict(r) for r in await db().fetch(
         "SELECT n.marketplace, n.sku, n.title, n.seen, n.first_seen, n.last_seen FROM label_new_skus n "
         "WHERE NOT EXISTS (SELECT 1 FROM catalogue_products c WHERE lower(c.sku) = lower(n.sku) AND c.marketplace = n.marketplace "
-        "AND c.products_fixed <> '') ORDER BY n.last_seen DESC LIMIT 300")
-    return [dict(r) for r in rows]
+        "AND c.products_fixed <> '') AND ($1 = '' OR n.marketplace = $1) ORDER BY n.last_seen DESC LIMIT 300", marketplace)]
+    q = " ".join((q or "").split())[:120]
+    return product_search.search(rows, q, (await catalogue_rows())[1] | product_search.vocabulary(rows))[0] if q else rows
 
 
 class NewSkuKey(BaseModel):
@@ -8791,23 +8795,39 @@ async def upload_customer_returns(file: UploadFile = File(...)):
 
 
 @api.get("/catalogue/listings")
-async def catalogue_listings(q: str = "", limit: int = 50, offset: int = 0):
-    """Listings by SKU or title words, with what each holds (the shop's product names, when set)."""
+async def catalogue_listings(q: str = "", limit: int = 50, offset: int = 0, marketplace: str = "", shop: str = "",
+                             status: str = "", contents: str = ""):
+    """Listings holding every searched word (any order; short forms and spelling slips allowed), best match first, with
+    what each holds. Filters: marketplace, shop, status (active / inactive), contents (set / unset)."""
     q = " ".join((q or "").split())[:120]
-    rows = await db().fetch(
-        "SELECT shop, marketplace, product_id, sku, title, items, items_fixed, products_fixed, active FROM catalogue_products "
-        "WHERE ($1 = '' OR sku ILIKE $2 OR title ILIKE $2 OR products_fixed ILIKE $2) "
-        "ORDER BY (sku ILIKE $3) DESC, active DESC, updated_at DESC, sku LIMIT $4 OFFSET $5",
-        q, _like(q), q, max(1, min(limit, 200)), max(0, offset))
-    out = []
-    for r in rows:
-        d = dict(r)
-        d["reads_as"] = ", ".join(cat.items_in(cat.product_text(d)))
-        out.append(d)
-    shops = await db().fetch("SELECT DISTINCT shop, marketplace FROM catalogue_products ORDER BY 1, 2")
-    total = await db().fetchval("SELECT count(*) FROM catalogue_products WHERE ($1 = '' OR sku ILIKE $2 OR title ILIKE $2 "
-                                "OR products_fixed ILIKE $2)", q, _like(q))
-    return {"listings": out, "shops": [dict(r) for r in shops], "total": total}
+    rows, vocab = await catalogue_rows()
+    keep = lambda d: ((not marketplace or d["marketplace"] == marketplace) and (not shop or d["shop"] == shop)  # noqa: E731
+                      and (status not in ("active", "inactive") or d["active"] == (status == "active"))
+                      and (contents not in ("set", "unset") or bool(d["products_fixed"]) == (contents == "set")))
+    hits, groups = product_search.search([d for d in rows if keep(d)], q, vocab)
+    page = [{k: v for k, v in d.items() if k != "_ts"} for d in hits[max(0, offset): max(0, offset) + max(1, min(limit, 200))]]
+    shops = sorted({(d["shop"], d["marketplace"]) for d in rows})
+    return {"listings": page, "shops": [{"shop": a, "marketplace": b} for a, b in shops], "total": len(hits), "terms": groups}
+
+
+_CAT_ROWS: Dict[str, Any] = {"stamp": None, "checked": 0.0, "rows": [], "words": set()}
+
+
+async def catalogue_rows() -> Tuple[List[Dict[str, Any]], set]:
+    """Every listing (with what it reads as) and every catalogue word, kept until a listing is added or changed
+    (checked at most every 30 s; a save or catalogue upload here reloads at once)."""
+    if time.monotonic() - _CAT_ROWS["checked"] < 30 and _CAT_ROWS["rows"]:
+        return _CAT_ROWS["rows"], _CAT_ROWS["words"]
+    _CAT_ROWS["checked"] = time.monotonic()
+    stamp = tuple(await db().fetchrow("SELECT count(*), max(updated_at) FROM catalogue_products"))
+    if stamp != _CAT_ROWS["stamp"]:
+        rows = [dict(r) for r in await db().fetch(
+            "SELECT shop, marketplace, product_id, sku, title, items, items_fixed, products_fixed, active, "
+            "extract(epoch FROM updated_at) AS _ts FROM catalogue_products ORDER BY active DESC, updated_at DESC, sku")]
+        for d in rows:
+            d["reads_as"] = ", ".join(cat.items_in(cat.product_text(d)))
+        _CAT_ROWS.update(stamp=stamp, rows=rows, words=product_search.vocabulary(rows))
+    return _CAT_ROWS["rows"], _CAT_ROWS["words"]
 
 
 class ListingProduct(BaseModel):
