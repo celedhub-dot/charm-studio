@@ -29,23 +29,41 @@ DEFAULT: Dict[str, Any] = {
         "If the customer wants to edit, the bot gives the form to edit within the bot reply time, before the label is "
         "filled and downloaded.",
         "If a customer writes again after an order (in an old or new chat, or for a new order), the bot starts with the "
-        "Order ID option or the New query option.",
+        "Previous order option (the form with their last Order ID) or the New order option.",
+        "Every new chat starts with this start message and its options. The bot asks for the Order ID only, never for a "
+        "screenshot (a screenshot the customer sends is still read). After every Order ID it sends the form; names and "
+        "charms the customer already typed are filled in the form and can be changed there. The charm chart is in the form.",
+        "Other queries: the customer picks the kind of query from a list and types it; it goes to the staff.",
     ],
     "menu_on": True,
     "menu_text": "Hi! 😊 Please place your order on {platform} and share your Order ID, the name to print and the charm "
                  "number (if applicable). You can also choose an option below.",
-    "returning_text": "Welcome back! 😊 Please choose an option below.",
+    "returning_text": "Welcome back! 😊 Is this about your previous order or a new order? Please choose an option below.",
     "menu_button": "Choose an option",
     "menu": [
-        {"id": "order", "title": "Share Order ID", "reply": "Please send your Order ID. You'll find it in the {platform} app under My Orders."},
-        {"id": "edit", "title": "Edit my details", "reply": "You can change your name and charm details until your label is made. Tap Fill details below."},
-        {"id": "item", "title": "Item question", "reply": "Sure! Please type your question about the item."},
+        {"id": "order", "title": "Share Order ID", "reply": "Please tap Fill details and enter your Order ID. You'll find it in the {platform} app under My Orders."},
+        {"id": "previous", "title": "Previous order", "reply": "Here is your previous order. Tap Fill details to check or change the name and charm."},
+        {"id": "new", "title": "New order", "reply": "Please tap Fill details and enter your new Order ID. You'll find it in the {platform} app under My Orders."},
         {"id": "bulk", "title": "Bulk order", "reply": "Please share the item, the quantity and the names you need. Our team will reply soon."},
         {"id": "delivery", "title": "Delivery time", "reply": "You can track your parcel in the {platform} app: open My Orders and tap your order."},
-        {"id": "query", "title": "New query", "reply": "Sure! Please type your question."},
+        {"id": "other", "title": "Other queries", "reply": "Please choose what your query is about."},
     ],
+    "ask_order_id": "Please share your Order ID. You'll find it in the {platform} app under My Orders.",
+    "queries": [
+        {"id": "item", "title": "Item question"},
+        {"id": "missing", "title": "Missing item"},
+        {"id": "damaged", "title": "Damaged or wrong item"},
+        {"id": "return", "title": "Return or refund"},
+        {"id": "price", "title": "Price or offer"},
+        {"id": "design", "title": "Design help"},
+        {"id": "other", "title": "Something else"},
+    ],
+    "query_button": "Choose a query",
+    "query_ask": "Please type your query. Our team will reply here soon.",
+    "query_done": "Thank you! We've shared your query with our team. Someone will reply here soon.",
     "form_on": True,
     "form_text": "Thank you! Please tap Fill details to choose a single item or a combo and fill the name and charm.",
+    "form_saved_text": "Your details are saved. Tap Fill details to check them or make a change.",
     "saved_text": "Your customisation details are saved. They will be checked with your order and the name will be printed on your product.",
     "categories": [
         {"title": "Wallet", "description": "Purse, mens wallet", "items": "MK Wallet, Imported Wallet, Premium Wallet, Grain Wallet, Texture Wallet, Changer Wallet, Leher Wallet, Hornbull Wallet", "names": 1, "charms": 1, "extras": "paid", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
@@ -66,7 +84,7 @@ DEFAULT: Dict[str, Any] = {
     "instructions": "",
 }
 
-FIXED_MENU = ("order", "edit")  # menu options with their own action (ask for the Order ID / send the edit form)
+FIXED_MENU = ("order", "previous", "new", "other")  # options with their own action (the form / the query list)
 
 
 def _text(v: Any, limit: int) -> str:
@@ -85,11 +103,29 @@ def clean(rule: Dict[str, Any]) -> Dict[str, Any]:
     if isinstance(rule.get("rule_text"), list):
         out["rule_text"] = [t for t in (_text(x, 2000) for x in rule["rule_text"][:30]) if t]
     for key, limit in (("menu_text", 1000), ("returning_text", 1000), ("form_text", 1000), ("saved_text", 1000),
+                       ("form_saved_text", 1000), ("ask_order_id", 1000), ("query_ask", 1000), ("query_done", 1000),
                        ("instructions", 6000)):
         if key in rule:
             out[key] = _text(rule[key], limit)
-    if "menu_button" in rule:
-        out["menu_button"] = _one_line(rule["menu_button"], 20) or DEFAULT["menu_button"]
+    for key in ("menu_button", "query_button"):
+        if key in rule:
+            out[key] = _one_line(rule[key], 20) or DEFAULT[key]
+    if isinstance(rule.get("queries"), list):
+        queries, seen = [], set()
+        for i, row in enumerate(rule["queries"]):
+            title = _one_line(row.get("title") if isinstance(row, dict) else row, 24)
+            if not title:
+                continue
+            if title.casefold() in {q["title"].casefold() for q in queries}:
+                raise ValueError(f"Two queries are called '{title}'.")
+            qid = re.sub(r"[^a-z0-9_]", "", str((row.get("id") if isinstance(row, dict) else "") or "").lower())[:30] or f"q{i + 1}"
+            while qid in seen:
+                qid += "x"
+            seen.add(qid)
+            queries.append({"id": qid, "title": title})
+        if len(queries) > 10:
+            raise ValueError("WhatsApp shows at most 10 query options.")
+        out["queries"] = queries
     for key in ("menu_on", "form_on"):
         if key in rule:
             out[key] = bool(rule[key])
@@ -140,21 +176,26 @@ def clean(rule: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def menu_rows(rule: Dict[str, Any], editable: bool, returning: bool) -> List[Dict[str, str]]:
-    """The start menu: 'Edit my details' only while the saved order can still change; 'New query' for returning customers."""
+    """The start menu. New customers: Share Order ID. Returning customers: Previous order and New order instead.
+    (editable is kept for callers; Previous order handles an order whose label is already made.)"""
     rows = []
     for row in rule.get("menu") or []:
-        if row["id"] == "edit" and not editable:
+        if row["id"] == "order" and returning:
             continue
-        if row["id"] == "query" and not returning:
+        if row["id"] in ("previous", "new", "edit", "query") and not returning:
             continue
         rows.append(row)
     return rows[:10]
+
+
+QUERY_REASON = {"missing": "order_problem", "damaged": "complaint", "return": "cancellation_refund"}
 
 
 def ai_text(rule: Dict[str, Any]) -> str:
     """What the bot's AI is told from the BOT Rule (the app itself sends the menu and the form)."""
     lines = ["Shop's BOT Rule (the app sends the start menu and the order form itself; use this for your replies):"]
     lines += [f"- {t}" for t in rule.get("rule_text") or []]
+    lines.append("- Never ask the customer for a screenshot; ask for the Order ID (a screenshot they send is still read).")
     for c in rule.get("categories") or []:
         lines.append(f"- {c['title']}: {c['names']} name, {c['charms']} charm included. {EXTRAS.get(c['extras'], '')}. "
                      f"{c.get('remarks') or ''}".strip())

@@ -5,6 +5,7 @@ from a dropdown, which shows the name and charm boxes that item takes. Its answe
 details. Static Flow JSON (no endpoint): every screen passes all answers on to the next one.
 """
 import json
+import re
 from typing import Any, Dict, List, Tuple
 
 FLOW_NAME = "Order details"
@@ -85,7 +86,7 @@ def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
 NO_ITEM = "no_item"  # the 4th item's "No 4th item" choice (a combo of 3)
 
 
-def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = False) -> List[Dict[str, Any]]:
+def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = False, chart: str = "") -> List[Dict[str, Any]]:
     """The category dropdown, then every box; picking a category shows only the boxes it takes (update_data)."""
     k = lambda f: _key(slot, f)  # noqa: E731
     vis = lambda b: "${data.show_" + b + "}"  # noqa: E731
@@ -93,6 +94,7 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = F
     def box(b: str, label: str, helper: str = "") -> Dict[str, Any]:
         out = _text_input(k(b), label, False, helper)
         out["visible"] = vis(b)
+        out["init-value"] = "${data." + k(b) + "}"  # what the customer already typed in the chat, to check or change
         return out
 
     options = []
@@ -112,6 +114,8 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = F
         box("name_two", "2nd name", "Optional"),
         box("name_three", "3rd name", "Optional"),
         box("back", "Back side name", "Optional, free"),
+        *([{"type": "Image", "src": chart, "width": 455, "height": 512, "scale-type": "contain",
+            "alt-text": "Charm chart", "visible": vis("charm")}] if chart else []),
         box("charm", "Charm number", "Number from the charm chart"),
         box("charm_two", "2nd charm", "Optional"),
         box("charm_three", "3rd charm", "Optional"),
@@ -130,9 +134,9 @@ def item_screen_id(n: int, of: int) -> str:
     return f"ITEM_{WORDS[n - 1]}_OF_{WORDS[of - 1]}"
 
 
-def _item_screen(n: int, of: int, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _item_screen(n: int, of: int, categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, Any]:
     slot = SLOTS[n - 1]
-    fields = _item_fields(slot, categories, optional=(n == 4))
+    fields = _item_fields(slot, categories, optional=(n == 4), chart=chart)
     own = {f["name"]: "${form." + f["name"] + "}" for f in fields if "name" in f}
     if n == of:
         action = {"name": "complete", "payload": _payload(own)}
@@ -152,21 +156,21 @@ def _item_screen(n: int, of: int, categories: List[Dict[str, Any]]) -> Dict[str,
     return screen
 
 
-def flow_json(categories: List[Dict[str, Any]]) -> Dict[str, Any]:
-    blank = {k: "" for k in ALL_KEYS}
+def flow_json(categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, Any]:
+    """chart: the charm chart picture (base64 JPEG), shown above the charm boxes."""
     # few routes out of this screen (Meta's limit): a set of 3 uses the 4-item screens with "No 4th item"
     choices = [("single", "Single item", "One product", 1), ("combo2", "Combo of 2", "2 items in a set", 2),
                ("combo4", "Combo of 3 or 4", "3 or 4 items in a set", 4)]
     screens: List[Dict[str, Any]] = [
         {"id": "ORDER", "title": "Order details",
-         "data": _data_decl(["order_id"]),
+         "data": _data_decl(ALL_KEYS),  # the Order ID and anything already typed in the chat (prefill)
          "layout": {"type": "SingleColumnLayout", "children": [
              {"type": "TextBody", "text": "Check your Order ID from Meesho, Flipkart or Amazon."},
              {"type": "TextInput", "name": "order_id", "label": "Order ID", "input-type": "text", "required": True,
               "init-value": "${data.order_id}"},
              {"type": "Footer", "label": "Continue", "on-click-action": {
                  "name": "navigate", "next": {"type": "screen", "name": "MODE"},
-                 "payload": {**blank, "order_id": "${form.order_id}"}}}]}},
+                 "payload": _payload({"order_id": "${form.order_id}"})}}]}},
         {"id": "MODE", "title": "What did you order?",
          "data": _data_decl(ALL_KEYS),
          "layout": {"type": "SingleColumnLayout", "children": [
@@ -177,12 +181,27 @@ def flow_json(categories: List[Dict[str, Any]]) -> Dict[str, Any]:
                  for cid, title, desc, of in choices]}]}},
     ]
     for of in (1, 2, 4):
-        screens += [_item_screen(n, of, categories) for n in range(1, of + 1)]
+        screens += [_item_screen(n, of, categories, chart) for n in range(1, of + 1)]
     return {"version": FLOW_VERSION, "screens": screens}
 
 
-def flow_text(categories: List[Dict[str, Any]]) -> str:
-    return json.dumps(flow_json(categories), ensure_ascii=False, separators=(",", ":"))
+def flow_text(categories: List[Dict[str, Any]], chart: str = "") -> str:
+    return json.dumps(flow_json(categories, chart), ensure_ascii=False, separators=(",", ":"))
+
+
+def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str, str]:
+    """The form's starting data from what the chat already has: 'Pen: Asha | Diary: Asha' and '31' (or '31, 12')
+    fill item 1, 2, ... in order. Every key is sent (Meta wants all the data the first screen declares)."""
+    data = {k: "" for k in ALL_KEYS}
+    data["order_id"] = (order_id or "")[:60]
+    names = [p.split(":", 1)[-1].strip() for p in (product_name or "").split(" | ") if p.split(":", 1)[-1].strip()]
+    charms = [c.strip() for c in re.split(r"\s*[,|]\s*", charm or "") if c.strip()]
+    for i, slot in enumerate(SLOTS):
+        if i < len(names):
+            data[_key(slot, "name")] = names[i][:80]
+        if i < len(charms):
+            data[_key(slot, "charm")] = charms[i][:20]
+    return data
 
 
 def _clean(v: Any) -> str:

@@ -466,6 +466,9 @@ employee_permissions = ContextVar("employee_permissions", default=None)
 current_user = ContextVar("current_user", default="owner")
 chat_platform = ContextVar("chat_platform", default="")  # "Meesho" / "Flipkart" for the number the bot is answering on
 chat_catalogue_shop = ContextVar("chat_catalogue_shop", default="")
+# Rule (BOT Rule sheet): the number has a live order form, so the chat follows the BOT Rule (start menu for every new
+# chat, the Order ID only (no screenshot request or example picture), the form after every Order ID)
+chat_rule_mode = ContextVar("chat_rule_mode", default=False)
 
 
 def platform_of(label: str) -> str:
@@ -2997,6 +3000,8 @@ SKIP_WORDS = {"none", "no", "skip", "-", "nil", "na", "n/a"}
 def bot_text(key: str) -> str:
     """A bot message from Settings (falls back to the default wording)."""
     text = (SETTINGS.get("bot") or {}).get(key) or DEFAULT_SETTINGS["bot"][key]
+    if key == "ask_order_id" and chat_rule_mode.get() and BOT_RULE.get("ask_order_id"):
+        text = BOT_RULE["ask_order_id"]  # Rule (BOT Rule sheet): the Order ID only, never a screenshot request
     return text.replace("{platform}", chat_platform.get() or "Meesho or Flipkart")
 
 
@@ -3038,7 +3043,7 @@ def missing_questions(fields: Dict[str, str]) -> str:
             # While the Order ID is missing, the first question already asks for the order screenshot (it shows the product).
             if not step_filled(fields, "order_id"):
                 continue
-            lines.append(screenshot_again() if not fields.get("_shot_asked") else PRODUCT_QUESTION)
+            lines.append(screenshot_again() if not fields.get("_shot_asked") and not chat_rule_mode.get() else PRODUCT_QUESTION)
         elif key == "charm" and fields.get("_charm_out"):
             lines.append(charm_out_note([int(n) for n in fields["_charm_out"].split(",")],
                                         [n for n in (fields.get("_charm_out_for") or "").split(" | ") if n]))
@@ -4454,15 +4459,17 @@ async def prompt_for_details(cfg, customer, fields, step, language="", answer=""
     # the Order ID example picture: only while the Order ID is missing, and at most once per customer
     shown_before = fields.get("_guide_sent") or await db().fetchval(
         "SELECT guide_sent_at IS NOT NULL FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", cfg["logical_id"], customer)
-    if not step_filled(fields, "order_id") and not shown_before and await send_order_guide(cfg, customer, question):
+    if not step_filled(fields, "order_id") and not shown_before and not chat_rule_mode.get() \
+            and await send_order_guide(cfg, customer, question):
         fields["_guide_sent"] = "yes"
         await db().execute(UPSERT_CONV_SQL, cfg["logical_id"], customer, step, fields)
         return
     # Rule (BOT Rule sheet): once the Order ID is in, the order form (Single / Combo, item, name and charm), once
-    if step_filled(fields, "order_id") and not step_filled(fields, "product_name") and not fields.get("_form_sent") \
-            and order_form_id(cfg) and await send_order_form(
-                cfg, customer, await localize_reply(BOT_RULE.get("form_text") or question, language), fields.get("order_id", "")):
-        fields["_form_sent"] = "yes"
+    if step_filled(fields, "order_id") and fields.get("_form_sent") != fields.get("order_id") and order_form_id(cfg) \
+            and not await form_sent_for(cfg["logical_id"], customer, fields.get("order_id", "")) and await send_order_form(
+                cfg, customer, await localize_reply(BOT_RULE.get("form_text") or question, language), fields.get("order_id", ""),
+                fields.get("product_name", ""), fields.get("charm", "")):
+        fields["_form_sent"] = fields.get("order_id", "")
         await db().execute(UPSERT_CONV_SQL, cfg["logical_id"], customer, step, fields)
         return
     # the charm chart: with the charm question (products that take a charm), once per customer
@@ -4816,7 +4823,7 @@ async def sync_order_forms() -> None:
     state = await db().fetchval("SELECT value FROM app_settings WHERE key='order_form'") or {}
     state = dict(state) if isinstance(state, dict) else {}
     numbers = dict(state.get("numbers") or {})
-    text = order_form.flow_text(BOT_RULE["categories"])
+    text = order_form.flow_text(BOT_RULE["categories"], charm_chart_b64())
     version = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
     by_waba: Dict[str, Dict[str, Any]] = {}
     for cfg in WA_ALL:
@@ -4868,8 +4875,31 @@ def order_form_id(cfg: Dict[str, Any]) -> str:
     return (ORDER_FORMS.get(cfg.get("logical_id", "")) or {}).get("live_id", "")
 
 
-async def send_order_form(cfg: Dict[str, Any], to: str, question: str, order_id: str) -> bool:
-    """The order form with the bot's question as its text and the Order ID already filled in."""
+FORM_MARK = "\U0001F4CB Order form sent (Fill details)"
+NEW_CHAT_HOURS = 12  # Rule (BOT Rule sheet): no message in the chat for this long: the next one starts a new chat
+
+
+def charm_chart_b64() -> str:
+    """The charm chart picture for the form (shown above the charm boxes)."""
+    try:
+        return base64.b64encode(CHARM_CHART.read_bytes()).decode("ascii") if CHARM_CHART.is_file() else ""
+    except OSError:
+        return ""
+
+
+async def form_sent_for(biz: str, customer: str, order_id: str) -> bool:
+    """Rule (BOT Rule sheet): the form goes once per order (Chats shows each one with its Order ID)."""
+    if not order_id:
+        return False
+    return bool(await db().fetchval(
+        "SELECT 1 FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' AND status<>'failed' "
+        "AND position($3 in body) > 0 AND position($4 in body) > 0 LIMIT 1", biz, customer, FORM_MARK, order_id))
+
+
+async def send_order_form(cfg: Dict[str, Any], to: str, question: str, order_id: str, product_name: str = "",
+                          charm: str = "") -> bool:
+    """The order form with the bot's question as its text, the Order ID and anything already typed filled in
+    (the customer checks or changes it in the form). Chats shows the message with a mark that the form went."""
     flow_id = order_form_id(cfg)
     if not flow_id:
         return False
@@ -4878,8 +4908,9 @@ async def send_order_form(cfg: Dict[str, Any], to: str, question: str, order_id:
                             "action": {"name": "flow", "parameters": {
                                 "flow_message_version": "3", "flow_token": "order-form", "flow_id": flow_id,
                                 "flow_cta": "Fill details", "flow_action": "navigate",
-                                "flow_action_payload": {"screen": "ORDER", "data": {"order_id": (order_id or "")[:60]}}}}}}
-    resp = await send_payload(cfg, to, body, kind="text", text=question, source="bot")
+                                "flow_action_payload": {"screen": "ORDER", "data": order_form.prefill(order_id, product_name, charm)}}}}}
+    mark = FORM_MARK + (f" \u00b7 Order ID {order_id}" if order_id else "")
+    resp = await send_payload(cfg, to, body, kind="text", text=f"{question}\n\n{mark}", source="bot")
     return resp.status_code < 300
 
 
@@ -4895,23 +4926,35 @@ async def editable_order(biz: str, customer: str) -> Optional[asyncpg.Record]:
         "WHERE l.order_id = o.order_id OR l.order_key = o.order_id) ORDER BY created_at DESC LIMIT 1", biz, customer)
 
 
+async def send_list(cfg: Dict[str, Any], customer: str, text: str, button: str, rows: List[Dict[str, str]],
+                    prefix: str) -> bool:
+    body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": customer, "type": "interactive",
+            "interactive": {"type": "list", "body": {"text": text[:1000]}, "action": {
+                "button": (button or "Choose an option")[:20],
+                "sections": [{"title": "Options", "rows": [{"id": f"{prefix}_{r['id']}", "title": r["title"]} for r in rows[:10]]}]}}}
+    resp = await send_payload(cfg, customer, body, kind="text", text=text, source="bot")
+    return resp.status_code < 300
+
+
 async def send_start_menu(cfg: Dict[str, Any], customer: str, language: str, returning: bool) -> bool:
-    """Rule (BOT Rule sheet): the start message with its options (Share Order ID, item question, bulk order, delivery
-    time; Edit my details while the saved order can change; New query for returning customers)."""
+    """Rule (BOT Rule sheet): the start message with its options. New customers: Share Order ID; returning customers:
+    Previous order / New order; then Bulk order, Delivery time, Other queries."""
     if not BOT_RULE.get("menu_on") or cfg.get("provider", "meta") != "meta":
         return False
-    editable = bool(await editable_order(cfg["logical_id"], customer)) if returning else False
-    rows = bot_rule.menu_rows(BOT_RULE, editable and bool(order_form_id(cfg)), returning)
+    rows = bot_rule.menu_rows(BOT_RULE, True, returning)
     if not rows:
         return False
     text = rule_text(BOT_RULE["returning_text"] if returning else BOT_RULE["menu_text"])
     text = await localize_reply(text, language)
-    body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": customer, "type": "interactive",
-            "interactive": {"type": "list", "body": {"text": text[:1000]}, "action": {
-                "button": BOT_RULE.get("menu_button") or "Choose an option",
-                "sections": [{"title": "Options", "rows": [{"id": f"menu_{r['id']}", "title": r["title"]} for r in rows]}]}}}
-    resp = await send_payload(cfg, customer, body, kind="text", text=text, source="bot")
-    return resp.status_code < 300
+    return await send_list(cfg, customer, text, BOT_RULE.get("menu_button") or "Choose an option", rows, "menu")
+
+
+async def send_query_list(cfg: Dict[str, Any], customer: str, text: str) -> bool:
+    """Rule (BOT Rule sheet): Other queries: the kinds of query to choose from."""
+    rows = BOT_RULE.get("queries") or []
+    if not rows or cfg.get("provider", "meta") != "meta":
+        return False
+    return await send_list(cfg, customer, text, BOT_RULE.get("query_button") or "Choose a query", rows, "query")
 
 
 def menu_choice(text: str) -> Optional[Dict[str, str]]:
@@ -4919,17 +4962,70 @@ def menu_choice(text: str) -> Optional[Dict[str, str]]:
     return next((r for r in BOT_RULE.get("menu") or [] if r["title"].casefold() == t), None) if t else None
 
 
+def query_choice(text: str) -> Optional[Dict[str, str]]:
+    t = " ".join((text or "").split()).casefold()
+    return next((r for r in BOT_RULE.get("queries") or [] if r["title"].casefold() == t), None) if t else None
+
+
+async def set_conv_flag(biz: str, customer: str, key: str, value: str) -> None:
+    conv = await db().fetchrow("SELECT step, fields FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2",
+                               biz, customer)
+    fields = dict((conv["fields"] or {}) if conv else {})
+    if value:
+        fields[key] = value
+    else:
+        fields.pop(key, None)
+    if fields:
+        await db().execute(UPSERT_CONV_SQL, biz, customer, conv["step"] if conv else 0, fields)
+    elif conv:
+        await db().execute("DELETE FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2", biz, customer)
+
+
 async def answer_menu(cfg: Dict[str, Any], customer: str, choice: Dict[str, str], language: str) -> None:
+    biz = cfg["logical_id"]
     reply = await localize_reply(rule_text(choice.get("reply") or ""), language)
-    if choice["id"] == "edit":
-        order = await editable_order(cfg["logical_id"], customer)
-        if order and await send_order_form(cfg, customer, reply or "Edit your details", order["order_id"]):
+    if choice["id"] in ("previous", "edit"):
+        # Rule: the form with the previous order filled in, to check or change it while its label isn't made
+        order = await editable_order(biz, customer)
+        if order:
+            row = await db().fetchrow("SELECT product_name, charm FROM orders WHERE channel=$1 AND customer_phone=$2 "
+                                      "AND order_id=$3 ORDER BY created_at DESC LIMIT 1", biz, customer, order["order_id"])
+            if await send_order_form(cfg, customer, reply or "Check your details", order["order_id"],
+                                     (row or {}).get("product_name") or "", (row or {}).get("charm") or ""):
+                return
+        elif await db().fetchval("SELECT 1 FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' "
+                                 "LIMIT 1", biz, customer):
+            text = await localize_reply("Your order is already being made, so the name and charm can't be changed now. "
+                                        "For anything else, please choose your query below.", language)
+            if await send_query_list(cfg, customer, text):
+                return
+            reply = text
+        else:
+            choice = {**choice, "id": "new"}
+            reply = await localize_reply(rule_text(BOT_RULE.get("ask_order_id") or ""), language)
+    if choice["id"] in ("order", "new"):  # Rule: the form opens on the Order ID
+        if await send_order_form(cfg, customer, reply or "Please enter your Order ID", ""):
             return
-        if not order:
-            reply = await localize_reply("Your order is already being made, so the details can't be changed now. "
-                                         "Please type your question and our team will help.", language)
+    if choice["id"] == "other" and await send_query_list(cfg, customer, reply or "Please choose your query."):
+        return
     if reply:
         await send_wa(cfg, customer, reply)
+
+
+async def answer_query_choice(cfg: Dict[str, Any], customer: str, choice: Dict[str, str], language: str) -> None:
+    """Rule (BOT Rule sheet): a query kind picked: ask the customer to type it; the next message goes to staff."""
+    await set_conv_flag(cfg["logical_id"], customer, "_query", choice["id"] + "|" + choice["title"])
+    await send_wa(cfg, customer, await localize_reply(BOT_RULE.get("query_ask") or "Please type your query.", language))
+
+
+async def take_query(cfg: Dict[str, Any], customer: str, text: str, query: str, language: str) -> None:
+    qid, _, title = query.partition("|")
+    biz = cfg["logical_id"]
+    order_id = await db().fetchval("SELECT order_id FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' "
+                                   "ORDER BY created_at DESC LIMIT 1", biz, customer) or ""
+    await set_conv_flag(biz, customer, "_query", "")
+    await flag_staff_inquiry(biz, customer, bot_rule.QUERY_REASON.get(qid, "human_request"), f"{title}: {text}"[:1600], order_id)
+    await send_wa(cfg, customer, await localize_reply(BOT_RULE.get("query_done") or "Thank you! Our team will reply soon.", language))
 
 
 async def send_wa(cfg: Dict[str, Any], to: str, text: str, source: str = "bot") -> httpx.Response:
@@ -5754,6 +5850,7 @@ async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> b
 async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     biz = cfg["logical_id"]
     chat_platform.set(platform_of(biz))
+    chat_rule_mode.set(bool(BOT_RULE.get("menu_on") and order_form_id(cfg)))
     shop = biz.casefold()
     chat_catalogue_shop.set(next((name for name in ("celed hub", "meestuffs") if shop.startswith(name)), ""))
     if await bot_stays_out(customer):
@@ -5813,6 +5910,22 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     if choice:  # Rule (BOT Rule sheet): an option picked from the start menu
         await answer_menu(cfg, customer, choice, language)
         return
+    picked = query_choice(cleaned)
+    if picked:  # Rule (BOT Rule sheet): a kind of query picked from Other queries
+        await answer_query_choice(cfg, customer, picked, language)
+        return
+    if conv and (conv["fields"] or {}).get("_query") and cleaned and not detect_ids(cleaned):
+        await take_query(cfg, customer, cleaned, conv["fields"]["_query"], language)  # the typed query goes to staff
+        return
+    if chat_rule_mode.get() and not collecting and not photo_only and not detect_ids(cleaned) \
+            and not GREETING_RE.fullmatch(cleaned) and cleaned \
+            and (not last_outbound or last_outbound["created_at"] < now_utc() - timedelta(hours=NEW_CHAT_HOURS)):
+        # Rule (BOT Rule sheet): every new chat starts with the start message and its options, whatever the first
+        # message is (what the customer wrote stays in the chat and is read once they share the Order ID)
+        returning = bool(await db().fetchval(
+            "SELECT 1 FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' LIMIT 1", biz, customer))
+        if await send_start_menu(cfg, customer, language, returning):
+            return
     if GREETING_RE.fullmatch(cleaned) and re.search(r"[^\W\d_]|👋", cleaned) and not collecting:
         # Rule: a message that is only "Hi" / "Hello" gets the greeting reply for this number: place the order on
         # Meesho / Flipkart and share the Order ID, name and charm (Settings > Shop & bot), with the start menu
@@ -6241,6 +6354,13 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         if answer:
             summary = answer + "\n\n" + summary
         await send_wa(cfg, customer, summary)  # never the example picture with the saved summary
+        # Rule (BOT Rule sheet): the form after every Order ID, with the saved details filled in to check or change
+        # (not when the details just came from the form)
+        if order_form_id(cfg) and not any(line.strip() == "Order form" for line in text.splitlines()) \
+                and not await form_sent_for(biz, customer, order["order_id"]):
+            await send_order_form(cfg, customer, await localize_reply(BOT_RULE.get("form_saved_text") or "", language)
+                                  or "Tap Fill details to check your details.", order["order_id"],
+                                  order["product_name"] or "", order["charm"] or "")
         return
 
     if s_code and not fields.get("order_id"):

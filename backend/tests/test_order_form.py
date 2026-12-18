@@ -218,10 +218,16 @@ check("pen" in cat.NO_EXTRA and "wallet" not in cat.NO_EXTRA and server.free_cha
       and server.free_charms("passport cover", True) == 3 and server.free_charms("passport cover", False) == 2,
       "back to the sheet: pens no extras, wallet 1 charm, passport 2 (3 with a caption)")
 rows = B.menu_rows(server.BOT_RULE, editable=False, returning=False)
-check([x["title"] for x in rows] == ["Share Order ID", "Item question", "Bulk order", "Delivery time"], "new customer's menu", rows)
+check([x["title"] for x in rows] == ["Share Order ID", "Bulk order", "Delivery time", "Other queries"], "new customer's menu", rows)
 rows = B.menu_rows(server.BOT_RULE, editable=True, returning=True)
-check([x["title"] for x in rows] == ["Share Order ID", "Edit my details", "Item question", "Bulk order", "Delivery time", "New query"],
-      "returning customer: edit (while the label isn't made) and New query", rows)
+check([x["title"] for x in rows] == ["Previous order", "New order", "Bulk order", "Delivery time", "Other queries"],
+      "returning customer: Previous order or New order", rows)
+check(F.prefill("1", "Pen: Asha | Diary: Ravi", "31")["b_name"] == "Ravi" and F.prefill("1", "", "")["a_name"] == ""
+      and set(F.prefill("1")) == set(F.ALL_KEYS), "typed names and charms fill the form, item by item")
+chart_flow = F.flow_json(CATS, "QUJD")
+img = [c for c in {x["id"]: x for x in chart_flow["screens"]}["ITEM_ONE_OF_ONE"]["layout"]["children"] if c["type"] == "Image"]
+check(img and img[0]["src"] == "QUJD" and img[0]["visible"] == "${data.show_charm}", "the charm chart shows with the charm boxes")
+check(len(F.flow_text(CATS, server.charm_chart_b64())) < 1_000_000, "with the real chart the form stays small")
 check(server.menu_choice("delivery TIME")["id"] == "delivery" and server.menu_choice("my order id is 5") is None,
       "a picked option is recognised; ordinary messages are not")
 
@@ -299,7 +305,7 @@ server.send_payload = fake_send_payload
 ok = asyncio.run(server.send_order_form(cfg, "910000000001", "Please share the name and charm.", "123456789012"))
 p = sent[0]["interactive"]
 check(ok and p["type"] == "flow" and p["action"]["parameters"]["flow_id"] == "1111"
-      and p["action"]["parameters"]["flow_action_payload"] == {"screen": "ORDER", "data": {"order_id": "123456789012"}}
+      and p["action"]["parameters"]["flow_action_payload"] == {"screen": "ORDER", "data": F.prefill("123456789012")}
       and p["body"]["text"] == "Please share the name and charm.", "the form message carries the question and the Order ID")
 
 
@@ -310,8 +316,8 @@ class FakeDB:
     async def fetchrow(self, *a):
         return None
 
-    async def fetchval(self, *a):
-        return True
+    async def fetchval(self, sql, *a):
+        return None if "position(" in sql else True  # no form sent for this order yet; the rest: already done
 
     async def execute(self, sql, *a):
         self.saved.append(a)
@@ -335,7 +341,7 @@ server.send_wa, server.localize_reply = fake_send_wa, same
 sent.clear()
 fields = {"order_id": "123456789012"}
 asyncio.run(server.prompt_for_details(cfg, "910000000001", fields, 1))
-check(len(sent) == 1 and fields.get("_form_sent") == "yes" and not texts, "after the Order ID: the form, not a typed question")
+check(len(sent) == 1 and fields.get("_form_sent") == "123456789012" and not texts, "after the Order ID: the form, not a typed question")
 asyncio.run(server.prompt_for_details(cfg, "910000000001", fields, 1))
 check(len(sent) == 1 and texts, "never twice: then the bot asks in words")
 sent.clear()

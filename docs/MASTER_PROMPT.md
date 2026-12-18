@@ -43,4 +43,12 @@ Owner's decisions with this rule (18 Dec 2026):
 - A Caption passport cover takes 3 names and 3 charms free.
 - The customer's choice in the form only helps collect details: at label time the SKU still decides the items (the rule above). When they differ, the label gets the red "ask customer" note as before.
 - Meta charges no fee for the form itself; it is a normal bot message (service message: 1,000 free a month per number, then Rs 0.115 each for India, as of Dec 2026).
+Owner's decisions to follow the BOT Rule only (18 Dec 2026, apply on numbers where the form is live):
+- Every new chat (no message for 12 hours) starts with the BOT Rule start message and its options, whatever the first message is. New customers: Share Order ID, Bulk order, Delivery time, Other queries. Customers who ordered before: Previous order, New order, Bulk order, Delivery time, Other queries.
+- The bot asks for the Order ID only: no screenshot request and no example picture. A screenshot the customer sends is still read.
+- The form goes after every Order ID (once per order), with the Order ID and any name and charm already typed filled in; the customer checks or changes them in the form. If all details were typed, they are saved first and the form follows to check them.
+- The charm chart picture is inside the form, above the charm boxes.
+- Previous order opens the form with the last order filled in while its label isn't made; after that the customer gets the query list. New order and Share Order ID open the form on a blank Order ID.
+- Other queries: the customer picks the kind (item question, missing item, damaged or wrong item, return or refund, price or offer, design help, something else), types the query, and it goes to the staff as a Needs-staff chat.
+- Chats shows each form message with "📋 Order form sent (Fill details)" and its Order ID.
 

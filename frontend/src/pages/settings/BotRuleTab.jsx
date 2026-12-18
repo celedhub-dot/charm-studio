@@ -221,7 +221,7 @@ export default function BotRuleTab() {
 
       <SettingsCard
         title="Start menu"
-        description="Sent when a customer says Hi. {platform} becomes Meesho or Flipkart. 'Edit my details' shows only while the order's label isn't made yet; 'New query' only for customers who ordered before."
+        description="Every new chat starts with this (when the order form is live). {platform} becomes Meesho or Flipkart. New customers see 'Share Order ID'; customers who ordered before see 'Previous order' and 'New order' instead. Share Order ID, Previous order and New order open the form; Other queries opens the query list below."
         testId="bot-rule-menu"
         footer={saveBar}
       >
@@ -268,6 +268,41 @@ export default function BotRuleTab() {
           <div className="space-y-1.5">
             <Label>After the details are saved</Label>
             <Textarea rows={2} value={rule.saved_text} onChange={(e) => set({ saved_text: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>With the form after typed details are saved (to check or change)</Label>
+            <Textarea rows={2} value={rule.form_saved_text || ""} onChange={(e) => set({ form_saved_text: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Order ID question (no screenshot request)</Label>
+            <Textarea rows={2} value={rule.ask_order_id || ""} onChange={(e) => set({ ask_order_id: e.target.value })} />
+          </div>
+        </div>
+      </SettingsCard>
+
+      <SettingsCard
+        title="Other queries"
+        description="The kinds of query a customer picks after 'Other queries'. They then type it, and it goes to the staff (Chats > Needs staff)."
+        testId="bot-rule-queries"
+        footer={saveBar}
+      >
+        <div className="space-y-3">
+          {(rule.queries || []).map((q, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <Input value={q.title} maxLength={24} aria-label="Query kind" onChange={(e) => setList("queries", i, { title: e.target.value })} />
+              <RowTools i={i} count={rule.queries.length} label={q.title || "query"} onMove={(a, b) => set({ queries: move(rule.queries, a, b) })} onRemove={(a) => set({ queries: rule.queries.filter((_, k) => k !== a) })} />
+            </div>
+          ))}
+          <Button type="button" variant="outline" size="sm" disabled={(rule.queries || []).length >= 10} onClick={() => set({ queries: [...(rule.queries || []), { id: "", title: "" }] })}>
+            <Plus size={14} /> Add a query kind
+          </Button>
+          <div className="space-y-1.5">
+            <Label>After a kind is picked</Label>
+            <Textarea rows={2} value={rule.query_ask || ""} onChange={(e) => set({ query_ask: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>After the query is typed</Label>
+            <Textarea rows={2} value={rule.query_done || ""} onChange={(e) => set({ query_done: e.target.value })} />
           </div>
         </div>
       </SettingsCard>

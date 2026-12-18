@@ -78,7 +78,7 @@ try:
         got = c.get("/api/settings/bot-rule", headers=H).json()
         check([x["title"] for x in got["rule"]["categories"]][:3] == ["Wallet", "Passport cover", "Pen"] and len(got["rule"]["categories"]) == 14,
               "the sheet's 14 categories, in its order")
-        check(len(got["rule"]["rule_text"]) == 5 and "Delivery time" in [m["title"] for m in got["rule"]["menu"]],
+        check(len(got["rule"]["rule_text"]) == 7 and "Delivery time" in [m["title"] for m in got["rule"]["menu"]],
               "the rule text and the start menu are there")
         check(set(got["extras"]) == {"paid", "none", "sides", "caption"} and "numbers" in got["form"], "extras choices and the form's state")
         rule = got["rule"]
@@ -99,11 +99,14 @@ try:
 
         print("Hi gets the start menu; a picked option gets its reply")
         server.chat_platform.set("Meesho")
+
+        def titles_of(m):
+            return [r["title"] for r in m["interactive"]["action"]["sections"][0]["rows"]]
+
         c.portal.call(server.handle_bot_message, CFG, "919000000777", "Hi")
         menu = sent[-1].get("interactive") or {}
-        titles = [r["title"] for r in menu.get("action", {}).get("sections", [{}])[0].get("rows", [])]
-        check(menu.get("type") == "list" and titles == ["Share Order ID", "Item question", "Bulk order", "Delivery time", "Gift wrap"],
-              "a new customer's menu (no edit, no New query)", sent[-1])
+        check(menu.get("type") == "list" and titles_of(sent[-1]) == ["Share Order ID", "Bulk order", "Delivery time", "Other queries", "Gift wrap"],
+              "a new customer's menu", sent[-1])
         check("Meesho" in menu["body"]["text"] and "{platform}" not in menu["body"]["text"], "the number's marketplace is named", menu["body"])
         n = len(sent)
         c.portal.call(server.handle_bot_message, CFG, "919000000777", "Hi")
@@ -113,29 +116,65 @@ try:
         c.portal.call(server.handle_bot_message, CFG, "919000000777", "Gift wrap")
         check(sent[-1]["text"]["body"] == "Gift wrap is Rs 30.", "a new option's own reply")
 
-        print("Returning customers: New query, and Edit my details only while the label isn't made")
+        print("Other queries: pick the kind, type it, it goes to staff")
+        c.portal.call(server.handle_bot_message, CFG, "919000000777", "Other queries")
+        check(sent[-1]["type"] == "interactive" and "Missing item" in titles_of(sent[-1])
+              and sent[-1]["interactive"]["action"]["sections"][0]["rows"][1]["id"] == "query_missing", "the list of query kinds", sent[-1])
+        c.portal.call(server.handle_bot_message, CFG, "919000000777", "Missing item")
+        check(sent[-1]["text"]["body"] == server.BOT_RULE["query_ask"], "asks them to type it")
+        c.portal.call(server.handle_bot_message, CFG, "919000000777", "My pen was not in the parcel")
+        row = c.portal.call(server.db().fetchrow, "SELECT inquiry_status, inquiry_reason, inquiry_message FROM wa_contacts "
+                                                  "WHERE number_label=$1 AND customer_phone=$2", SHOP, "919000000777")
+        check(row and row["inquiry_status"] == "open" and row["inquiry_reason"] == "order_problem"
+              and row["inquiry_message"] == "Missing item: My pen was not in the parcel", "passed to staff with its kind", row)
+        check(sent[-1]["text"]["body"] == server.BOT_RULE["query_done"], "and the customer is told", sent[-1])
+
+        print("With a live form: every new chat starts with the menu; the form after every Order ID")
+        server.ORDER_FORMS[SHOP] = {"live_id": "2222"}
+        c.portal.call(server.handle_bot_message, CFG, "919000000555", "I ordered a wallet")
+        check(sent[-1]["type"] == "interactive" and titles_of(sent[-1])[0] == "Share Order ID", "any first message gets the start menu", sent[-1])
+        c.portal.call(server.handle_bot_message, CFG, "919000000555", "Share Order ID")
+        p = sent[-1]["interactive"]
+        check(p["type"] == "flow" and p["action"]["parameters"]["flow_action_payload"]["data"]["order_id"] == ""
+              and server.FORM_MARK in c.portal.call(server.db().fetchval,
+                  "SELECT body FROM wa_messages WHERE customer_phone='919000000555' ORDER BY created_at DESC LIMIT 1"),
+              "Share Order ID: the form opens on the Order ID, and Chats shows the form went", p)
+        server.chat_rule_mode.set(True)
+        check("screenshot" not in server.bot_text("ask_order_id").lower(), "the Order ID question asks no screenshot",
+              server.bot_text("ask_order_id"))
+        server.chat_rule_mode.set(False)
+        fields = {"order_id": "357900001111222277", "product_name": "Wallet: Asha | Diary: Ravi"}  # the charm still to come
+        c.portal.call(server.prompt_for_details, CFG, "919000000556", fields, 1)
+        p = sent[-1]["interactive"]
+        data = p["action"]["parameters"]["flow_action_payload"]["data"]
+        check(p["type"] == "flow" and data["order_id"] == "357900001111222277" and data["a_name"] == "Asha" and data["b_name"] == "Ravi",
+              "after the Order ID: the form, with what they typed filled in", data)
+        n = len(sent)
+        c.portal.call(server.prompt_for_details, CFG, "919000000556", dict(fields, _form_sent=""), 1)
+        check(len(sent) == n + 1 and sent[-1]["type"] != "interactive", "the form goes once per order", sent[-1])
+
+        print("Returning customers: Previous order (the form) or New order")
         c.post("/api/orders", headers=H, json={"order_id": "357900001111222266", "product_name": "Asha",
                                                "channel": SHOP, "customer_phone": "919000000888"})
-        c.portal.call(lambda: server.db().execute("UPDATE orders SET channel=$1, customer_phone=$2, source='bot'",
-                                                  SHOP, "919000000888"))
-        server.ORDER_FORMS[SHOP] = {"live_id": "2222"}
+        c.portal.call(lambda: server.db().execute("UPDATE orders SET channel=$1, customer_phone=$2, source='bot', charm='14' "
+                                                  "WHERE order_id='357900001111222266'", SHOP, "919000000888"))
         c.portal.call(server.handle_bot_message, CFG, "919000000888", "Hello")
-        rows = [r["title"] for r in sent[-1]["interactive"]["action"]["sections"][0]["rows"]]
-        check("Edit my details" in rows and "New query" in rows and sent[-1]["interactive"]["body"]["text"].startswith("Welcome back"),
-              "returning customer: welcome back, edit and New query", rows)
-        c.portal.call(server.handle_bot_message, CFG, "919000000888", "Edit my details")
+        rows = titles_of(sent[-1])
+        check(rows[:2] == ["Previous order", "New order"] and "Share Order ID" not in rows
+              and sent[-1]["interactive"]["body"]["text"].startswith("Welcome back"), "returning customer: Previous order and New order", rows)
+        c.portal.call(server.handle_bot_message, CFG, "919000000888", "Previous order")
         p = sent[-1]["interactive"]
-        check(p["type"] == "flow" and p["action"]["parameters"]["flow_action_payload"]["data"]["order_id"] == "357900001111222266",
-              "Edit my details sends the form with the saved Order ID", p)
+        data = p["action"]["parameters"]["flow_action_payload"]["data"]
+        check(p["type"] == "flow" and data["order_id"] == "357900001111222266" and data["a_name"] == "Asha" and data["a_charm"] == "14",
+              "Previous order: the form with the saved order filled in", data)
+        c.portal.call(server.handle_bot_message, CFG, "919000000888", "New order")
+        check(sent[-1]["interactive"]["action"]["parameters"]["flow_action_payload"]["data"]["order_id"] == "", "New order: a blank Order ID")
         c.portal.call(lambda: server.db().execute(
             "INSERT INTO label_customers (order_key, order_id) VALUES ('357900001111222266', '357900001111222266')"))
-        c.portal.call(server.handle_bot_message, CFG, "919000000888", "Edit my details")
-        check(sent[-1]["type"] == "text" and "can't be changed" in sent[-1]["text"]["body"], "after the label is made: no edit form")
-        sent.clear()
-        c.portal.call(lambda: server.db().execute("DELETE FROM wa_messages"))
-        c.portal.call(server.handle_bot_message, CFG, "919000000888", "Hi")
-        rows = [r["title"] for r in sent[-1]["interactive"]["action"]["sections"][0]["rows"]]
-        check("Edit my details" not in rows, "and the menu no longer offers it", rows)
+        c.portal.call(server.handle_bot_message, CFG, "919000000888", "Previous order")
+        check(sent[-1]["type"] == "interactive" and sent[-1]["interactive"]["type"] == "list"
+              and "can't be changed" in sent[-1]["interactive"]["body"]["text"], "after the label is made: the query list instead", sent[-1])
+        server.ORDER_FORMS.clear()
 
         print("Menu off: the old greeting text")
         c.put("/api/settings/bot-rule", headers=H, json={"rule": {**saved, "menu_on": False}})
