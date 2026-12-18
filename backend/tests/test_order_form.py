@@ -153,6 +153,17 @@ def routes(sid, seen=()):
     return 1 if not out_of[sid] else sum(routes(n, seen + (sid,)) for n in out_of[sid] if n not in seen)
 check(max(len(v) for v in out_of.values()) <= 4 and routes("ORDER") <= 4,
       "Meta's limit: few routes out of any screen", {k: routes(k) for k in out_of})
+too_long = []
+for sc in flow["screens"]:
+    for comp in sc["layout"]["children"]:
+        for it in comp.get("list-items") or []:  # NavigationList: title 30, description 20 (Meta refuses at run time)
+            mc = it["main-content"]
+            if len(mc["title"]) > 30 or len(mc.get("description", "")) > 20:
+                too_long.append((sc["id"], mc))
+        for it in comp.get("data-source") or []:  # Dropdown / radio: title 30, description 300
+            if len(it["title"]) > 30 or len(it.get("description", "")) > 300:
+                too_long.append((sc["id"], it["title"]))
+check(not too_long, "every option's text fits Meta's limits (checked when a customer opens it)", too_long)
 check(len(F.flow_text(CATS)) < 1_000_000, "the form is well under Meta's size limit")
 
 print("The form's answer becomes the message the bot reads")

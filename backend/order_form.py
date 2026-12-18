@@ -160,7 +160,7 @@ def flow_json(categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, An
     """chart: the charm chart picture (base64 JPEG), shown above the charm boxes."""
     # few routes out of this screen (Meta's limit): a set of 3 uses the 4-item screens with "No 4th item"
     choices = [("single", "Single item", "One product", 1), ("combo2", "Combo of 2", "2 items in a set", 2),
-               ("combo4", "Combo of 3 or 4", "3 or 4 items in a set", 4)]
+               ("combo4", "Combo of 3 or 4", "3 or 4 items", 4)]  # descriptions: 20 characters at most
     screens: List[Dict[str, Any]] = [
         {"id": "ORDER", "title": "Order details",
          "data": _data_decl(ALL_KEYS),  # the Order ID and anything already typed in the chat (prefill)
