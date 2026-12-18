@@ -130,10 +130,16 @@ try:
         check(sent[-1]["text"]["body"] == server.BOT_RULE["query_done"], "and the customer is told", sent[-1])
 
         print("With a live form: every new chat starts with the menu; the form after every Order ID")
-        server.ORDER_FORMS[SHOP] = {"live_id": "1111"}  # an older published form: the Order ID alone
+        # an older published form while a newer draft waits: every key IT declares (a missing one breaks its 2nd screen)
+        server.ORDER_FORMS[SHOP] = {"live_id": "1111", "draft_id": "1212", "draft_status": "DRAFT"}
         c.portal.call(server.send_order_form, CFG, "919000000554", "Q", "357900001111222288", "Wallet: Asha", "12")
-        check(sent[-1]["interactive"]["action"]["parameters"]["flow_action_payload"]["data"] == {"order_id": "357900001111222288"},
-              "an older live form gets the Order ID alone", sent[-1])
+        data = sent[-1]["interactive"]["action"]["parameters"]["flow_action_payload"]["data"]
+        check(list(data) == server.PRE_COLOUR_KEYS and data["order_id"] == "357900001111222288" and data["a_name"] == "Asha"
+              and data["a_charm"] == "12" and "a_colour" not in data, "an older live form gets all its own keys, filled in", data)
+        server.ORDER_FORMS[SHOP] = {"live_id": "1111", "draft_id": "1212", "draft_status": "DRAFT", "live_keys": server.order_form.ALL_KEYS}
+        c.portal.call(server.send_order_form, CFG, "919000000554", "Q", "357900001111222289", "Wallet: Asha", "12")
+        data = sent[-1]["interactive"]["action"]["parameters"]["flow_action_payload"]["data"]
+        check(list(data) == server.order_form.ALL_KEYS, "the live form's saved keys are used while a newer draft waits", list(data)[:6])
         server.ORDER_FORMS[SHOP] = {"live_id": "2222", "draft_id": "2222", "draft_version": server.hashlib.sha256(server.order_form.flow_text(server.BOT_RULE["categories"], server.charm_chart_b64()).encode("utf-8")).hexdigest()[:16]}
         c.portal.call(server.handle_bot_message, CFG, "919000000555", "I ordered a wallet")
         check(sent[-1]["type"] == "interactive" and titles_of(sent[-1])[0] == "Share Order ID", "any first message gets the start menu", sent[-1])

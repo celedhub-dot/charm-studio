@@ -4808,6 +4808,7 @@ async def _sync_one_form(cfg: Dict[str, Any], f: Dict[str, Any], text: str, vers
             if old:
                 await graph_call(cfg, "POST", f"{old}/deprecate")
             f["live_id"] = f["draft_id"]
+            f["live_keys"] = list(order_form.ALL_KEYS)
         f["preview"] = ((info.get("preview") or {}).get("preview_url")) or f.get("preview", "")
     if publish and f.get("draft_status") == "DRAFT" and not f.get("errors"):
         r = await graph_call(cfg, "POST", f"{f['draft_id']}/publish")
@@ -4815,10 +4816,12 @@ async def _sync_one_form(cfg: Dict[str, Any], f: Dict[str, Any], text: str, vers
             old = f.get("live_id")
             if old and old != f["draft_id"]:
                 await graph_call(cfg, "POST", f"{old}/deprecate")
-            f.update(live_id=f["draft_id"], draft_status="PUBLISHED")
+            f.update(live_id=f["draft_id"], draft_status="PUBLISHED", live_keys=list(order_form.ALL_KEYS))
         else:
             f["error"] = r.text[:500]
             return f
+    if f.get("live_id") and f.get("live_id") == f.get("draft_id") and f.get("draft_version") == version:
+        f["live_keys"] = list(order_form.ALL_KEYS)  # what the live form takes, kept for when a newer draft waits
     f.pop("error", None)
     return f
 
@@ -4891,14 +4894,25 @@ def charm_chart_b64() -> str:
         return ""
 
 
+# The keys the form before the Colour box (18 Dec 2026) declares: an older published form without saved live_keys
+PRE_COLOUR_KEYS = [k for k in order_form.ALL_KEYS if not k.endswith("_colour")]
+
+
 def form_data(cfg: Dict[str, Any], order_id: str, product_name: str, charm: str) -> Dict[str, str]:
-    """The form's starting data. Typed details are filled in only when the live form is the current one (an older
-    published form takes the Order ID alone, until the new draft is published)."""
+    """The form's starting data: every key the LIVE form declares (Meta's form breaks on its 2nd screen when one is
+    missing), with the Order ID and anything typed filled in. A newer draft waiting to be published doesn't change
+    what the live form takes."""
     f = ORDER_FORMS.get(cfg.get("logical_id", "")) or {}
+    keys = order_form.ALL_KEYS if form_is_current(f) else (f.get("live_keys") or PRE_COLOUR_KEYS)
+    full = order_form.prefill(order_id, product_name, charm)
+    return {k: full.get(k, "") for k in keys}
+
+
+def form_is_current(f: Dict[str, Any]) -> bool:
+    """The live form is the one this code builds (same version)."""
     text = order_form.flow_text(BOT_RULE["categories"], charm_chart_b64())
-    current = f.get("live_id") and f.get("live_id") == f.get("draft_id") \
-        and f.get("draft_version") == hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-    return order_form.prefill(order_id, product_name, charm) if current else {"order_id": (order_id or "")[:60]}
+    return bool(f.get("live_id") and f.get("live_id") == f.get("draft_id")
+                and f.get("draft_version") == hashlib.sha256(text.encode("utf-8")).hexdigest()[:16])
 
 
 async def form_sent_for(biz: str, customer: str, order_id: str) -> bool:
