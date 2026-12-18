@@ -282,7 +282,7 @@ try:
         BOT_TURNS[W] = [{"action": "collect"}]
         msg("w4", W, "3")
         r = wait_n(W, 3)
-        check(orders(W)[0]["charm"] == "3 (Crown)" and "saved" in r[-1].lower(), "'3' saves '3 (Crown)'", (orders(W), r[-1:]))
+        check(orders(W)[0]["charm"] == "3 (King)" and "saved" in r[-1].lower(), "'3' saves '3 (King)'", (orders(W), r[-1:]))
         check(sum(x.startswith("[charm chart]") for x in replies(W)) == 1, "chart sent once with the question")
         msg("w5", W, "what is charm? show options")
         r = wait_n(W, 4)
@@ -301,7 +301,7 @@ try:
         BOT_TURNS[O] = [{"charm": "46", "action": "collect"}]
         msg("o3", O, "46")
         r = wait_n(O, 3)
-        check(orders(O)[0]["charm"] == "46 (Red heart)" and "Charm: 46 (Red heart)" in r[-1], "a new number updates the charm", (orders(O), r[-1:]))
+        check(orders(O)[0]["charm"] == "46 (Heart)" and "Charm: 46 (Heart)" in r[-1], "a new number updates the charm", (orders(O), r[-1:]))
 
         time.sleep(4)
         print("Keychain only: a combo listing never adds a wallet")
@@ -387,7 +387,7 @@ try:
         BOT_TURNS[G2] = [{"order_id": "357900000000000777", "product_name": "Dr. Mehta", "charm": "46", "action": "collect"}]
         msg("g21", G2, "357900000000000777 wallet, name Dr. Mehta, charm 46")
         wait_n(G2, 1)
-        check(orders(G2) and orders(G2)[0]["charm"] == "46 (Red heart)", "a Dr. ordering a wallet with a charm keeps the charm", orders(G2))
+        check(orders(G2) and orders(G2)[0]["charm"] == "46 (Heart)", "a Dr. ordering a wallet with a charm keeps the charm", orders(G2))
         print("One platform per number; the screenshot first")
         check(server.platform_of("Meestuffs Meesho") == "Meesho" and server.platform_of("Meestuffs Flipkart") == "Flipkart"
               and server.platform_of("Order desk") == "", "the number's name tells the platform")
@@ -503,7 +503,7 @@ try:
         BOT_TURNS[X] = [{"charm": "2721", "action": "collect"}]
         msg("x2", X, "change charm to 2721")
         r = wait_n(X, 2)
-        check(orders(X) and orders(X)[0]["charm"] == "46 (Red heart)" and r[-1:] == [server.OFF_CHART_REPLY], "a number not on the chart (2721) is refused", (orders(X), r[-1:]))
+        check(orders(X) and orders(X)[0]["charm"] == "46 (Heart)" and r[-1:] == [server.OFF_CHART_REPLY], "a number not on the chart (2721) is refused", (orders(X), r[-1:]))
 
         time.sleep(4)
         print("Combo: names and charms per item, caption, extra charms")
@@ -520,8 +520,8 @@ try:
         rows = {(o["notes"] or "").split(";")[0]: o for o in orders(K2)}
         w, pc = rows.get("Item: Wallet"), rows.get("Item: Passport cover")
         check(w and pc and w["product_name"] == pc["product_name"] == "Aarav", "one name saved on both items", rows)
-        check(w["charm"] == "52 (Om)" and pc["charm"] == "46 (Red heart), 9 (Doctor symbol), 5 (Infinity love)"
-              and pc["extra_charms"] == "3 (Crown)" and pc["caption"] == "Happy journey" and not w["caption"],
+        check(w["charm"] == "52 (Om)" and pc["charm"] == "46 (Heart), 9 (Doctor), 5 (Infinite love)"
+              and pc["extra_charms"] == "3 (King)" and pc["caption"] == "Happy journey" and not w["caption"],
               "each item its own charms; caption passport cover: 3 free, the 4th waits for payment", (w, pc))
         check(server.EXTRA_CHARM_NOTE in r[-1] and "Caption: Happy journey" in r[-1], "the reply mentions the Rs 20 extra charm and the caption", r[-1:])
 

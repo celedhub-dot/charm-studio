@@ -131,7 +131,7 @@ try:
         print("Reading the answers")
         E = [{"item": "wallet", "label": "MK Wallet", "name": "", "charm": "", "need": ["name", "charm"]},
              {"item": "pen", "label": "ST Pen", "name": "", "charm": "", "need": ["name"]}]
-        check(server.parse_detail_reply("1. Asha, charm 5\n2. 007", E) == {0: {"name": "Asha", "charm": "5 (Infinity love)"}, 1: {"name": "007"}},
+        check(server.parse_detail_reply("1. Asha, charm 5\n2. 007", E) == {0: {"name": "Asha", "charm": "5 (Infinite love)"}, 1: {"name": "007"}},
               "numbered answers; digits kept as a pen name", server.parse_detail_reply("1. Asha, charm 5\n2. 007", E))
         check(server.parse_detail_reply("Pen pe Ravi Test", E) == {1: {"name": "Ravi Test"}}, "'Pen pe Ravi Test'")
         check(server.parse_detail_reply("Wallet - Asha no charm", E) == {0: {"charm": "-", "name": "Asha"}}, "'no charm'",
@@ -145,8 +145,8 @@ try:
         for said in ("Charm No - 3", "Charm no. :- 3", "charm number: 3", "Charm 3", "logo no 3", "Logo: 3", "3"):
             check(read(said, one) == {0: {"charm": C3}}, f"{said!r} is the charm", read(said, one))
         check(read("Charm :- Om", one) == {0: {"charm": server.charms.label(52)}}, "a charm given in words", read("Charm :- Om", one))
-        check(read("Name:- Asha jii\nCharm :- advocate charm", one) == {0: {"name": "Asha jii", "charm": "advocate charm"}},
-              "name and charm on two lines; words that fit two charms (54, 55) are kept as written")
+        check(read("Name:- Asha jii\nCharm :- advocate charm", one) == {0: {"name": "Asha jii", "charm": C55}},
+              "name and charm on two lines; 'advocate' is charm 55 (54 is Mahakaal)")
         check(read("Asha\n3", one) == {0: {"name": "Asha", "charm": C3}}, "a name, then only a number")
         check(read("Name: ASHA ♥️", one) == {0: {"name": "ASHA ♥️"}}, "'Name:' isn't printed; the heart is kept")
         check(read("Blue Diary\nCharm 3 👑\nName  -  Asha", one) == {0: {"name": "Asha", "charm": C3}}, "an emoji after the charm number")
@@ -218,7 +218,7 @@ try:
         print("A set order with one name too few: the answer is added, the saved names stay")
         P, OID, SET = "919000000888", "357000000000000888", "[set: diary, pen] Diary Pen Set"
         cfg3 = {"logical_id": "Test Meesho", "provider": "meta", "phone_id": "1", "token": "x", "bot_mode": "ask"}
-        for k, item, charm in (("set-pen", "Pen", ""), ("set-diary", "Diary", "9 (Doctor symbol)")):
+        for k, item, charm in (("set-pen", "Pen", ""), ("set-diary", "Diary", "9 (Doctor)")):
             asyncio.run(sql("INSERT INTO orders (id, order_id, product_name, charm, notes, source, channel, created_at, customer_phone) "
                             "VALUES ($1,$2,'Asha | Ravi',$3,$4,'whatsapp','Test Meesho',now(),$5)", k, OID, charm, f"Item: {item}", P))
         saved = lambda: {r["id"]: dict(r) for r in asyncio.run(sql("SELECT * FROM orders WHERE order_id=$1 ORDER BY id DESC", OID))}  # noqa: E731
@@ -231,7 +231,7 @@ try:
         run(server.answer_details_ask, cfg3, P, "Pen - Neha")
         run(server.answer_details_ask, cfg3, P, "Diary - Neha")
         rows = saved()
-        check({r["product_name"] for r in rows.values()} == {"Asha | Ravi | Neha"} and rows["set-diary"]["charm"] == "9 (Doctor symbol)",
+        check({r["product_name"] for r in rows.values()} == {"Asha | Ravi | Neha"} and rows["set-diary"]["charm"] == "9 (Doctor)",
               "Neha is added to both items; Asha and Ravi are still there", rows)
         check(server.label_missing(list(rows.values()), SET, 3, None) == [], "the next label is complete")
 

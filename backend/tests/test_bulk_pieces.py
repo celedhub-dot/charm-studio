@@ -74,7 +74,7 @@ async def same(text, language):
 server.send_wa, server.ai_bot_turn, server.localize_reply = fake_send, fake_turn, same
 P = server.piece_charms
 NAMES = "Neeraja | Vrushali | Aishwarya | Prem | Sailee | Rehan | Christophoni"
-IN_ORDER = "11 (Camera) | 44 (Bow) | 3 (Crown) | 14 (Pirate skull) | 16 (Horse) | 29 (Compass) | 37 (Guitar)"
+IN_ORDER = "11 (Small camera) | 44 (Bow) | 3 (King) | 14 (Pirates) | 16 (Horse) | 29 (Navigator) | 37 (Guitar)"
 
 print("Order IDs are saved as numbers only")
 I = server.clean_order_id
@@ -96,8 +96,8 @@ print("Charms follow the names")
 check(P(NAMES, "Prem: 14 | rehan: 29 | Christophoni: 37 | Neeraja: 11 | Aishwarya: 3 | Vrushalo: 44 | Sailee: 16") == IN_ORDER,
       "sent in another order, with a typo: each charm goes to its own name")
 check(P(NAMES, IN_ORDER) == IN_ORDER, "already in order: unchanged")
-check(P("Asha | Ravi", "11, 44") == "11 (Camera) | 44 (Bow)" and P("Asha | Ravi", "Ravi: 44") == "- | 44 (Bow)", "a plain list; a piece without a charm yet")
-check(P("Asha | Ravi", "Ravi: 3", "11 (Camera) | 44 (Bow)") == "11 (Camera) | 3 (Crown)", "changing one person's charm keeps the others")
+check(P("Asha | Ravi", "11, 44") == "11 (Small camera) | 44 (Bow)" and P("Asha | Ravi", "Ravi: 44") == "- | 44 (Bow)", "a plain list; a piece without a charm yet")
+check(P("Asha | Ravi", "Ravi: 3", "11 (Small camera) | 44 (Bow)") == "11 (Small camera) | 3 (King)", "changing one person's charm keeps the others")
 check(P("Asha | Ravi", "11") == "11" and P("Asha | Ravi", "11 | 44 | 3") == "11 | 44 | 3" and P("Asha | Ravi", "Ravi: 5 | Zed: 6") == "Ravi: 5 | Zed: 6",
       "one charm for all, or a list that doesn't add up: never guessed")
 check(P("Wallet: A | Keychain: B", "Wallet: 11 | Keychain: 4") == "Wallet: 11 | Keychain: 4" and P("Riya", "11, 44") == "11, 44", "combos and single orders are left alone")
@@ -105,17 +105,17 @@ f = {"product_name": "", "charm": "Prem: 14 | Asha: 11"}
 server.apply_charm(f)
 f["product_name"] = "Asha | Prem"
 server.apply_charm(f)
-check(f["charm"] == "11 (Camera) | 14 (Pirate skull)", "charms sent before the names", f)
+check(f["charm"] == "11 (Small camera) | 14 (Pirates)", "charms sent before the names", f)
 q = server.missing_questions({"order_id": "357000000000000201", "product_name": "Asha | Ravi", "_product": "Diary"})
 check(server.PIECE_CHARM_QUESTION in q and "Asha -\nRavi -" in q, "the bot asks for a charm per name", q)
 old = {"order_id": "357000000000000201", "product_name": NAMES, "charm": "Neeraja: 11 | Vrushali: 44 | Aishwarya: 3 | Prem: 14 | Sailee: 16 | Rehan: 29 | Christophoni: 37", "quantity": "7"}
 lab = server.label_order(old, ["357000000000000201_4"], 4, 7, 1)
-check(lab["product_name"] == "Prem" and lab["charm"] == "14 (Pirate skull)", "label 4 prints Prem and only Prem's charm, also for orders saved before", lab)
+check(lab["product_name"] == "Prem" and lab["charm"] == "14 (Pirates)", "label 4 prints Prem and only Prem's charm, also for orders saved before", lab)
 
 print("Charms that are out of stock (9 and 20 at first)")
 f = {"product_name": "Asha", "charm": "9", "_product": "Wallet", "order_id": "357000000000000201"}
 server.apply_charm(f)
-check("charm" not in f and "Charm 9 (Doctor symbol) is not available right now. Please send another charm number from the chart." in server.missing_questions(f),
+check("charm" not in f and "Charm 9 (Doctor) is not available right now. Please send another charm number from the chart." in server.missing_questions(f),
       "never saved; the bot asks for another", f)
 f["charm"] = "44"
 server.apply_charm(f)
@@ -125,25 +125,25 @@ server.apply_charm(f)
 check("are not available" in server.missing_questions(f) and "for: Ravi, Meena." in server.missing_questions(f), "bulk: asks only for the people who need another", server.missing_questions(f))
 g = dict(f, charm="3, 44")
 server.apply_charm(g)
-check(g["charm"] == "11 (Camera) | 3 (Crown) | 44 (Bow)", "a plain answer fills those two; Asha keeps hers", g)
+check(g["charm"] == "11 (Small camera) | 3 (King) | 44 (Bow)", "a plain answer fills those two; Asha keeps hers", g)
 g = dict(f, charm="5")
 server.apply_charm(g)
-check(g["charm"] == "11 (Camera) | 5 (Infinity love) | 5 (Infinity love)", "one number for both", g)
+check(g["charm"] == "11 (Small camera) | 5 (Infinite love) | 5 (Infinite love)", "one number for both", g)
 f = {"_items": "wallet,passport cover", "_product": "Wallet and passport cover", "order_id": "357000000000000201",
      "product_name": "Wallet: Asha | Passport cover: Asha", "charm": "Wallet: 52 | Passport cover: 46, 9"}
 server.apply_charm(f)
 check("charm" not in f and "for: Passport cover." in server.missing_questions(f), "combo: asks only for the item that needs another", server.missing_questions(f))
 g = dict(f, charm="5")
 server.apply_charm(g)
-check(g["charm"] == "Wallet: 52 (Om) | Passport cover: 46 (Red heart), 5 (Infinity love)", "combo: the charms already chosen are kept", g)
+check(g["charm"] == "Wallet: 52 (Om) | Passport cover: 46 (Heart), 5 (Infinite love)", "combo: the charms already chosen are kept", g)
 g = dict(f, charm="Passport cover: 3")
 server.apply_charm(g)
-check(g["charm"] == "Wallet: 52 (Om) | Passport cover: 3 (Crown)", "combo: or a new choice for that item", g)
+check(g["charm"] == "Wallet: 52 (Om) | Passport cover: 3 (King)", "combo: or a new choice for that item", g)
 f = {"product_name": "Asha", "charm": "46, 9", "_product": "Passport cover", "order_id": "357000000000000201"}
 server.apply_charm(f)
 f["charm"] = "5"
 server.apply_charm(f)
-check(f["charm"] == "46 (Red heart), 5 (Infinity love)", "two charms on one item: the good one stays", f)
+check(f["charm"] == "46 (Heart), 5 (Infinite love)", "two charms on one item: the good one stays", f)
 check("out of stock now, never offer these: 9, 20" in server.chart_for_ai(), "the AI knows too")
 
 print("Engraving file: combos and couple sets")
@@ -190,8 +190,8 @@ check(txt([{"product_name": "Asha | Ravi"}], "Metal Keychain pack of 2") == [("m
 check(server.name_parts("Front: Asha, Back: Ravi") == ["Front: Asha, Back: Ravi"] and len(server.name_parts(FB)) == 3, "a comma between two sides doesn't make two pieces")
 box = [x for x in server.order_stamp({"product_name": FB, "quantity": "3"})[1] if x != server.PANEL_NOTE]
 check(box[0] == "1. Front: SP Living / 9000000000, Back: Ground Floor" and box[2].startswith("3. ") and "2nd Floor" in box[2], "the label's box has a line for each", box)
-box = [x for x in server.order_stamp({"product_name": "Asha | Ravi", "charm": "11 (Camera) | -"})[1] if x != server.PANEL_NOTE]
-check(box[0] == "1. Asha  ·  11 (Camera)" and box[1] == "2. Ravi", "with its own charm", box)
+box = [x for x in server.order_stamp({"product_name": "Asha | Ravi", "charm": "11 (Small camera) | -"})[1] if x != server.PANEL_NOTE]
+check(box[0] == "1. Asha  ·  11 (Small camera)" and box[1] == "2. Ravi", "with its own charm", box)
 
 lines = [x for x in server.combo_stamp([{"product_name": "Asha", "notes": "Item: Keychain; Item: Passport cover"}])[1] if x != server.PANEL_NOTE]
 check(lines[0] == "Keychain + Passport cover: Asha", "the label's box names both items", lines)
@@ -229,12 +229,12 @@ try:
 
         print("The customer sends charms after the order is saved")
         check(says("Prem: 14 | Rehan: 29 | Christophoni: 37 | Neeraja: 11 | Aishwarya: 3 | Vrushalo: 44 | Sailee: 16") == IN_ORDER, "saved in the order of the names")
-        check("Prem: 14 (Pirate skull)" in SENT[-1] and "Neeraja: 11 (Camera)" in SENT[-1], "the reply says whose charm is which", SENT[-1])
-        check(says("Vrushali: 5") == IN_ORDER.replace("44 (Bow)", "5 (Infinity love)"), "'Vrushali 5' changes only hers")
+        check("Prem: 14 (Pirates)" in SENT[-1] and "Neeraja: 11 (Small camera)" in SENT[-1], "the reply says whose charm is which", SENT[-1])
+        check(says("Vrushali: 5") == IN_ORDER.replace("44 (Bow)", "5 (Infinite love)"), "'Vrushali 5' changes only hers")
 
         n = len(SENT)
         kept = says("Prem: 9 | Sailee: 1")
-        check(kept.split(" | ")[3] == "14 (Pirate skull)" and kept.split(" | ")[4] == "1 (Aeroplane)", "a change to an out-of-stock charm keeps the old one; the other change is saved", kept)
+        check(kept.split(" | ")[3] == "14 (Pirates)" and kept.split(" | ")[4] == "1 (Plane)", "a change to an out-of-stock charm keeps the old one; the other change is saved", kept)
         check(len(SENT) == n + 1 and "for: Prem." in SENT[-1], "one reply, asking for Prem's", SENT[-1])
 
         print("A bulk enquiry after a single order is saved")
@@ -259,7 +259,7 @@ try:
         check("|" in says("Prem: 14 | Rehan: 29 | Christophoni: 37 | Neeraja: 11 | Aishwarya: 3 | Vrushalo: 44 | Sailee: 16"), "the 7-name bulk order itself can still be changed")
 
         print("'Passport cover is also there' after a combo is saved")
-        for item, charm in (("Wallet", "4 (Crown)"), ("Keychain", "")):
+        for item, charm in (("Wallet", "4 (King)"), ("Keychain", "")):
             c.post("/api/orders", headers=H(tok), json={"order_id": "357000000000000301", "product_name": "Asha", "charm": charm, "notes": f"Item: {item}", "colour": "Tan",
                                                         "channel": "Shop", "customer_phone": "919000000013", "source": "whatsapp"})
 
@@ -270,9 +270,9 @@ try:
             return {r["notes"]: (r["product_name"], r["charm"], r["quantity"]) for r in asyncio.run(sql("SELECT * FROM orders WHERE order_id='357000000000000301'"))}
 
         rows = combo({"notes": "Item: Keychain; Item: Passport cover"})
-        check(rows == {"Item: Wallet": ("Asha", "4 (Crown)", ""), "Item: Keychain": ("Asha", "", ""), "Item: Passport cover": ("Asha", "4 (Crown)", "")},
+        check(rows == {"Item: Wallet": ("Asha", "4 (King)", ""), "Item: Keychain": ("Asha", "", ""), "Item: Passport cover": ("Asha", "4 (King)", "")},
               "the passport cover gets its own row with the name and charm", rows)
-        check("Passport cover: Asha, charm 4 (Crown)" in SENT[-1], "and the customer is told", SENT[-1])
+        check("Passport cover: Asha, charm 4 (King)" in SENT[-1], "and the customer is told", SENT[-1])
         rows = combo({"quantity": "3"})
         check(all(r[2] == "" for r in rows.values()) and len(rows) == 3, "'3 items' isn't 3 of one item", rows)
         rows = combo({"notes": "Item: Passport cover; gift wrap"})
@@ -289,7 +289,7 @@ try:
 
         print("Staff edit in the chat")
         r = c.patch(f"/api/orders/{o['id']}", headers=H(tok), json={"product_name": "Asha | Ravi", "charm": "11 | 44"}).json()
-        check(r["charm"] == "11 (Camera) | 44 (Bow)", "typed numbers get the chart's names", r["charm"])
+        check(r["charm"] == "11 (Small camera) | 44 (Bow)", "typed numbers get the chart's names", r["charm"])
         r = c.patch(f"/api/orders/{o['id']}", headers=H(tok), json={"product_name": "Asha | Ravi", "charm": "- | 44"}).json()
         check(r["charm"] == "- | 44 (Bow)", "a piece can be left without a charm", r["charm"])
     print(f"\nALL {passed} CHECKS PASSED")

@@ -136,7 +136,7 @@ for msg, want in cases.items():
 s, f, done = asyncio.run(run(["Hi", "Hi, my order is 123456789012_1, name AARAV, heart charm", "none"]))
 print("one message + 'none' ->", done and done[0], "| bot asked:", s[1])
 assert "notes" in s[1].lower() or "note" in s[1].lower(), s
-assert done and done[0]["order_id"] == "123456789012_1" and done[0]["product_name"] == "AARAV" and done[0]["charm"] == "46 (Red heart)"
+assert done and done[0]["order_id"] == "123456789012_1" and done[0]["product_name"] == "AARAV" and done[0]["charm"] == "46 (Heart)"
 s, f, done = asyncio.run(run(["Hi", "order 123456789012_1 name Meera, star charm, notes: gift wrap"]))
 assert done and done[0]["notes"] == "gift wrap" and done[0]["charm"] == "star", (s, done)
 print("everything in one message -> saved straight away:", s[-1].splitlines()[0])
@@ -174,12 +174,12 @@ replies[:] = [
 s, f, done = asyncio.run(run(["Hi", "mera order 123456789012_1 hai", "for my son Kabir, make it a heart one", "actually make the name Riya", "nothing else, thanks"]))
 check_ctx = prompts[1]
 assert "actual last question): What name should we print" in check_ctx and '"order_id": "123456789012_1"' in check_ctx, check_ctx
-assert done and done[0]["product_name"] == "Riya" and done[0]["charm"] == "46 (Red heart)" and done[0]["notes"] == "", done
+assert done and done[0]["product_name"] == "Riya" and done[0]["charm"] == "46 (Heart)" and done[0]["notes"] == "", done
 print("  context sent to the AI, correction applied ->", done[0]["product_name"], done[0]["charm"])
 prompts.clear()
 replies[:] = [RuntimeError("AI down")]
 s, f, _ = asyncio.run(run(["Hi", "Hi, my order is 123456789012_1, name AARAV, heart charm"]))
-assert f.get("product_name") == "AARAV" and f.get("charm") == "46 (Red heart)", f
+assert f.get("product_name") == "AARAV" and f.get("charm") == "46 (Heart)", f
 print("  AI unavailable -> patterns still pick out the details")
 print("ALL OK (AI in context)")
 

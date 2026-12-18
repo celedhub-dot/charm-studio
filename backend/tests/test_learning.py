@@ -78,9 +78,9 @@ try:
 
         print("Order corrections")
         mk = lambda **kw: c.post("/api/orders", headers=H(tok), json={"channel": "Shop", **kw}).json()  # noqa: E731
-        bot = mk(order_id="357000000000000501", product_name="Rahul", charm="4 (Crown)", customer_phone="919000000031", source="whatsapp")
+        bot = mk(order_id="357000000000000501", product_name="Rahul", charm="4 (King)", customer_phone="919000000031", source="whatsapp")
         typed = mk(order_id="357000000000000502", product_name="Asha", customer_phone="919000000032", source="manual")
-        c.patch(f"/api/orders/{bot['id']}", headers=H(tok), json={"product_name": "Rahul Kumar", "charm": "4 (Crown)", "colour": "Black"})
+        c.patch(f"/api/orders/{bot['id']}", headers=H(tok), json={"product_name": "Rahul Kumar", "charm": "4 (King)", "colour": "Black"})
         c.patch(f"/api/orders/{typed['id']}", headers=H(tok), json={"product_name": "Asha K"})
         got = c.get("/api/bot-learning", headers=H(tok)).json()
         check([x["question"] for x in got["corrections"]] == ["Name: the bot saved “Rahul”"], "a changed name the bot saved is listed; same charm and a staff-typed order aren't", got["corrections"])

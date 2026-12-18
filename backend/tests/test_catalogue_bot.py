@@ -293,7 +293,7 @@ try:
         rows = [x for x in c.get("/api/orders", headers=H(tok)).json() if x.get("customer_phone") == F]
         by = {x["notes"].split(";")[0]: x for x in rows}
         check(len(rows) == 3 and {x["order_id"] for x in rows} == {"357111111111111111"}, "three rows, one order ID", rows)
-        check(by["Item: Wallet"]["product_name"] == "Aarav" and by["Item: Wallet"]["charm"] == "5 (Infinity love)"
+        check(by["Item: Wallet"]["product_name"] == "Aarav" and by["Item: Wallet"]["charm"] == "5 (Infinite love)"
               and by["Item: Pen"]["product_name"] == "Dev" and not by["Item: Pen"]["charm"], "each item's name; charm only where it applies", by)
         check(server.label_status(["357111111111111111"], rows) == "matched", "one label for the combo")
 

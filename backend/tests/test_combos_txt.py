@@ -98,7 +98,7 @@ try:
     charms_ = server.combo_charms({"_items": items, "charm": "52 (Om)"})
     check(charms_ == {"wallet": "52 (Om)", "passport cover": "52 (Om)"}, "one charm for every charm item (not the metal keychain)", charms_)
     text, opts = server.resolve_charm_text("Wallet: om | Passport cover: 46, 9")
-    check(text == "Wallet: 52 (Om) | Passport cover: 46 (Red heart), 9 (Doctor symbol)" and not opts, "charms per item resolved to the chart", text)
+    check(text == "Wallet: 52 (Om) | Passport cover: 46 (Heart), 9 (Doctor)" and not opts, "charms per item resolved to the chart", text)
     check(server.resolve_charm_text("46, 2721") is None, "a number off the chart is refused")
     check(server.resolve_charm_text("46, crown")[1] == [2, 3, 4], "a name fitting several charms asks for the number")
 
@@ -111,13 +111,13 @@ try:
     check(L("46, 9", "", False) == ("46, 9", ""), "product unknown: nothing held back")
 
     print("Label box")
-    st = server.order_stamp({"product_name": "Riya", "caption": "Happy journey\nTravel safe", "charm": "46 (Red heart)"})
+    st = server.order_stamp({"product_name": "Riya", "caption": "Happy journey\nTravel safe", "charm": "46 (Heart)"})
     check(st[1][0] == server.PANEL_NOTE and st[1][1:4] == ["Riya", "  Happy journey", "  Travel safe"], "caption lines printed separately under the name", st[1])
     cs = server.combo_stamp([{"product_name": "Aarav", "charm": "52 (Om)", "notes": "Item: Wallet"},
-                             {"product_name": "Riya", "charm": "46 (Red heart)", "notes": "Item: Passport cover", "caption": "Happy journey"},
+                             {"product_name": "Riya", "charm": "46 (Heart)", "notes": "Item: Passport cover", "caption": "Happy journey"},
                              {"product_name": "Dev", "charm": "", "notes": "Item: Keychain; gift wrap"}])
     cs = (cs[0], [x for x in cs[1] if x != server.PANEL_NOTE], cs[2])
-    check(cs[1][:5] == ["Wallet: Aarav", "Charm: 52 (Om)", "Passport cover: Riya", "  Happy journey", "Charm: 46 (Red heart)"]
+    check(cs[1][:5] == ["Wallet: Aarav", "Charm: 52 (Om)", "Passport cover: Riya", "  Happy journey", "Charm: 46 (Heart)"]
           and cs[1][5] == "Keychain: Dev" and cs[1][-1] == "Notes: gift wrap",
           "combo: each item with its own name and charm, caption under the passport cover", cs[1])
 
@@ -169,24 +169,24 @@ try:
         check(u["order_id"] == "3579000011112222", "edited order ID cleaned too", u)
 
         print("Extra charms wait for staff to confirm the payment")
-        e = c.post("/api/orders", headers=H(tok), json={"order_id": "357900002222333344", "product_name": "Meera", "charm": "46 (Red heart), 9 (Doctor symbol)",
-                                                        "extra_charms": "5 (Infinity love)"}).json()
+        e = c.post("/api/orders", headers=H(tok), json={"order_id": "357900002222333344", "product_name": "Meera", "charm": "46 (Heart), 9 (Doctor)",
+                                                        "extra_charms": "5 (Infinite love)"}).json()
         r = c.post(f"/api/orders/{e['id']}/extra-charms", headers=H(tok), json={"confirm": True}).json()
-        check(r["charm"] == "46 (Red heart), 9 (Doctor symbol), 5 (Infinity love) (paid for extra)" and r["extra_charms"] == "" and r["extra_paid"],
+        check(r["charm"] == "46 (Heart), 9 (Doctor), 5 (Infinite love) (paid for extra)" and r["extra_charms"] == "" and r["extra_paid"],
               "payment confirmed: the extra charm joins the label as '(paid for extra)'", r)
         check(c.post(f"/api/orders/{e['id']}/extra-charms", headers=H(tok), json={"confirm": True}).status_code == 400, "nothing left to confirm")
 
         print("Customer Data export to Excel")
         import io as _io
         import openpyxl
-        c.post("/api/orders", headers=H(tok), json={"order_id": "357912340000111122", "product_name": "Priya ❤️", "charm": "46 (Red heart)",
+        c.post("/api/orders", headers=H(tok), json={"order_id": "357912340000111122", "product_name": "Priya ❤️", "charm": "46 (Heart)",
                                                     "customer_phone": "919000000501", "channel": "Shop"})
         x = c.get("/api/customer-data/export.xlsx", headers=H(tok), params={"phone": "9000000501"})
         check(x.status_code == 200 and x.headers["content-disposition"].endswith('.xlsx"'), "Excel file downloaded", x.text[:200])
         ws = openpyxl.load_workbook(_io.BytesIO(x.content)).active
         rows = list(ws.iter_rows(values_only=True))
         check(rows[0][:6] == ("Customer", "Name on the order", "Phone", "WhatsApp number", "Date and time", "Order ID"), "header row", rows[0])
-        check(len(rows) == 2 and rows[1][5] == "357912340000111122" and rows[1][7] == "Priya ❤️" and rows[1][9] == "46 (Red heart)"
+        check(len(rows) == 2 and rows[1][5] == "357912340000111122" and rows[1][7] == "Priya ❤️" and rows[1][9] == "46 (Heart)"
               and rows[1][2] == "+919000000501", "the filtered record, order ID kept as text, emoji kept", rows[1:])
         check(ws.auto_filter.ref and ws.auto_filter.ref.startswith("A1"), "filter dropdowns on the header row")
         c.post("/api/orders", headers=H(tok), json={"order_id": "357912340000222233", "product_name": "Kabir", "notes": "Item: Pen",

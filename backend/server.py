@@ -2199,7 +2199,7 @@ def piece_charms(names_value: str, charm: str, before: str = "") -> str:
 
 
 def charms_by_name(names_value: str, charm: str) -> str:
-    """A bulk order's charms for a message to the customer: "Neeraja: 11 (Camera) | Prem: 14 (Pirate skull)"."""
+    """A bulk order's charms for a message to the customer: "Neeraja: 11 (Camera) | Prem: 14 (Pirates)"."""
     names, parts = name_parts(names_value), [p.strip() for p in (charm or "").split("|")]
     return " | ".join(f"{n}: {c}" for n, c in zip(names, parts)) if len(names) > 1 and len(names) == len(parts) else charm
 
@@ -5411,9 +5411,10 @@ handwriting style, custom packaging, removing or changing a part of the product,
 Every product here is customised, so "I want a customised pen", "make a keychain with my name", "name change",
 sending a name, a list of names for several pieces, different names for each piece, text for the front and back, an
 emoji or heart beside the name, a colour, or a photo of the product they bought is the normal order, not custom_order.
-The shop's charm chart has numbers 1 to 55 (aeroplane, crown, infinity, moustache, anchor, doctor, pistol, camera,
-love, skull, horse, glasses, Eiffel tower, bike, elephant, peace, wing, compass, pilot, Mr, Mrs, scooter, fairy,
-guitar, jeep, car, robot, brooch, music, bow, I love you, heart, India flag, Om, CA, advocate and more). Customers
+The shop's charm chart has numbers 1 to 55 (plane, queen, king, infinite love, moustache, anchor, doctor, gun, camera,
+love, pirates, horse, love specs, Eiffel Tower, bike, HamTum, Mercedes, wing, specs, navigator, aviator, Mr, Mrs, scooter,
+aeroplane, fairy, guitar, jeep, car, princess, dancing girl, music, bow, I love you, heart, Indian flag, football, bullet,
+rose, hashtag, Om, CA, Mahakaal, advocate); 0 means no charm. Customers
 often call a charm a "logo", "symbol", "sign", "design" or "tag". A charm number or any of these names is a normal
 order detail, also when they say "logo number 9", "advocate logo" or "add charm 44". Use logo only for a logo that
 is not on the chart (a company, college or brand logo, or their own logo picture).
