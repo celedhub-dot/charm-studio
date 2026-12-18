@@ -281,7 +281,8 @@ server.graph_call = real_graph
 print("The form is sent once, after the Order ID, only when it is live")
 cfg = {"logical_id": "Shop", "provider": "meta"}
 check(server.order_form_id(cfg) == "", "no live form: not sent")
-server.ORDER_FORMS["Shop"] = {"live_id": "1111", "draft_status": "PUBLISHED"}
+server.ORDER_FORMS["Shop"] = {"live_id": "1111", "draft_id": "1111", "draft_status": "PUBLISHED",
+                              "draft_version": server.hashlib.sha256(F.flow_text(CATS, server.charm_chart_b64()).encode("utf-8")).hexdigest()[:16]}
 check(server.order_form_id(cfg) == "1111", "a published form is used")
 server.ORDER_FORM_STATE["off"] = True
 check(server.order_form_id(cfg) == "", "'off' stops it")

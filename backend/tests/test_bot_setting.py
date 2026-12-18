@@ -130,7 +130,11 @@ try:
         check(sent[-1]["text"]["body"] == server.BOT_RULE["query_done"], "and the customer is told", sent[-1])
 
         print("With a live form: every new chat starts with the menu; the form after every Order ID")
-        server.ORDER_FORMS[SHOP] = {"live_id": "2222"}
+        server.ORDER_FORMS[SHOP] = {"live_id": "1111"}  # an older published form: the Order ID alone
+        c.portal.call(server.send_order_form, CFG, "919000000554", "Q", "357900001111222288", "Wallet: Asha", "12")
+        check(sent[-1]["interactive"]["action"]["parameters"]["flow_action_payload"]["data"] == {"order_id": "357900001111222288"},
+              "an older live form gets the Order ID alone", sent[-1])
+        server.ORDER_FORMS[SHOP] = {"live_id": "2222", "draft_id": "2222", "draft_version": server.hashlib.sha256(server.order_form.flow_text(server.BOT_RULE["categories"], server.charm_chart_b64()).encode("utf-8")).hexdigest()[:16]}
         c.portal.call(server.handle_bot_message, CFG, "919000000555", "I ordered a wallet")
         check(sent[-1]["type"] == "interactive" and titles_of(sent[-1])[0] == "Share Order ID", "any first message gets the start menu", sent[-1])
         c.portal.call(server.handle_bot_message, CFG, "919000000555", "Share Order ID")

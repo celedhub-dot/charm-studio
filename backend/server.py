@@ -4887,6 +4887,16 @@ def charm_chart_b64() -> str:
         return ""
 
 
+def form_data(cfg: Dict[str, Any], order_id: str, product_name: str, charm: str) -> Dict[str, str]:
+    """The form's starting data. Typed details are filled in only when the live form is the current one (an older
+    published form takes the Order ID alone, until the new draft is published)."""
+    f = ORDER_FORMS.get(cfg.get("logical_id", "")) or {}
+    text = order_form.flow_text(BOT_RULE["categories"], charm_chart_b64())
+    current = f.get("live_id") and f.get("live_id") == f.get("draft_id") \
+        and f.get("draft_version") == hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return order_form.prefill(order_id, product_name, charm) if current else {"order_id": (order_id or "")[:60]}
+
+
 async def form_sent_for(biz: str, customer: str, order_id: str) -> bool:
     """Rule (BOT Rule sheet): the form goes once per order (Chats shows each one with its Order ID)."""
     if not order_id:
@@ -4908,7 +4918,7 @@ async def send_order_form(cfg: Dict[str, Any], to: str, question: str, order_id:
                             "action": {"name": "flow", "parameters": {
                                 "flow_message_version": "3", "flow_token": "order-form", "flow_id": flow_id,
                                 "flow_cta": "Fill details", "flow_action": "navigate",
-                                "flow_action_payload": {"screen": "ORDER", "data": order_form.prefill(order_id, product_name, charm)}}}}}
+                                "flow_action_payload": {"screen": "ORDER", "data": form_data(cfg, order_id, product_name, charm)}}}}}
     mark = FORM_MARK + (f" \u00b7 Order ID {order_id}" if order_id else "")
     resp = await send_payload(cfg, to, body, kind="text", text=f"{question}\n\n{mark}", source="bot")
     return resp.status_code < 300
