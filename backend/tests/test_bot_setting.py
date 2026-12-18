@@ -163,6 +163,34 @@ try:
         c.portal.call(server.prompt_for_details, CFG, "919000000556", dict(fields, _form_sent=""), 1)
         check(len(sent) == n + 1 and sent[-1]["type"] != "interactive", "the form goes once per order", sent[-1])
 
+        print("A filled form: confirmed with an Edit details button, never the form again (owner, 18 Dec 2026)")
+        n = len(sent)
+        c.portal.call(server.prompt_for_details, CFG, "919000000559", {
+            "order_id": "357900001111222233", "product_name": "Wallet: Asha",
+            "_product": "Order form\nOrder ID: 357900001111222233\nWallet - Name: Asha, Charm: Hhdh"}, 1)
+        check(len(sent) == n + 1 and (sent[-1]["type"] != "interactive" or sent[-1]["interactive"]["type"] != "flow"),
+              "a filled form with a charm that isn't a number: only the question, not the form again", sent[n:])
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000000560",
+                      "Order form\nOrder ID: 357900001111222244\nWallet - Name: Asha, Charm: 12, Colour: Black")
+        flows = [x for x in sent[n:] if x["type"] == "interactive" and x["interactive"]["type"] == "flow"]
+        body = flows[0]["interactive"]["body"]["text"] if flows else ""
+        check(len(flows) == 1 and flows[0]["interactive"]["action"]["parameters"]["flow_cta"] == "Edit details"
+              and "357900001111222244" in body and "Asha" in body
+              and flows[0]["interactive"]["action"]["parameters"]["flow_action_payload"]["data"]["a_name"] == "Asha",
+              "the saved order is confirmed on one message with an Edit details button", [x.get("interactive", x.get("text")) for x in sent[n:]])
+        check(sent[-1]["type"] == "interactive" and sent[-1]["interactive"]["type"] == "cta_url",
+              "then the Follow button", sent[-1])
+        check(server.EDIT_MARK in c.portal.call(server.db().fetchval,
+              "SELECT string_agg(body, ' ') FROM wa_messages WHERE customer_phone='919000000560'"), "Chats shows the edit form went")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000000560",
+                      "Order form\nOrder ID: 357900001111222244\nWallet - Name: Ravi, Charm: 12, Colour: Black")
+        flows = [x for x in sent[n:] if x["type"] == "interactive" and x["interactive"]["type"] == "flow"]
+        check(len(flows) == 1 and flows[0]["interactive"]["action"]["parameters"]["flow_cta"] == "Edit details"
+              and "Ravi" in flows[0]["interactive"]["body"]["text"],
+              "an edit made in the form: the update, with the Edit details button again", [x.get("interactive", x.get("text")) for x in sent[n:]])
+
         print("Follow buttons once the order is saved (owner, 18 Dec 2026)")
         n = len(sent)
         got = c.portal.call(server.send_follow_buttons, CFG, "919000000556", "357900001111222277", "")

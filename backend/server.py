@@ -4469,8 +4469,10 @@ async def prompt_for_details(cfg, customer, fields, step, language="", answer=""
         await db().execute(UPSERT_CONV_SQL, cfg["logical_id"], customer, step, fields)
         return
     # Rule (BOT Rule sheet): once the Order ID is in, the order form (Single / Combo, item, name and charm), once
+    # a filled form never gets the form back: only what is still missing is asked (e.g. a charm that isn't a number)
+    from_form = (fields.get("_product") or "").lstrip().startswith("Order form")
     if step_filled(fields, "order_id") and fields.get("_form_sent") != fields.get("order_id") and order_form_id(cfg) \
-            and not await form_sent_for(cfg["logical_id"], customer, fields.get("order_id", "")) and await send_order_form(
+            and not from_form and not await form_sent_for(cfg["logical_id"], customer, fields.get("order_id", "")) and await send_order_form(
                 cfg, customer, await localize_reply(BOT_RULE.get("form_text") or question, language), fields.get("order_id", ""),
                 fields.get("product_name", ""), fields.get("charm", "")):
         fields["_form_sent"] = fields.get("order_id", "")
@@ -4883,6 +4885,7 @@ def order_form_id(cfg: Dict[str, Any]) -> str:
 
 
 FORM_MARK = "\U0001F4CB Order form sent (Fill details)"
+EDIT_MARK = "\U0001F4CB Order form sent (Edit details)"  # Owner: the saved order's confirmation, with a button to edit it
 NEW_CHAT_HOURS = 12  # Rule (BOT Rule sheet): no message in the chat for this long: the next one starts a new chat
 
 
@@ -4925,7 +4928,7 @@ async def form_sent_for(biz: str, customer: str, order_id: str) -> bool:
 
 
 async def send_order_form(cfg: Dict[str, Any], to: str, question: str, order_id: str, product_name: str = "",
-                          charm: str = "") -> bool:
+                          charm: str = "", edit: bool = False) -> bool:
     """The order form with the bot's question as its text, the Order ID and anything already typed filled in
     (the customer checks or changes it in the form). Chats shows the message with a mark that the form went."""
     flow_id = order_form_id(cfg)
@@ -4935,9 +4938,9 @@ async def send_order_form(cfg: Dict[str, Any], to: str, question: str, order_id:
             "interactive": {"type": "flow", "body": {"text": question[:1000]},
                             "action": {"name": "flow", "parameters": {
                                 "flow_message_version": "3", "flow_token": "order-form", "flow_id": flow_id,
-                                "flow_cta": "Fill details", "flow_action": "navigate",
+                                "flow_cta": "Edit details" if edit else "Fill details", "flow_action": "navigate",
                                 "flow_action_payload": {"screen": "ORDER", "data": form_data(cfg, order_id, product_name, charm)}}}}}
-    mark = FORM_MARK + (f" \u00b7 Order ID {order_id}" if order_id else "")
+    mark = (EDIT_MARK if edit else FORM_MARK) + (f" \u00b7 Order ID {order_id}" if order_id else "")
     resp = await send_payload(cfg, to, body, kind="text", text=f"{question}\n\n{mark}", source="bot")
     return resp.status_code < 300
 
@@ -6413,10 +6416,15 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             summary += "\n\n" + await localize_reply(BOT_RULE["saved_text"], language)
         if answer:
             summary = answer + "\n\n" + summary
-        await send_wa(cfg, customer, summary)  # never the example picture with the saved summary
+        from_form = any(line.strip() == "Order form" for line in text.splitlines())
+        # Owner: a filled form is confirmed with an "Edit details" button on the same message (then the follow
+        # buttons); anything else gets the summary as text. Never the example picture with the saved summary.
+        if not (from_form and len(summary) <= 1000 and await send_order_form(
+                cfg, customer, summary, order["order_id"], order["product_name"] or "", order["charm"] or "", edit=True)):
+            await send_wa(cfg, customer, summary)
         # Rule (BOT Rule sheet): the form after every Order ID, with the saved details filled in to check or change
         # (not when the details just came from the form)
-        if order_form_id(cfg) and not any(line.strip() == "Order form" for line in text.splitlines()) \
+        if order_form_id(cfg) and not from_form \
                 and not await form_sent_for(biz, customer, order["order_id"]):
             await send_order_form(cfg, customer, await localize_reply(BOT_RULE.get("form_saved_text") or "", language)
                                   or "Tap Fill details to check your details.", order["order_id"],
@@ -6716,7 +6724,12 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
         lines = "\n".join(f"{_FIELD_TITLES[c]}: {charms_by_name(names_now, changes[c]) if c == 'charm' else changes[c]}" for c in cols)
         lines = "\n".join([lines, *added])
-        await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, f"{head}\n{lines}", out_note))))
+        msg = "\n\n".join(filter(None, (answer, f"{head}\n{lines}", out_note)))
+        # Owner: a change made in the form is confirmed with the "Edit details" button again
+        if not (any(ln.strip() == "Order form" for ln in said.splitlines()) and len(msg) <= 1000 and await send_order_form(
+                cfg, customer, msg, order["order_id"], changes.get("product_name", current["product_name"]),
+                changes.get("charm", current["charm"]), edit=True)):
+            await send_wa(cfg, customer, msg)
         return
     if out_note:
         await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, out_note))))
