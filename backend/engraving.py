@@ -160,6 +160,21 @@ class PieceName(str):
 TWO_SIDED = ("metal keychain", "keychain")
 
 
+def caption_cover(order: Dict[str, Any]) -> bool:
+    """A Caption passport cover: caption lines saved, or the customer confirmed it (form or chat)."""
+    return bool((order.get("caption") or "").strip()) or bool(re.search(r"caption\s+passport", order.get("notes") or "", re.I))
+
+
+def extra_piece(item: str, order: Dict[str, Any], first: str, rest: List[str]) -> "PieceName":
+    """Rule (BOT Rule sheet): names beyond the one a piece takes. Items with no extra option keep only the first name;
+    a Caption passport cover takes 3 names free; otherwise the rest are extra (Rs 20 each)."""
+    if item in cat.NO_EXTRA:
+        return PieceName(first)
+    if item == "passport cover" and caption_cover(order):
+        return PieceName(" / ".join([first] + list(rest[:2])), rest[2:])
+    return PieceName(first, rest)
+
+
 def item_of(order: Dict[str, Any]) -> str:
     m = re.search(r"Item:\s*([^;]+)", order.get("notes") or "")
     if not m:
@@ -335,7 +350,7 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
                 elif len(mine) == 2 and item in TWO_SIDED and n == 1:
                     out.append((item, o, PieceName(mine[0], back=mine[1]), n))  # Rule: a metal keychain's back side is free
                 elif len(mine) > 1:
-                    out.append((item, o, PieceName(mine[0], mine[1:]), n))  # Rule: more names than the item takes are extra
+                    out.append((item, o, extra_piece(item, o, mine[0], mine[1:]), n))  # Rule: more names than the item takes are extra
                 else:
                     out.append((item, o, mine[0] if mine else whole, n))
             elif len(names) > 1 and (_PAIR_RX.search(title or "") or n >= len(names) or all(front_back(x) for x in names)):
@@ -349,7 +364,7 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
                     out.append((item, o, PieceName(clean[0], back=clean[1]), n))
                 else:  # Rule (Master Prompt): one name per piece; the names beyond are extra (Rs 20 each)
                     out += [(item, o, x, 1) for x in clean[:n - 1]]
-                    out.append((item, o, PieceName(clean[n - 1], clean[n:]), 1))
+                    out.append((item, o, extra_piece(item, o, clean[n - 1], clean[n:]), 1))
             else:
                 out.append((item, o, (o.get("product_name") or "").strip(), n))
     if combo and known:

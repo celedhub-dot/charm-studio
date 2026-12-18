@@ -59,7 +59,7 @@ PRODUCT_ALIASES = {
     "imported pc": "imported passport cover", "ip": "imported passport cover",
     "pen": "st pen", "stp": "st pen", "st pen": "st pen", "gp": "glitter pen",
     "l keychain": "leather keychain", "lkey": "leather keychain", "imported keychain": "leather keychain", "ik": "leather keychain",
-    "imk": "leather keychain",
+    "imk": "leather keychain", "alpha keychain": "leather keychain", "alpha": "leather keychain",
     "mkey": "metal keychain", "mkeychain": "metal keychain", "keychain": "metal keychain",
     "home keychain": "house keychain", "doctor keychain": "ca keychain", "advoc keychain": "ca keychain",
     "advocate keychain": "ca keychain", "name chain": "necklace chain", "chain": "chain pendant", "cp": "chain pendant",
@@ -118,6 +118,8 @@ def items_from_products(products: List[Tuple[str, int]], table: Dict[str, Tuple[
             counts[item] = counts.get(item, 0) + n
     return ", ".join(f"{counts[i]} {i}" if counts[i] > 1 else i for i in ITEM_ORDER if i in counts)
 LOGO_OK = {"metal keychain", "keychain", "leather keychain"}
+# Rule (BOT Rule sheet): items with no extra name or charm option. A customer who gives more gets the first one used.
+NO_EXTRA = {"pen", "glitter pen", "metal pen", "leather keychain", "bracelet", "kada", "rakhi", "chain", "luggage tag"}
 COLOUR_CHANGE_OK = {"wallet", "purse", "clutch", "passport cover"}
 
 _RX = [
@@ -125,7 +127,7 @@ _RX = [
     ("clutch", r"clutch"),
     ("purse", r"\bpurse\b|(?:ladies|women'?s?|womens)\b[^|]{0,30}\bwallet|wallet for (?:ladies|women)"),
     ("wallet", r"wallet"),
-    ("leather keychain", r"lea?ther\s+key\s*-?\s*(?:chain|ring)"),
+    ("leather keychain", r"lea?ther\s+key\s*-?\s*(?:chain|ring)|\b(?:mk|alpha|imported)\s+key\s*-?\s*(?:chain|ring)"),
     ("luggage tag", r"luggage|laggauge|bag\s*tag|baggage"),
     ("sunglasses cover", r"(?:sun\s*glass(?:es)?|(?:eye\s*)?glasses|eye\s*glass|goggles?|spectacles?|specs|eye\s*wear)\s*(?:cover|case|pouch|holder)"),
     ("metal keychain", r"(?:metal|steel|metallic|engraved|laser)\b[^|]{0,40}key\s*-?\s*(?:chain|ring)|key\s*-?\s*(?:chain|ring)[^|]{0,40}\b(?:metal|steel|metallic)"),

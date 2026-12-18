@@ -123,12 +123,13 @@ txt = engraving.txt_blocks_for_page(sets("Asha | Ravi | Neha"), S, 3, "")
 check([x[1][0] for x in txt if x[0] == "diary"] == ["Asha", "Ravi", "Neha"] and len(txt) == 6, "the .txt: one name per piece, in set order", txt)
 six = sets("Asha | Ravi | Neha | Tina | Veer | Zoya", qty="6")
 b = box(six, S, 3)
-check(b.count("Diary") == 3 and b.count("ST Pen") == 3 and "Set 3\nST Pen  Name - Neha, Tina, Veer, Zoya (extra)" in b and server.EXTRA_NOTE in b,
-      "6 names and 'qty 6' on a label for 3: 3 sets, the rest extra", b)
+check(b.count("Diary") == 3 and b.count("ST Pen") == 3 and "Set 3\nST Pen  Name - Neha\nDiary  Name - Neha, Tina, Veer, Zoya (extra)" in b and server.EXTRA_NOTE in b,
+      "6 names and 'qty 6' on a label for 3: 3 sets, the rest extra (on the diary: a pen takes no extra name)", b)
 check("Check: order saved as Qty 6, label is Qty 3" in b, "the team is told the two quantities differ", b)
 check(box(sets("Dr. Asha / Asha Rao"), S, 2).count("Dr. Asha / Asha Rao") == 4, "a choice of spellings isn't two names")
 msg = server.details_ask_text("360000000000000901", server.label_missing(six, S, 3, None))
-check("ST Pen + Diary: extra name Tina" in msg and "total \u20b960" in msg, "an extra name for both items is charged once", msg)
+check("- Diary: extra name Tina" in msg and "Pen" not in msg.split("more than your set")[1] and "total \u20b960" in msg,
+      "extra names go on the diary only (a pen takes no extra name), charged once each", msg)
 two = sets("Asha | Ravi")
 b, miss = box(two, S, 3), server.label_missing(two, S, 3, None)
 check(b.endswith("Set 3\nST Pen\nDiary") and server.MISSING_NOTE in b, "2 names for 3 sets: the third set is blank, red note", b)

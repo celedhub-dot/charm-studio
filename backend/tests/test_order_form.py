@@ -1,0 +1,250 @@
+"""BOT Rule sheet: the WhatsApp order form (its Flow JSON, its answer read as a message, sent once after the Order ID)
+and the item rules (no extra name/charm on pens, leather keychains, bracelets, chains and luggage tags; 3 free names
+and charms on a Caption passport cover; MK / Imported / Alpha keychains are leather). Made-up numbers and names.
+
+    cd backend
+    .venv/Scripts/python.exe tests/test_order_form.py
+"""
+import asyncio
+import json
+import os
+import re
+import secrets
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+load_dotenv(BACKEND / ".env")
+os.environ.update({"DB_SCHEMA": "charm_test_order_form", "AUTH_SECRET": secrets.token_urlsafe(48), "WA_NUMBERS": "",
+                   "ANTHROPIC_API_KEY": "", "OCR_URL": "", "OCR_KEY": ""})
+
+import catalogue as cat  # noqa: E402
+import engraving as E  # noqa: E402
+import order_form as F  # noqa: E402
+import server  # noqa: E402
+
+passed = 0
+
+
+def check(cond, label, extra=""):
+    global passed
+    if not cond:
+        raise AssertionError(f"FAILED: {label} {extra}")
+    passed += 1
+    print(f"  ok  {label}")
+
+
+def row(**kw):
+    return {"order_id": "1", "quantity": "", "notes": "", "charm": "", "caption": "", **kw}
+
+
+print("The form's Flow JSON")
+CATS = server.BOT_RULE["categories"]
+flow = F.flow_json(CATS)
+screens = {s["id"]: s for s in flow["screens"]}
+check(len(screens) == len(flow["screens"]), "screen ids are unique")
+check(all(re.fullmatch(r"[A-Z_]+", i) for i in screens), "screen ids are capital letters and _ only")
+targets, problems = [], []
+
+
+def walk(node, screen):
+    if isinstance(node, dict):
+        act = node.get("on-click-action")
+        if act:
+            if act["name"] == "navigate":
+                targets.append(act["next"]["name"])
+            elif act["name"] == "complete" and not screen.get("terminal"):
+                problems.append(f"{screen['id']}: complete on a screen that isn't terminal")
+            pay = act.get("payload") or {}
+            if screen["id"] != "ORDER" and set(pay) != set(F.ALL_KEYS):
+                problems.append(f"{screen['id']}: payload misses keys")
+            for v in pay.values():
+                m = re.fullmatch(r"\$\{(data|form)\.(\w+)\}", v) if v.startswith("${") else None
+                if v.startswith("${") and not m:
+                    problems.append(f"{screen['id']}: bad reference {v}")
+                if m and m.group(1) == "data" and m.group(2) not in screen["data"]:
+                    problems.append(f"{screen['id']}: {v} not in the screen's data")
+                if m and m.group(1) == "form" and m.group(2) not in names_on(screen):
+                    problems.append(f"{screen['id']}: {v} is no box on the screen")
+        if node.get("type") == "TextInput" and len(node["label"]) > 20:
+            problems.append(f"{screen['id']}: label too long {node['label']}")
+        if node.get("type") == "Footer" and len(node["label"]) > 35:
+            problems.append(f"{screen['id']}: footer label too long")
+        if node.get("type") == "NavigationList" and len(node["list-items"]) > 20:
+            problems.append(f"{screen['id']}: more than 20 list items")
+        for v in node.values():
+            walk(v, screen)
+    elif isinstance(node, list):
+        for v in node:
+            walk(v, screen)
+
+
+def names_on(screen):
+    return {c.get("name") for c in screen["layout"]["children"] if isinstance(c, dict)}
+
+
+for s in flow["screens"]:
+    walk(s["layout"], s)
+check(not problems, "every action, payload and box is valid", problems[:5])
+check(set(targets) <= set(screens), "every 'next' screen exists", set(targets) - set(screens))
+check(set(screens) - set(targets) == {"ORDER"}, "every screen can be reached from the Order ID screen")
+pick = [c for c in screens["PICK_SOLO"]["layout"]["children"] if c["type"] == "NavigationList"][0]["list-items"]
+check([i["main-content"]["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 14,
+      "the item list follows the sheet's 14 categories")
+check(any(i["id"] == "done" for i in screens["PICK_THREE"]["layout"]["children"][0]["list-items"])
+      and not any(i["id"] == "done" for i in screens["PICK_TWO"]["layout"]["children"][0]["list-items"]),
+      "a combo needs at least 2 items, and stops at 4")
+boxes = lambda sid: [c.get("label") for c in screens[sid]["layout"]["children"] if c.get("type") == "TextInput"]  # noqa: E731
+check(boxes("NONE_CONE_PAID_SOLO") == ["Name", "Charm number", "Extra name", "Extra charm"], "wallet: name, charm and the paid extras")
+check(boxes("NONE_CZERO_NONE_SOLO") == ["Name"] and boxes("NONE_CONE_NONE_SOLO") == ["Name", "Charm number"],
+      "pen: one name; leather keychain: one name and charm, no extras")
+check(boxes("NONE_CZERO_SIDES_SOLO") == ["Front side name", "Back side name"], "metal keychain: front and back")
+check(boxes("NZERO_CZERO_NONE_SOLO") == [], "belt, rose, card: nothing to fill")
+check(boxes("NONE_CTWO_CAPTION_SOLO") == ["Name", "2nd name", "3rd name", "Charm number", "2nd charm", "3rd charm"],
+      "passport cover: 1 name and 2 charms, room for 3 with the Caption question")
+check(len(F.flow_text(CATS)) < 1_000_000, "the form is well under Meta's size limit")
+
+print("The form's answer becomes the message the bot reads")
+ans = {"order_id": "123456789012", "mode": "combo", "a_item": "Wallet", "a_name": "Rahul", "a_charm": "12", "a_xname": "Priya",
+       "b_item": "Metal keychain", "b_name": "Ravi", "b_back": "98765", "c_item": "Belt", "d_item": "${data.d_item}"}
+got = F.reply_text(json.dumps(ans), CATS)
+check(got == "Order form\nCombo of 3 items\nOrder ID: 123456789012\nWallet - Name: Rahul, Charm: 12, Extra name: Priya\n"
+             "Metal keychain - Front side: Ravi, Back side: 98765\nBelt - no name or charm needed", "combo answer", got)
+pp = F.reply_text(json.dumps({"order_id": "1", "a_item": "Passport cover", "a_name": "Asha", "a_name_two": "Ravi",
+                              "a_name_three": "Dev", "a_charm": "1", "a_charm_two": "2", "a_charm_three": "3", "a_caption": "yes"}), CATS)
+check("Passport cover - Name: Asha / Ravi / Dev, Charm: 1, 2, 3, Caption passport cover: yes" in pp, "caption passport cover", pp)
+check(F.reply_text("not json", CATS) == "" and F.reply_text("{}", CATS) == "", "a broken answer gives nothing")
+msg = {"type": "interactive", "interactive": {"type": "nfm_reply", "nfm_reply": {"response_json": json.dumps(
+    {"order_id": "123456789012", "a_item": "Pen", "a_name": "Dev", "flow_token": "order-form"})}}}
+check(server.message_content(msg) == ("text", "Order form\nOrder ID: 123456789012\nPen - Name: Dev"),
+      "the webhook reads the form's answer as text", server.message_content(msg))
+
+print("Item rules from the sheet")
+check(cat.items_in("MK Keychain") == ["leather keychain"] and cat.items_in("Alpha keychain") == ["leather keychain"]
+      and cat.items_in("Imported keychain") == ["leather keychain"], "MK, Alpha and Imported keychains are leather (take a charm)")
+check(cat.items_in("CA keychain") == ["keychain"] and cat.items_in("House keychain") == ["keychain"], "house and CA keychains stay metal")
+pen = E.label_pieces([row(product_name="Dev | Ravi")], "[set: pen] Pen", 1)
+check(pen[0][2] == "Dev" and not getattr(pen[0][2], "extra", []), "pen: the first name is kept, no extra charged", pen)
+kc = E.label_pieces([row(product_name="Dev | Ravi")], "[set: leather keychain] MK keychain", 1)
+check(kc[0][2] == "Dev" and not getattr(kc[0][2], "extra", []), "leather keychain: first name only")
+w = E.label_pieces([row(product_name="Dev | Ravi")], "[set: wallet] Wallet", 1)
+check(w[0][2] == "Dev" and w[0][2].extra == ["Ravi"], "wallet: the second name is extra (Rs 20)")
+cap = E.label_pieces([row(product_name="Asha | Ravi | Dev", notes="Caption passport cover")], "[set: passport cover] Passport cover", 1)
+check(cap[0][2] == "Asha / Ravi / Dev" and not cap[0][2].extra, "Caption passport cover: 3 names free", cap)
+plain = E.label_pieces([row(product_name="Asha | Ravi | Dev")], "[set: passport cover] Passport cover", 1)
+check(plain[0][2] == "Asha" and plain[0][2].extra == ["Ravi", "Dev"], "plain passport cover: names 2 and 3 are extra")
+check(server.limit_charms("3, 5", "leather keychain", False) == ("3", ""), "leather keychain: the first charm, nothing to pay")
+check(server.limit_charms("3, 5", "wallet", False) == ("3", "5"), "wallet: the second charm is extra")
+check(server.limit_charms("1, 2, 3", "passport cover", E.caption_cover({"notes": "Caption passport cover"})) == ("1, 2, 3", ""),
+      "Caption passport cover: 3 charms free")
+check(server.limit_charms("1, 2, 3", "passport cover", False) == ("1, 2", "3"), "plain passport cover: the third charm is extra")
+check(server.piece_extras("luggage tag", row(), "Dev", "4, 6", 1) == ([], []), "luggage tag: no extras at label time")
+check("no extra name or" in server.EXTRA_LIMITS and "Caption" in server.EXTRA_LIMITS, "the bot is told these rules")
+
+print("Bot setting: the BOT Rule is editable")
+import bot_rule as B  # noqa: E402
+try:
+    B.clean({"categories": [{"title": "Pen"}, {"title": "pen"}]})
+    check(False, "duplicate categories are refused")
+except ValueError as exc:
+    check("Two categories" in str(exc), "duplicate categories are refused")
+try:
+    B.clean({"menu": [{"title": f"Option {i}"} for i in range(11)]})
+    check(False, "more than 10 menu options are refused")
+except ValueError:
+    check(True, "more than 10 menu options are refused (WhatsApp's limit)")
+r = B.clean({"categories": [{"title": "Keyring", "items": "MK Keychain", "names": "2", "charms": 9, "extras": "bogus"}],
+             "menu": [{"title": "  Share   Order ID ", "reply": "Send it"}], "instructions": "Be brief."})
+check(r["categories"][0]["names"] == 2 and r["categories"][0]["charms"] == 3 and r["categories"][0]["extras"] == "none",
+      "numbers kept to 0-3; an unknown extras choice falls back to none", r["categories"])
+check(r["menu"][0]["title"] == "Share Order ID" and r["menu"][0]["id"] == "opt1", "menu titles are tidied")
+check("Owner's extra instructions: Be brief." in B.ai_text(r), "the owner's instructions reach the bot")
+server.apply_bot_rule({"categories": [{"title": "Wallet", "items": "MK Wallet", "names": 1, "charms": 2, "extras": "none"}]})
+check("wallet" in cat.NO_EXTRA and "pen" not in cat.NO_EXTRA and server.free_charms("wallet", False) == 2,
+      "a category changed to 'no extras' with 2 charms: the label and bot follow it")
+server.apply_bot_rule({})
+check("pen" in cat.NO_EXTRA and "wallet" not in cat.NO_EXTRA and server.free_charms("wallet", False) == 1
+      and server.free_charms("passport cover", True) == 3 and server.free_charms("passport cover", False) == 2,
+      "back to the sheet: pens no extras, wallet 1 charm, passport 2 (3 with a caption)")
+rows = B.menu_rows(server.BOT_RULE, editable=False, returning=False)
+check([x["title"] for x in rows] == ["Share Order ID", "Item question", "Bulk order", "Delivery time"], "new customer's menu", rows)
+rows = B.menu_rows(server.BOT_RULE, editable=True, returning=True)
+check([x["title"] for x in rows] == ["Share Order ID", "Edit my details", "Item question", "Bulk order", "Delivery time", "New query"],
+      "returning customer: edit (while the label isn't made) and New query", rows)
+check(server.menu_choice("delivery TIME")["id"] == "delivery" and server.menu_choice("my order id is 5") is None,
+      "a picked option is recognised; ordinary messages are not")
+
+print("The form is sent once, after the Order ID, only when it is live")
+cfg = {"logical_id": "Shop", "provider": "meta"}
+check(server.order_form_id(cfg) == "", "no live form: not sent")
+server.ORDER_FORMS["Shop"] = {"live_id": "1111", "draft_status": "PUBLISHED"}
+check(server.order_form_id(cfg) == "1111", "a published form is used")
+server.ORDER_FORM_STATE["off"] = True
+check(server.order_form_id(cfg) == "", "'off' stops it")
+server.ORDER_FORM_STATE.clear()
+sent = []
+
+
+class Resp:
+    status_code = 200
+
+    def json(self):
+        return {"messages": [{"id": "x"}]}
+
+
+async def fake_send_payload(cfg_, to, body, kind, text, source, media=None):
+    sent.append(body)
+    return Resp()
+
+
+server.send_payload = fake_send_payload
+ok = asyncio.run(server.send_order_form(cfg, "910000000001", "Please share the name and charm.", "123456789012"))
+p = sent[0]["interactive"]
+check(ok and p["type"] == "flow" and p["action"]["parameters"]["flow_id"] == "1111"
+      and p["action"]["parameters"]["flow_action_payload"] == {"screen": "ORDER", "data": {"order_id": "123456789012"}}
+      and p["body"]["text"] == "Please share the name and charm.", "the form message carries the question and the Order ID")
+
+
+class FakeDB:
+    def __init__(self):
+        self.saved = []
+
+    async def fetchrow(self, *a):
+        return None
+
+    async def fetchval(self, *a):
+        return True
+
+    async def execute(self, sql, *a):
+        self.saved.append(a)
+
+
+fake = FakeDB()
+server.db = lambda: fake
+texts = []
+
+
+async def fake_send_wa(cfg_, to, text, source="bot"):
+    texts.append(text)
+    return Resp()
+
+
+async def same(q, lang):
+    return q
+
+
+server.send_wa, server.localize_reply = fake_send_wa, same
+sent.clear()
+fields = {"order_id": "123456789012"}
+asyncio.run(server.prompt_for_details(cfg, "910000000001", fields, 1))
+check(len(sent) == 1 and fields.get("_form_sent") == "yes" and not texts, "after the Order ID: the form, not a typed question")
+asyncio.run(server.prompt_for_details(cfg, "910000000001", fields, 1))
+check(len(sent) == 1 and texts, "never twice: then the bot asks in words")
+sent.clear()
+texts.clear()
+asyncio.run(server.prompt_for_details(cfg, "910000000001", {}, 0))
+check(not sent, "no Order ID yet: no form (the bot asks for the Order ID first)")
+print(f"\nALL {passed} CHECKS PASSED")

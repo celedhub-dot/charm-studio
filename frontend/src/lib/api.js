@@ -84,6 +84,9 @@ export const getLoginHistory = () => api.get("/account/logins").then((r) => r.da
 // Settings
 export const getSettings = () => api.get("/settings").then((r) => r.data);
 export const saveSettings = (section, data) => api.put(`/settings/${section}`, data).then((r) => r.data);
+export const getBotRule = () => api.get("/settings/bot-rule").then((r) => r.data);
+export const saveBotRule = (rule) => api.put("/settings/bot-rule", { rule }).then((r) => r.data);
+export const publishOrderForm = () => api.post("/settings/order-form/publish").then((r) => r.data);
 export const getSystemStatus = () => api.get("/system/status").then((r) => r.data);
 
 // Orders

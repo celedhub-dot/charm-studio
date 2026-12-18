@@ -121,7 +121,7 @@ try:
         tok = r.json()["token"]
         employee = "emp101@gmail.com"
         access = c.get("/api/employee", headers=H(tok)).json()
-        assert access["username"] == employee and len(access["permissions"]) == 14
+        assert access["username"] == employee and len(access["permissions"]) == 15
         temporary = c.post("/api/employee/temporary-password", headers=H(tok)).json()["password"]
         first = c.post("/api/auth/login", json={"email": employee, "password": temporary}).json()
         assert first["scope"] == "password"
@@ -265,7 +265,8 @@ try:
         c.portal.call(chat)
         texts = [m["text"] for m in wa_sent[-5:]]
         check(texts[0] == "Namaste! Order ID bhejiye." and texts[1] == "Charm par kaunsa naam?", "bot uses custom questions")
-        check(texts[-1] == "Dhanyavaad from Priya Charms! 1234567890123_1 / Aarav / 46 (Red heart) / - {unknown}", "thank-you placeholders filled", texts[-1])
+        check(texts[-1].startswith("Dhanyavaad from Priya Charms! 1234567890123_1 / Aarav / 46 (Red heart) / - {unknown}")
+              and texts[-1].endswith(server.BOT_RULE["saved_text"]), "thank-you placeholders filled, then the BOT Rule's saved message", texts[-1])
 
         print("Rename and delete")
 

@@ -1,11 +1,13 @@
 import { useSearchParams } from "react-router";
-import { UserCircle, WhatsappLogo, Storefront, Tag, ShieldCheck, FileText, AddressBook, Package } from "@phosphor-icons/react";
+import { UserCircle, WhatsappLogo, Storefront, Tag, ShieldCheck, FileText, AddressBook, Package, Robot } from "@phosphor-icons/react";
 import { PageHeader } from "../components/common";
+import { useSession } from "../lib/session";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "../components/ui/overlays";
 import AccountTab from "./settings/AccountTab";
 import WhatsAppNumbersTab from "./settings/WhatsAppNumbersTab";
 import TemplatesTab from "./settings/TemplatesTab";
 import ShopBotTab from "./settings/ShopBotTab";
+import BotRuleTab from "./settings/BotRuleTab";
 import LabelsTab from "./settings/LabelsTab";
 import SecurityTab from "./settings/SecurityTab";
 import EmployeeTab from "./settings/EmployeeTab";
@@ -20,32 +22,42 @@ const TABS = [
   { id: "catalogue", label: "Catalogue", icon: Package, Component: CatalogueTab },
   { id: "templates", label: "Templates", icon: FileText, Component: TemplatesTab },
   { id: "shop", label: "Shop & bot", icon: Storefront, Component: ShopBotTab },
+  { id: "botrule", label: "Bot setting", icon: Robot, Component: BotRuleTab },
   { id: "labels", label: "Label defaults", icon: Tag, Component: LabelsTab },
   { id: "security", label: "Security", icon: ShieldCheck, Component: SecurityTab },
 ];
 
 export default function Settings() {
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some((t) => t.id === params.get("tab")) ? params.get("tab") : "account";
+  const { me } = useSession();
+  // staff see only what their access allows (Bot setting with that permission)
+  const tabs = me?.role === "employee" ? TABS.filter((t) => t.id === "botrule" && me.permissions.includes("bot_rule")) : TABS;
+  const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab") : tabs.some((t) => t.id === "account") ? "account" : tabs[0]?.id || "account";
 
   return (
     <div>
       <PageHeader title="Settings" subtitle="Your account, WhatsApp numbers, message templates, bot wording and app preferences." />
-      <Tabs value={tab} onValueChange={(v) => setParams({ tab: v }, { replace: true })}>
-        <div className="-mx-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none] sm:mx-0 sm:px-0 [&::-webkit-scrollbar]:hidden">
-          <TabsList className="w-max">
-            {TABS.map(({ id, label, icon: Icon }) => (
-              <TabsTrigger key={id} value={id} data-testid={`settings-tab-${id}`}>
-                <Icon size={16} /> {label}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+      <Tabs
+        value={tab}
+        onValueChange={(v) => setParams({ tab: v }, { replace: true })}
+        orientation="vertical"
+        className="flex flex-col gap-4 md:flex-row md:items-start"
+      >
+        {/* the settings options, one under the other (top to bottom) */}
+        <TabsList className="h-auto w-full flex-col items-stretch md:sticky md:top-4 md:w-56 md:shrink-0" data-testid="settings-list">
+          {tabs.map(({ id, label, icon: Icon }) => (
+            <TabsTrigger key={id} value={id} data-testid={`settings-tab-${id}`} className="justify-start">
+              <Icon size={16} /> {label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <div className="min-w-0 flex-1">
+          {tabs.map(({ id, Component }) => (
+            <TabsContent key={id} value={id} className="page-enter mt-0">
+              <Component />
+            </TabsContent>
+          ))}
         </div>
-        {TABS.map(({ id, Component }) => (
-          <TabsContent key={id} value={id} className="page-enter">
-            <Component />
-          </TabsContent>
-        ))}
       </Tabs>
     </div>
   );

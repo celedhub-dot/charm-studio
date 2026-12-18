@@ -1,0 +1,182 @@
+"""The BOT Rule (owner's sheet, part of the Master Prompt), editable in Settings > Bot setting.
+
+Holds the rule text, the start menu, the order form's categories (names, charms, extras) and free instructions.
+The app uses it for: the start menu, the WhatsApp order form, which items take no extra name/charm, how many charms
+are included, and extra instructions given to the bot's AI.
+"""
+import copy
+import re
+from typing import Any, Dict, List, Tuple
+
+EXTRAS = {
+    "paid": "Extra name and charm, Rs 20 each",
+    "none": "No extra name or charm",
+    "sides": "Front and back name (back free)",
+    "caption": "3 names and charms free on a Caption cover, else Rs 20 each",
+}
+
+DEFAULT: Dict[str, Any] = {
+    "rule_text": [
+        "For customer chat, the bot asks: \"Place Order & share Order ID, Name and Charm (if applicable)\". It also gives "
+        "options for the Order ID and other questions: item related, bulk order related and delivery time (tracking is on "
+        "the Meesho portal for Meesho customers and the Flipkart portal for Flipkart customers).",
+        "If the customer gives the Order ID, the bot records it and shares the product list to choose from by category. "
+        "If the customer has not given the Order ID, it asks for it. The list is a drop-down with scroll. Before the list "
+        "there are 2 options: 1. Single item, 2. Combo or multiple item set. For a single item the customer picks one "
+        "category; for a combo, 2 to 4. After a category is chosen, its name and charm boxes are shown as below.",
+        "After all details are filled, the bot tells the customer their customisation details are saved; they will be "
+        "checked with the order and the name printed on the product.",
+        "If the customer wants to edit, the bot gives the form to edit within the bot reply time, before the label is "
+        "filled and downloaded.",
+        "If a customer writes again after an order (in an old or new chat, or for a new order), the bot starts with the "
+        "Order ID option or the New query option.",
+    ],
+    "menu_on": True,
+    "menu_text": "Hi! 😊 Please place your order on {platform} and share your Order ID, the name to print and the charm "
+                 "number (if applicable). You can also choose an option below.",
+    "returning_text": "Welcome back! 😊 Please choose an option below.",
+    "menu_button": "Choose an option",
+    "menu": [
+        {"id": "order", "title": "Share Order ID", "reply": "Please send your Order ID. You'll find it in the {platform} app under My Orders."},
+        {"id": "edit", "title": "Edit my details", "reply": "You can change your name and charm details until your label is made. Tap Fill details below."},
+        {"id": "item", "title": "Item question", "reply": "Sure! Please type your question about the item."},
+        {"id": "bulk", "title": "Bulk order", "reply": "Please share the item, the quantity and the names you need. Our team will reply soon."},
+        {"id": "delivery", "title": "Delivery time", "reply": "You can track your parcel in the {platform} app: open My Orders and tap your order."},
+        {"id": "query", "title": "New query", "reply": "Sure! Please type your question."},
+    ],
+    "form_on": True,
+    "form_text": "Thank you! Please tap Fill details to choose a single item or a combo and fill the name and charm.",
+    "saved_text": "Your customisation details are saved. They will be checked with your order and the name will be printed on your product.",
+    "categories": [
+        {"title": "Wallet", "description": "Purse, mens wallet", "items": "MK Wallet, Imported Wallet, Premium Wallet, Grain Wallet, Texture Wallet, Changer Wallet, Leher Wallet, Hornbull Wallet", "names": 1, "charms": 1, "extras": "paid", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
+        {"title": "Passport cover", "description": "Passport holder", "items": "Imported Passport Cover, MK Passport Cover, Glitter Passport Cover, Caption Passport Cover, Texture Passport Cover, Croco Passport Cover", "names": 1, "charms": 2, "extras": "caption", "remarks": "3 names and charms: ask if it is a Caption passport cover. Yes: all 3 free. No: Rs 20 each for the extra name and charm."},
+        {"title": "Pen", "description": "ST, glitter, designer", "items": "ST Pen, Pen, Glitter Pen, Designer Pen, Top Silver Pen", "names": 1, "charms": 0, "extras": "none", "remarks": "No extra name option."},
+        {"title": "Diary", "description": "", "items": "Diary", "names": 1, "charms": 1, "extras": "paid", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
+        {"title": "Ladies wallet", "description": "Clutch", "items": "Plain 3 Fold Clutch, Plain Ladies Wallet, 2 Fold Clutch, 3 Fold Clutch, Ladies Wallet, Minimal Clutch, Plain Minimal Clutch", "names": 1, "charms": 1, "extras": "paid", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
+        {"title": "Metal keychain", "description": "House, CA, doctor", "items": "Metal Keychain, House Keychain, Home Keychain, CA Keychain, Doctor Keychain, Advocate Keychain", "names": 1, "charms": 0, "extras": "sides", "remarks": "Front and back name if they want, otherwise one name."},
+        {"title": "Leather keychain", "description": "MK, imported, alpha", "items": "MK Keychain, Imported Keychain, Alpha Keychain", "names": 1, "charms": 1, "extras": "none", "remarks": "No extra name and charm option."},
+        {"title": "Bracelet", "description": "Rakhi, kada", "items": "Rakhi, Bracelet, Silver Kada, Golden Kada", "names": 1, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
+        {"title": "Sunglasses cover", "description": "Specs cover", "items": "Sunglasses Cover, Specs Cover", "names": 1, "charms": 1, "extras": "paid", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
+        {"title": "Necklace chain", "description": "Name chain", "items": "Necklace Chain, Name Chain", "names": 1, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
+        {"title": "Luggage tag", "description": "", "items": "Luggage Tag", "names": 1, "charms": 1, "extras": "none", "remarks": "No extra name and charm option."},
+        {"title": "Belt", "description": "", "items": "Belt", "names": 0, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
+        {"title": "Rose", "description": "", "items": "Rose", "names": 0, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
+        {"title": "Card", "description": "", "items": "Card", "names": 0, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
+    ],
+    "instructions": "",
+}
+
+FIXED_MENU = ("order", "edit")  # menu options with their own action (ask for the Order ID / send the edit form)
+
+
+def _text(v: Any, limit: int) -> str:
+    return str(v or "").strip()[:limit]
+
+
+def _one_line(v: Any, limit: int) -> str:
+    return " ".join(str(v or "").split())[:limit]
+
+
+def clean(rule: Dict[str, Any]) -> Dict[str, Any]:
+    """The rule as saved: checked against WhatsApp's limits. Raises ValueError with a message staff can act on."""
+    out = copy.deepcopy(DEFAULT)
+    if not isinstance(rule, dict):
+        return out
+    if isinstance(rule.get("rule_text"), list):
+        out["rule_text"] = [t for t in (_text(x, 2000) for x in rule["rule_text"][:30]) if t]
+    for key, limit in (("menu_text", 1000), ("returning_text", 1000), ("form_text", 1000), ("saved_text", 1000),
+                       ("instructions", 6000)):
+        if key in rule:
+            out[key] = _text(rule[key], limit)
+    if "menu_button" in rule:
+        out["menu_button"] = _one_line(rule["menu_button"], 20) or DEFAULT["menu_button"]
+    for key in ("menu_on", "form_on"):
+        if key in rule:
+            out[key] = bool(rule[key])
+    if isinstance(rule.get("menu"), list):
+        menu, seen = [], set()
+        for i, row in enumerate(rule["menu"]):
+            if not isinstance(row, dict):
+                continue
+            title = _one_line(row.get("title"), 24)
+            if not title:
+                continue
+            rid = re.sub(r"[^a-z0-9_]", "", str(row.get("id") or "").lower())[:30] or f"opt{i + 1}"
+            while rid in seen:
+                rid += "x"
+            seen.add(rid)
+            if title.casefold() in {m["title"].casefold() for m in menu}:
+                raise ValueError(f"Two menu options are called '{title}'.")
+            menu.append({"id": rid, "title": title, "reply": _text(row.get("reply"), 1000)})
+        if len(menu) > 10:
+            raise ValueError("WhatsApp shows at most 10 menu options.")
+        out["menu"] = menu
+    if isinstance(rule.get("categories"), list):
+        cats, titles = [], set()
+        for row in rule["categories"]:
+            if not isinstance(row, dict):
+                continue
+            title = _one_line(row.get("title"), 30)
+            if not title:
+                continue
+            if title.casefold() in titles:
+                raise ValueError(f"Two categories are called '{title}'.")
+            titles.add(title.casefold())
+            try:
+                names = max(0, min(3, int(row.get("names") or 0)))
+                charms = max(0, min(3, int(row.get("charms") or 0)))
+            except (TypeError, ValueError):
+                raise ValueError(f"'{title}': names and charms must be numbers (0 to 3).") from None
+            extras = row.get("extras") if row.get("extras") in EXTRAS else "none"
+            cats.append({"title": title, "description": _one_line(row.get("description"), 20),
+                         "items": _one_line(row.get("items"), 600), "names": names, "charms": charms,
+                         "extras": extras, "remarks": _text(row.get("remarks"), 500)})
+        if not cats:
+            raise ValueError("Keep at least one category.")
+        if len(cats) > 19:
+            raise ValueError("The form's list shows at most 19 categories.")
+        out["categories"] = cats
+    return out
+
+
+def menu_rows(rule: Dict[str, Any], editable: bool, returning: bool) -> List[Dict[str, str]]:
+    """The start menu: 'Edit my details' only while the saved order can still change; 'New query' for returning customers."""
+    rows = []
+    for row in rule.get("menu") or []:
+        if row["id"] == "edit" and not editable:
+            continue
+        if row["id"] == "query" and not returning:
+            continue
+        rows.append(row)
+    return rows[:10]
+
+
+def ai_text(rule: Dict[str, Any]) -> str:
+    """What the bot's AI is told from the BOT Rule (the app itself sends the menu and the form)."""
+    lines = ["Shop's BOT Rule (the app sends the start menu and the order form itself; use this for your replies):"]
+    lines += [f"- {t}" for t in rule.get("rule_text") or []]
+    for c in rule.get("categories") or []:
+        lines.append(f"- {c['title']}: {c['names']} name, {c['charms']} charm included. {EXTRAS.get(c['extras'], '')}. "
+                     f"{c.get('remarks') or ''}".strip())
+    if (rule.get("instructions") or "").strip():
+        lines.append("Owner's extra instructions: " + rule["instructions"].strip())
+    return "\n".join(lines)
+
+
+def item_rules(rule: Dict[str, Any], items_in) -> Tuple[set, Dict[str, int]]:
+    """(items with no extra option, charms included per item) from the categories. items_in reads item types from a
+    name, e.g. 'MK Keychain' -> [leather keychain]."""
+    no_extra, charms = set(), {}
+    for c in rule.get("categories") or []:
+        kinds: List[str] = []
+        for name in [c["title"]] + [x for x in re.split(r"[,/]", c.get("items") or "") if x.strip()]:
+            for k in items_in(name.strip()):
+                if k not in kinds:
+                    kinds.append(k)
+        if any(k.endswith("pen") for k in kinds):
+            kinds += [k for k in ("pen", "glitter pen", "metal pen") if k not in kinds]
+        for k in kinds:
+            charms.setdefault(k, c["charms"])
+            if c["extras"] == "none":
+                no_extra.add(k)
+    return no_extra, charms

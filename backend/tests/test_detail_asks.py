@@ -66,6 +66,8 @@ P1, P2 = "919000000501", "919000000502"
 
 
 def last_text():
+    if SENT and SENT[-1].get("type") == "interactive":  # the start menu (BOT Rule): its message text
+        return SENT[-1]["interactive"]["body"]["text"]
     return SENT[-1]["text"]["body"] if SENT and SENT[-1].get("type") == "text" else ""
 
 
@@ -169,8 +171,9 @@ try:
         run(server.record_message, "Shop", P3, "in", "text", "Hi", "g1", "received", "customer")
         SENT.clear()
         run(server.handle_bot_message, cfg, P3, "Hi")
-        check(len(SENT) == 1 and last_text() == "Hi! 😊 Please place your order on Meesho or Flipkart and share your Order ID, the name to print and the charm number (if applicable).",
-              "'Hi' gets: place your order and share the Order ID, name and charm", SENT)
+        check(len(SENT) == 1 and SENT[-1]["interactive"]["type"] == "list" and last_text().startswith(
+            "Hi! 😊 Please place your order on Meesho or Flipkart and share your Order ID, the name to print and the charm number (if applicable)."),
+              "'Hi' gets: place your order and share the Order ID, name and charm, with the start menu", SENT)
         run(server.record_message, "Shop", P3, "out", "text", last_text(), "g2", "sent", "bot")
         run(server.record_message, "Shop", P3, "in", "text", "hiii", "g3", "received", "customer")
         run(server.handle_bot_message, cfg, P3, "hiii")

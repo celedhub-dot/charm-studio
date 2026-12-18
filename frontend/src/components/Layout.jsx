@@ -23,7 +23,7 @@ export const NAV = [
 const WIDE_PAGES = ["/orders", "/customer-data", "/customer-database"];
 const SETTINGS_NAV ={ to: "/settings", label: "Settings", icon: GearSix, id: "settings" };
 const pagePermissions = { "/": "dashboard", "/chats": "chats", "/important": "chats", "/staff-inquiries": "chats", "/customer-data": "customers", "/customer-database": "customers",
-  "/orders": "orders", "/extract": "extract", "/labels": "labels", "/products": "create" };
+  "/orders": "orders", "/extract": "extract", "/labels": "labels", "/products": "create", "/settings": "bot_rule" };
 function allowed(me, path) {
   return me?.role !== "employee" || me.permissions.includes(pagePermissions[path]);
 }

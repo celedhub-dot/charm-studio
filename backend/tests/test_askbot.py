@@ -88,6 +88,7 @@ async def fake_insert(data):
 
 
 server.send_wa = fake_send
+server.BOT_RULE["menu_on"] = False  # typed replies are checked here; the start menu has its own test (test_bot_setting)
 server.insert_order = fake_insert
 cfg = {"logical_id": "Order desk"}
 
