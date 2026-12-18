@@ -105,9 +105,15 @@ pick = [c for c in screens["ITEM_ONE_OF_ONE"]["layout"]["children"] if c["type"]
 check([i["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 14,
       "the item dropdown follows the sheet's 14 categories")
 check([i["main-content"]["title"] for i in screens["MODE"]["layout"]["children"][0]["list-items"]]
-      == ["Single item", "Combo of 2", "Combo of 3", "Combo of 4"]
-      and screens["ITEM_TWO_OF_TWO"].get("terminal") and not screens["ITEM_TWO_OF_THREE"].get("terminal"),
+      == ["Single item", "Combo of 2", "Combo of 3 or 4"]
+      and screens["ITEM_TWO_OF_TWO"].get("terminal") and not screens["ITEM_THREE_OF_FOUR"].get("terminal"),
       "single or a combo of 2 to 4; the last item sends the details")
+last = [c for c in screens["ITEM_FOUR_OF_FOUR"]["layout"]["children"] if c["type"] == "Dropdown"][0]["data-source"]
+check(last[-1]["id"] == F.NO_ITEM and not any(i["id"] == F.NO_ITEM for i in pick), "a set of 3 picks 'No 4th item' at the end")
+got = F.reply_text(json.dumps({"order_id": "123", "mode": "combo", "a_item": "Pen", "a_name": "Asha", "b_item": "Belt",
+                               "c_item": "Pen", "c_name": "Ravi", "d_item": F.NO_ITEM}), CATS)
+check(got == "Order form\nCombo of 3 items\nOrder ID: 123\nPen - Name: Asha\nBelt - no name or charm needed\nPen - Name: Ravi",
+      "'No 4th item' is left out of the answer", got)
 
 
 def boxes(title):

@@ -82,7 +82,10 @@ def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
             "name_label": "Front side name" if extras == "sides" else "Name", "note": note}
 
 
-def _item_fields(slot: str, categories: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+NO_ITEM = "no_item"  # the 4th item's "No 4th item" choice (a combo of 3)
+
+
+def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = False) -> List[Dict[str, Any]]:
     """The category dropdown, then every box; picking a category shows only the boxes it takes (update_data)."""
     k = lambda f: _key(slot, f)  # noqa: E731
     vis = lambda b: "${data.show_" + b + "}"  # noqa: E731
@@ -99,6 +102,9 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]]) -> List[Dict[str, 
         if c.get("description"):
             opt["description"] = c["description"]
         options.append(opt)
+    if optional:
+        options.append({"id": NO_ITEM, "title": "No 4th item", "description": "My set has 3 items",
+                        "on-select-action": {"name": "update_data", "payload": {**HIDDEN, "show_note": False}}})
     return [
         {"type": "Dropdown", "name": k("item"), "label": "Item", "required": True, "data-source": options},
         {"type": "TextBody", "text": "${data.note}", "visible": "${data.show_note}"},
@@ -126,7 +132,7 @@ def item_screen_id(n: int, of: int) -> str:
 
 def _item_screen(n: int, of: int, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
     slot = SLOTS[n - 1]
-    fields = _item_fields(slot, categories)
+    fields = _item_fields(slot, categories, optional=(n == 4))
     own = {f["name"]: "${form." + f["name"] + "}" for f in fields if "name" in f}
     if n == of:
         action = {"name": "complete", "payload": _payload(own)}
@@ -148,8 +154,9 @@ def _item_screen(n: int, of: int, categories: List[Dict[str, Any]]) -> Dict[str,
 
 def flow_json(categories: List[Dict[str, Any]]) -> Dict[str, Any]:
     blank = {k: "" for k in ALL_KEYS}
+    # few routes out of this screen (Meta's limit): a set of 3 uses the 4-item screens with "No 4th item"
     choices = [("single", "Single item", "One product", 1), ("combo2", "Combo of 2", "2 items in a set", 2),
-               ("combo3", "Combo of 3", "3 items in a set", 3), ("combo4", "Combo of 4", "4 items in a set", 4)]
+               ("combo4", "Combo of 3 or 4", "3 or 4 items in a set", 4)]
     screens: List[Dict[str, Any]] = [
         {"id": "ORDER", "title": "Order details",
          "data": _data_decl(["order_id"]),
@@ -169,7 +176,7 @@ def flow_json(categories: List[Dict[str, Any]]) -> Dict[str, Any]:
                                       "payload": {**_payload({"mode": "single" if of == 1 else "combo"}), **HIDDEN}}}
                  for cid, title, desc, of in choices]}]}},
     ]
-    for of in range(1, 5):
+    for of in (1, 2, 4):
         screens += [_item_screen(n, of, categories) for n in range(1, of + 1)]
     return {"version": FLOW_VERSION, "screens": screens}
 
@@ -202,7 +209,7 @@ def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
     items = 0
     for s in SLOTS:
         title = get(_key(s, "item"))
-        if not title:
+        if not title or title == NO_ITEM:
             continue
         items += 1
         found = next((c for c in categories if c["title"] == title), None)
