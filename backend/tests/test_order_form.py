@@ -225,6 +225,53 @@ check([x["title"] for x in rows] == ["Share Order ID", "Edit my details", "Item 
 check(server.menu_choice("delivery TIME")["id"] == "delivery" and server.menu_choice("my order id is 5") is None,
       "a picked option is recognised; ordinary messages are not")
 
+print("Publishing: Meta's answer decides whether the form is live")
+calls = []
+
+
+class GraphResp:
+    def __init__(self, code, body):
+        self.status_code, self._body, self.text = code, body, json.dumps(body)
+
+    def json(self):
+        return self._body
+
+
+meta_status = {"value": "PUBLISHED", "publish_ok": True}
+
+
+async def fake_graph(cfg, method, path, **kw):
+    calls.append((method, path))
+    if path.endswith("/publish"):
+        return GraphResp(200 if meta_status["publish_ok"] else 400, {"success": True} if meta_status["publish_ok"]
+                         else {"error": {"message": "Flow can't be published"}})
+    if method == "GET":
+        return GraphResp(200, {"status": meta_status["value"], "validation_errors": []})
+    return GraphResp(200, {"success": True})
+
+
+real_graph = server.graph_call
+server.graph_call = fake_graph
+text = F.flow_text(CATS)
+ver = server.hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+draft = {"draft_id": "2222", "draft_status": "DRAFT", "draft_version": ver, "errors": [], "live_id": "1111"}
+f = asyncio.run(server._sync_one_form({}, dict(draft), text, ver, False))
+check(f["live_id"] == "2222" and ("POST", "1111/deprecate") in calls,
+      "published in Meta's own pages: the app sees it live and retires the old form", (f, calls))
+calls.clear()
+meta_status.update(value="DRAFT", publish_ok=True)
+f = asyncio.run(server._sync_one_form({}, dict(draft), text, ver, True))
+check(f["live_id"] == "2222" and f["draft_status"] == "PUBLISHED" and ("POST", "2222/publish") in calls, "Publish in the app", (f, calls))
+meta_status.update(publish_ok=False)
+f = asyncio.run(server._sync_one_form({}, dict(draft), text, ver, True))
+check(f["live_id"] == "1111" and "can't be published" in f.get("error", ""), "Meta refuses: the reason is kept to show", f)
+server.ORDER_FORM_STATE.clear()
+server.ORDER_FORM_STATE["numbers"] = {"Shop": f}
+st = server.order_form_status()
+check(not st["numbers"][0]["live"] or st["numbers"][0]["status"] != "PUBLISHED", "and the page doesn't call it live")
+server.ORDER_FORM_STATE.clear()
+server.graph_call = real_graph
+
 print("The form is sent once, after the Order ID, only when it is live")
 cfg = {"logical_id": "Shop", "provider": "meta"}
 check(server.order_form_id(cfg) == "", "no live form: not sent")

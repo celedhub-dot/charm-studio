@@ -4792,6 +4792,11 @@ async def _sync_one_form(cfg: Dict[str, Any], f: Dict[str, Any], text: str, vers
         info = r.json()
         f["draft_status"] = info.get("status") or f.get("draft_status")
         f["errors"] = info.get("validation_errors") or []
+        if f["draft_status"] == "PUBLISHED" and f.get("live_id") != f["draft_id"]:  # published in Meta's own pages
+            old = f.get("live_id")
+            if old:
+                await graph_call(cfg, "POST", f"{old}/deprecate")
+            f["live_id"] = f["draft_id"]
         f["preview"] = ((info.get("preview") or {}).get("preview_url")) or f.get("preview", "")
     if publish and f.get("draft_status") == "DRAFT" and not f.get("errors"):
         r = await graph_call(cfg, "POST", f"{f['draft_id']}/publish")
@@ -4825,6 +4830,8 @@ async def sync_order_forms() -> None:
                 by_waba[cfg["waba_id"]] = {**(numbers.get(cfg["logical_id"]) or {}), "error": str(exc)[:300]}
         numbers[cfg["logical_id"]] = by_waba[cfg["waba_id"]]
     state["numbers"] = numbers
+    if state.get("publish") and numbers and all(n.get("live_id") and n.get("live_id") == n.get("draft_id") for n in numbers.values()):
+        state["publish"] = False  # published once: a later draft waits for the next Publish
     await save_setting("order_form", state)
     ORDER_FORM_STATE.clear()
     ORDER_FORM_STATE.update(state)
@@ -8780,7 +8787,12 @@ async def publish_order_form():
     state["publish"] = False  # publish once: a later draft waits for the next click
     await save_setting("order_form", state)
     ORDER_FORM_STATE.update(state)
-    return {"form": order_form_status()}
+    form = order_form_status()
+    if not form["numbers"] or not all(n["live"] and n["status"] == "PUBLISHED" for n in form["numbers"]):
+        why = next((n["problem"] or "; ".join(n["errors"]) for n in form["numbers"] if n["problem"] or n["errors"]), "")
+        log.warning("Order form publish did not go live: %s", form)
+        raise HTTPException(502, f"Meta didn't make the form live{': ' + why if why else ''}. Please try again in a minute.")
+    return {"form": form}
 
 
 @api.get("/settings")
