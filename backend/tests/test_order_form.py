@@ -101,19 +101,23 @@ check(not any(data_refs_ok(sc) for sc in flow["screens"]), "every ${data...} a s
       {sc["id"]: data_refs_ok(sc) for sc in flow["screens"] if data_refs_ok(sc)})
 check(set(targets) <= set(screens), "every 'next' screen exists", set(targets) - set(screens))
 check(set(screens) - set(targets) == {"ORDER"}, "every screen can be reached from the Order ID screen")
-pick = [c for c in screens["PICK_SOLO"]["layout"]["children"] if c["type"] == "NavigationList"][0]["list-items"]
-check([i["main-content"]["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 14,
-      "the item list follows the sheet's 14 categories")
-check(any(i["id"] == "done" for i in screens["PICK_THREE"]["layout"]["children"][0]["list-items"])
-      and not any(i["id"] == "done" for i in screens["PICK_TWO"]["layout"]["children"][0]["list-items"]),
-      "a combo needs at least 2 items, and stops at 4")
+pick = [c for c in screens["ITEM_ONE_OF_ONE"]["layout"]["children"] if c["type"] == "Dropdown"][0]["data-source"]
+check([i["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 14,
+      "the item dropdown follows the sheet's 14 categories")
+check([i["main-content"]["title"] for i in screens["MODE"]["layout"]["children"][0]["list-items"]]
+      == ["Single item", "Combo of 2", "Combo of 3", "Combo of 4"]
+      and screens["ITEM_TWO_OF_TWO"].get("terminal") and not screens["ITEM_TWO_OF_THREE"].get("terminal"),
+      "single or a combo of 2 to 4; the last item sends the details")
+
+
 def boxes(title):
-    """The boxes the details screen shows for a category picked in the list."""
-    item = next(i for i in pick if i["main-content"]["title"] == title)
-    pay = item["on-click-action"]["payload"]
-    check(item["on-click-action"]["next"]["name"] == "DETAIL_SOLO", f"{title}: goes to the one details screen")
+    """The boxes the item screen shows once a category is picked in the dropdown."""
+    item = next(i for i in pick if i["title"] == title)
+    act = item["on-select-action"]
+    check(act["name"] == "update_data", f"{title}: picking it updates the boxes on the same screen")
+    pay = act["payload"]
     out = []
-    for c in screens["DETAIL_SOLO"]["layout"]["children"]:
+    for c in screens["ITEM_ONE_OF_ONE"]["layout"]["children"]:
         if c.get("type") in ("TextInput", "RadioButtonsGroup") and pay[c["visible"][7:-1]]:
             out.append(pay["name_label"] if c["label"] == "${data.name_label}" else c["label"])
     return out
@@ -141,7 +145,7 @@ for sc in flow["screens"]:
     nexts(sc)
 def routes(sid, seen=()):
     return 1 if not out_of[sid] else sum(routes(n, seen + (sid,)) for n in out_of[sid] if n not in seen)
-check(max(len(v) for v in out_of.values()) <= 2 and routes("MODE") <= 10,
+check(max(len(v) for v in out_of.values()) <= 4 and routes("ORDER") <= 4,
       "Meta's limit: few routes out of any screen", {k: routes(k) for k in out_of})
 check(len(F.flow_text(CATS)) < 1_000_000, "the form is well under Meta's size limit")
 

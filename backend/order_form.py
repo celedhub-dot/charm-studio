@@ -1,7 +1,7 @@
 """The WhatsApp order form (BOT Rule sheet, part of the Master Prompt).
 
-After the customer shares the Order ID the bot sends this form: Single item or Combo, then the item category from a
-list, then the name and charm boxes that item takes. Its answer comes back as one message the bot reads like typed
+After the customer shares the Order ID the bot sends this form: Single item or a Combo of 2-4, then per item the category
+from a dropdown, which shows the name and charm boxes that item takes. Its answer comes back as one message the bot reads like typed
 details. Static Flow JSON (no endpoint): every screen passes all answers on to the next one.
 """
 import json
@@ -82,7 +82,8 @@ def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
             "name_label": "Front side name" if extras == "sides" else "Name", "note": note}
 
 
-def _detail_fields(slot: str) -> List[Dict[str, Any]]:
+def _item_fields(slot: str, categories: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The category dropdown, then every box; picking a category shows only the boxes it takes (update_data)."""
     k = lambda f: _key(slot, f)  # noqa: E731
     vis = lambda b: "${data.show_" + b + "}"  # noqa: E731
 
@@ -91,7 +92,15 @@ def _detail_fields(slot: str) -> List[Dict[str, Any]]:
         out["visible"] = vis(b)
         return out
 
+    options = []
+    for c in categories:
+        opt: Dict[str, Any] = {"id": c["title"], "title": c["title"],
+                               "on-select-action": {"name": "update_data", "payload": item_view(c)}}
+        if c.get("description"):
+            opt["description"] = c["description"]
+        options.append(opt)
     return [
+        {"type": "Dropdown", "name": k("item"), "label": "Item", "required": True, "data-source": options},
         {"type": "TextBody", "text": "${data.note}", "visible": "${data.show_note}"},
         box("name", "${data.name_label}"),
         box("name_two", "2nd name", "Optional"),
@@ -107,58 +116,40 @@ def _detail_fields(slot: str) -> List[Dict[str, Any]]:
     ]
 
 
-def _detail_screen(slot: str, solo: bool) -> Dict[str, Any]:
-    fields = _detail_fields(slot)
+WORDS = ["ONE", "TWO", "THREE", "FOUR"]
+HIDDEN = {**{k: False for k in SHOW}, "name_label": "Name", "note": ""}  # nothing shown until a category is picked
+
+
+def item_screen_id(n: int, of: int) -> str:
+    return f"ITEM_{WORDS[n - 1]}_OF_{WORDS[of - 1]}"
+
+
+def _item_screen(n: int, of: int, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
+    slot = SLOTS[n - 1]
+    fields = _item_fields(slot, categories)
     own = {f["name"]: "${form." + f["name"] + "}" for f in fields if "name" in f}
-    last = solo or slot == "d"
-    if last:
+    if n == of:
         action = {"name": "complete", "payload": _payload(own)}
         label = "Send details"
     else:
-        nxt = SLOTS[SLOTS.index(slot) + 1]
-        action = {"name": "navigate", "next": {"type": "screen", "name": f"PICK_{SLOT_SCREEN[nxt]}"}, "payload": _payload(own)}
+        action = {"name": "navigate", "next": {"type": "screen", "name": item_screen_id(n + 1, of)},
+                  "payload": {**_payload(own), **HIDDEN}}
         label = "Next item"
     screen = {
-        "id": f"DETAIL_{'SOLO' if solo else SLOT_SCREEN[slot]}",
-        "title": "Name and charm",
+        "id": item_screen_id(n, of),
+        "title": "Your item" if of == 1 else f"Item {n} of {of}",
         "data": {**_data_decl(ALL_KEYS + TEXTS), **_bool_decl(SHOW)},
-        "layout": {"type": "SingleColumnLayout", "children": [
-            {"type": "TextSubheading", "text": "${data." + _key(slot, "item") + "}"},
-            *fields,
-            {"type": "Footer", "label": label, "on-click-action": action},
-        ]},
+        "layout": {"type": "SingleColumnLayout", "children": [*fields, {"type": "Footer", "label": label, "on-click-action": action}]},
     }
-    if last:
+    if n == of:
         screen["terminal"] = True
     return screen
 
 
-def _pick_screen(slot: str, solo: bool, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
-    target = f"DETAIL_{'SOLO' if solo else SLOT_SCREEN[slot]}"
-    items = []
-    for n, c in enumerate(categories):
-        title, desc = c["title"], c.get("description") or ""
-        main: Dict[str, Any] = {"title": title}
-        if desc:
-            main["description"] = desc
-        items.append({"id": f"cat{n + 1}", "main-content": main, "on-click-action": {
-            "name": "navigate", "next": {"type": "screen", "name": target},
-            "payload": {**_payload({_key(slot, "item"): title}), **item_view(c)}}})
-    if not solo and slot in ("c", "d"):
-        items.append({"id": "done", "main-content": {"title": "No more items", "description": "Send my details"},
-                      "on-click-action": {"name": "navigate", "next": {"type": "screen", "name": "DONE"}, "payload": _payload({})}})
-    n = SLOTS.index(slot) + 1
-    return {
-        "id": "PICK_SOLO" if solo else f"PICK_{SLOT_SCREEN[slot]}",
-        "title": "Choose your item" if solo else f"Item {n} of your set",
-        "data": _data_decl(ALL_KEYS),
-        "layout": {"type": "SingleColumnLayout", "children": [
-            {"type": "NavigationList", "name": f"pick_{'solo' if solo else slot}", "list-items": items}]},
-    }
-
-
 def flow_json(categories: List[Dict[str, Any]]) -> Dict[str, Any]:
     blank = {k: "" for k in ALL_KEYS}
+    choices = [("single", "Single item", "One product", 1), ("combo2", "Combo of 2", "2 items in a set", 2),
+               ("combo3", "Combo of 3", "3 items in a set", 3), ("combo4", "Combo of 4", "4 items in a set", 4)]
     screens: List[Dict[str, Any]] = [
         {"id": "ORDER", "title": "Order details",
          "data": _data_decl(["order_id"]),
@@ -173,23 +164,13 @@ def flow_json(categories: List[Dict[str, Any]]) -> Dict[str, Any]:
          "data": _data_decl(ALL_KEYS),
          "layout": {"type": "SingleColumnLayout", "children": [
              {"type": "NavigationList", "name": "mode_pick", "list-items": [
-                 {"id": "single", "main-content": {"title": "Single item", "description": "One product"},
-                  "on-click-action": {"name": "navigate", "next": {"type": "screen", "name": "PICK_SOLO"},
-                                      "payload": _payload({"mode": "single"})}},
-                 {"id": "combo", "main-content": {"title": "Combo or set", "description": "2 to 4 items"},
-                  "on-click-action": {"name": "navigate", "next": {"type": "screen", "name": "PICK_ONE"},
-                                      "payload": _payload({"mode": "combo"})}}]}]}},
-        _pick_screen("a", True, categories),
-        _detail_screen("a", True),
+                 {"id": cid, "main-content": {"title": title, "description": desc},
+                  "on-click-action": {"name": "navigate", "next": {"type": "screen", "name": item_screen_id(1, of)},
+                                      "payload": {**_payload({"mode": "single" if of == 1 else "combo"}), **HIDDEN}}}
+                 for cid, title, desc, of in choices]}]}},
     ]
-    for slot in SLOTS:
-        screens += [_pick_screen(slot, False, categories), _detail_screen(slot, False)]
-    screens.append({
-        "id": "DONE", "title": "Send details", "terminal": True,
-        "data": _data_decl(ALL_KEYS),
-        "layout": {"type": "SingleColumnLayout", "children": [
-            {"type": "TextBody", "text": "Tap Send details to share them with us."},
-            {"type": "Footer", "label": "Send details", "on-click-action": {"name": "complete", "payload": _payload({})}}]}})
+    for of in range(1, 5):
+        screens += [_item_screen(n, of, categories) for n in range(1, of + 1)]
     return {"version": FLOW_VERSION, "screens": screens}
 
 
