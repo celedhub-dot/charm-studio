@@ -62,28 +62,38 @@ DEFAULT: Dict[str, Any] = {
     "query_ask": "Please type your query. Our team will reply here soon.",
     "query_done": "Thank you! We've shared your query with our team. Someone will reply here soon.",
     "form_on": True,
+    # Owner (18 Dec 2026): once an order's details are saved, buttons to follow the shop's Instagram and Facebook pages
+    "follow_on": True,
+    "follow_text": "Follow us for new designs and offers 😊",
+    "instagram_url": "https://www.instagram.com/celedhub/",
+    "facebook_url": "https://www.facebook.com/celedhub",
+    # which page each marketplace's numbers show (owner: Meesho numbers Facebook, Flipkart numbers Instagram)
+    "follow_meesho": "facebook",
+    "follow_flipkart": "instagram",
     "form_text": "Thank you! Please tap Fill details to choose a single item or a combo and fill the name and charm.",
     "form_saved_text": "Your details are saved. Tap Fill details to check them or make a change.",
     "saved_text": "Your customisation details are saved. They will be checked with your order and the name will be printed on your product.",
     "categories": [
-        {"title": "Wallet", "description": "Purse, mens wallet", "items": "MK Wallet, Imported Wallet, Premium Wallet, Grain Wallet, Texture Wallet, Changer Wallet, Leher Wallet, Hornbull Wallet", "names": 1, "charms": 1, "extras": "paid", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
-        {"title": "Passport cover", "description": "Passport holder", "items": "Imported Passport Cover, MK Passport Cover, Glitter Passport Cover, Caption Passport Cover, Texture Passport Cover, Croco Passport Cover", "names": 1, "charms": 2, "extras": "caption", "remarks": "3 names and charms: ask if it is a Caption passport cover. Yes: all 3 free. No: Rs 20 each for the extra name and charm."},
-        {"title": "Pen", "description": "ST, glitter, designer", "items": "ST Pen, Pen, Glitter Pen, Designer Pen, Top Silver Pen", "names": 1, "charms": 0, "extras": "none", "remarks": "No extra name option."},
-        {"title": "Diary", "description": "", "items": "Diary", "names": 1, "charms": 1, "extras": "paid", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
-        {"title": "Ladies wallet", "description": "Clutch", "items": "Plain 3 Fold Clutch, Plain Ladies Wallet, 2 Fold Clutch, 3 Fold Clutch, Ladies Wallet, Minimal Clutch, Plain Minimal Clutch", "names": 1, "charms": 1, "extras": "paid", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
-        {"title": "Metal keychain", "description": "House, CA, doctor", "items": "Metal Keychain, House Keychain, Home Keychain, CA Keychain, Doctor Keychain, Advocate Keychain", "names": 1, "charms": 0, "extras": "sides", "remarks": "Front and back name if they want, otherwise one name."},
-        {"title": "Leather keychain", "description": "MK, imported, alpha", "items": "MK Keychain, Imported Keychain, Alpha Keychain", "names": 1, "charms": 1, "extras": "none", "remarks": "No extra name and charm option."},
-        {"title": "Bracelet", "description": "Rakhi, kada", "items": "Rakhi, Bracelet, Silver Kada, Golden Kada", "names": 1, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
-        {"title": "Sunglasses cover", "description": "Specs cover", "items": "Sunglasses Cover, Specs Cover", "names": 1, "charms": 1, "extras": "paid", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
-        {"title": "Necklace chain", "description": "Name chain", "items": "Necklace Chain, Name Chain", "names": 1, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
-        {"title": "Luggage tag", "description": "", "items": "Luggage Tag", "names": 1, "charms": 1, "extras": "none", "remarks": "No extra name and charm option."},
-        {"title": "Belt", "description": "", "items": "Belt", "names": 0, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
-        {"title": "Rose", "description": "", "items": "Rose", "names": 0, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
-        {"title": "Card", "description": "", "items": "Card", "names": 0, "charms": 0, "extras": "none", "remarks": "No extra name and charm option."},
+        {"title": "Wallet", "description": "Purse, mens wallet", "items": "MK Wallet, Imported Wallet, Premium Wallet, Grain Wallet, Texture Wallet, Changer Wallet, Leher Wallet, Hornbull Wallet", "names": 1, "charms": 1, "extras": "paid", "colour": True, "colours": "MK Wallet: Black, Blue, Brown, Tan, Green, Red, Grey\nImported Wallet / Premium Wallet / Grain Wallet: Black, Blue, Brown, Tan, Grey, Red\nTexture Wallet: Black, Brown, Tan, Blue\nChanger Wallet: Black, Blue, Tan, Brown, Red, Green\nLeher Wallet: Black, Blue, Tan, Brown, Red, Green\nHornbull Wallet: Black, Blue, White, Green", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
+        {"title": "Passport cover", "description": "Passport holder", "items": "Imported Passport Cover, MK Passport Cover, Glitter Passport Cover, Caption Passport Cover, Texture Passport Cover, Croco Passport Cover", "names": 1, "charms": 2, "extras": "caption", "colour": True, "colours": "Imported Passport Cover: Greenish, Red, Tan, Brown, Grey, Peach, Pink, Black, Sky Blue, Dark Green, Dark Brown, Lavender/Light Purple, Maroon, Navy Blue\nMK Passport Cover: Black, Blue, Brown, Tan, Green, Red, Grey\nGlitter Passport Cover: Peach, Black, Silver\nCaption Passport Cover: Greenish, Red, Tan, Brown, Grey, Peach, Pink, Black, Sky Blue, Dark Green, Dark Brown, Lavender/Light Purple, Maroon, Navy Blue\nTexture Passport Cover: Black, Brown, Tan, Blue\nCroco Passport Cover: Black, Brown, Tan, Blue", "remarks": "3 names and charms: ask if it is a Caption passport cover. Yes: all 3 free. No: Rs 20 each for the extra name and charm."},
+        {"title": "Pen", "description": "ST, glitter, designer", "items": "ST Pen, Pen, Glitter Pen, Designer Pen, Top Silver Pen", "names": 1, "charms": 0, "extras": "none", "colour": False, "colours": "", "remarks": "No extra name option."},
+        {"title": "Diary", "description": "", "items": "Diary", "names": 1, "charms": 1, "extras": "paid", "colour": True, "colours": "Diary: White, Black, Blue, Red", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
+        {"title": "Ladies wallet", "description": "Clutch", "items": "Plain 3 Fold Clutch, Plain Ladies Wallet, 2 Fold Clutch, 3 Fold Clutch, Ladies Wallet, Minimal Clutch, Plain Minimal Clutch", "names": 1, "charms": 1, "extras": "paid", "colour": True, "colours": "2 Fold Clutch / 3 Fold Clutch / Ladies Wallet / Minimal Clutch: Black, Brown, Tan, Blue\nPlain 3 Fold Clutch / Plain Ladies Wallet / Plain Minimal Clutch: Not required", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
+        {"title": "Metal keychain", "description": "House, CA, doctor", "items": "Metal Keychain, House Keychain, Home Keychain, CA Keychain, Doctor Keychain, Advocate Keychain", "names": 1, "charms": 0, "extras": "sides", "colour": False, "colours": "", "remarks": "Front and back name if they want, otherwise one name."},
+        {"title": "Leather keychain", "description": "MK, imported, alpha", "items": "MK Keychain, Imported Keychain, Alpha Keychain", "names": 1, "charms": 1, "extras": "none", "colour": True, "colours": "MK Keychain: Black, Blue, Brown, Tan, Green, Red, Grey\nImported Keychain: Greenish, Red, Tan, Brown, Grey, Peach, Pink, Black, Sky Blue, Dark Green, Dark Brown, Lavender/Light Purple, Maroon, Navy Blue\nAlpha Keychain: Black, Brown, Tan, Blue, Red", "remarks": "No extra name and charm option."},
+        {"title": "Bracelet", "description": "Rakhi, kada", "items": "Rakhi, Bracelet, Silver Kada, Golden Kada", "names": 1, "charms": 0, "extras": "none", "colour": False, "colours": "Rakhi: Not required\nBracelet: Silver, Black, Gold\nSilver Kada: Silver\nGolden Kada: Gold", "remarks": "No extra name and charm option."},
+        {"title": "Sunglasses cover", "description": "Specs cover", "items": "Sunglasses Cover, Specs Cover", "names": 1, "charms": 1, "extras": "paid", "colour": True, "colours": "Sunglasses Cover / Specs Cover: Black, Blue, Brown, Tan, Green, Red, Grey", "remarks": "Give add name and charm option: extra name Rs 20, extra charm Rs 20."},
+        {"title": "Necklace chain", "description": "Name chain", "items": "Necklace Chain, Name Chain", "names": 1, "charms": 0, "extras": "none", "colour": False, "colours": "", "remarks": "No extra name and charm option."},
+        {"title": "Luggage tag", "description": "", "items": "Luggage Tag", "names": 1, "charms": 1, "extras": "none", "colour": True, "colours": "Luggage Tag: Greenish, Red, Tan, Brown, Grey, Peach, Pink, Black, Sky Blue, Dark Green, Dark Brown, Lavender/Light Purple, Maroon, Navy Blue", "remarks": "No extra name and charm option."},
+        {"title": "Belt", "description": "", "items": "Belt", "names": 0, "charms": 0, "extras": "none", "colour": False, "colours": "Belt: Black, Brown, Tan", "remarks": "No extra name and charm option."},
+        {"title": "Rose", "description": "", "items": "Rose", "names": 0, "charms": 0, "extras": "none", "colour": False, "colours": "", "remarks": "No extra name and charm option."},
+        {"title": "Card", "description": "", "items": "Card", "names": 0, "charms": 0, "extras": "none", "colour": False, "colours": "", "remarks": "No extra name and charm option."},
+        {"title": "Heart Box", "description": "", "items": "Heart Box", "names": 0, "charms": 0, "extras": "none", "colour": False, "colours": "", "remarks": "No extra name and charm option."},
     ],
     "instructions": "",
 }
 
+FOLLOW_CHOICES = {"instagram": "Instagram", "facebook": "Facebook", "both": "Instagram and Facebook", "none": "No button"}
 FIXED_MENU = ("order", "previous", "new", "other")  # options with their own action (the form / the query list)
 
 
@@ -126,7 +136,18 @@ def clean(rule: Dict[str, Any]) -> Dict[str, Any]:
         if len(queries) > 10:
             raise ValueError("WhatsApp shows at most 10 query options.")
         out["queries"] = queries
-    for key in ("menu_on", "form_on"):
+    for key in ("instagram_url", "facebook_url"):
+        if key in rule:
+            url = _one_line(rule[key], 300)
+            if url and not re.match(r"https://", url):
+                raise ValueError("Instagram and Facebook links must start with https://")
+            out[key] = url
+    for key in ("follow_meesho", "follow_flipkart"):
+        if key in rule:
+            out[key] = rule[key] if rule[key] in FOLLOW_CHOICES else DEFAULT[key]
+    if "follow_text" in rule:
+        out["follow_text"] = _text(rule["follow_text"], 900)
+    for key in ("menu_on", "form_on", "follow_on"):
         if key in rule:
             out[key] = bool(rule[key])
     if isinstance(rule.get("menu"), list):
@@ -164,9 +185,14 @@ def clean(rule: Dict[str, Any]) -> Dict[str, Any]:
             except (TypeError, ValueError):
                 raise ValueError(f"'{title}': names and charms must be numbers (0 to 3).") from None
             extras = row.get("extras") if row.get("extras") in EXTRAS else "none"
+            sheet = next((d for d in DEFAULT["categories"] if d["title"].casefold() == title.casefold()), {})
+            colours = row.get("colours") if "colours" in row else sheet.get("colours", "")
             cats.append({"title": title, "description": _one_line(row.get("description"), 20),
                          "items": _one_line(row.get("items"), 600), "names": names, "charms": charms,
-                         "extras": extras, "remarks": _text(row.get("remarks"), 500)})
+                         "extras": extras,
+                         "colour": bool(row.get("colour") if "colour" in row else sheet.get("colour", False)),
+                         "colours": "\n".join(x for x in (_one_line(ln, 300) for ln in str(colours or "").splitlines()) if x)[:3000],
+                         "remarks": _text(row.get("remarks"), 500)})
         if not cats:
             raise ValueError("Keep at least one category.")
         if len(cats) > 19:
@@ -221,3 +247,79 @@ def item_rules(rule: Dict[str, Any], items_in) -> Tuple[set, Dict[str, int]]:
             if c["extras"] == "none":
                 no_extra.add(k)
     return no_extra, charms
+
+
+# Rule (BOT Rule sheet): each item's colours, e.g. "MK Wallet: Black, Blue, Brown". Categories marked colour: yes show a
+# Colour box in the order form (all their items' colours); Label Studio prints the customer's colour when it is one of
+# that item's colours, otherwise "Check Colour".
+CHECK_COLOUR = "Check Colour"
+NOT_REQUIRED = "Not required"
+
+
+def _plain(v: str) -> str:
+    v = re.sub(r"[^a-z]", "", (v or "").casefold())
+    return {"gray": "grey", "golden": "gold", "grenish": "greenish"}.get(v, v)
+
+
+def colour_lines(c: Dict[str, Any]) -> List[Tuple[List[str], List[str]]]:
+    """[(item names, colours)] from a category's colours text."""
+    out = []
+    for line in (c.get("colours") or "").splitlines():
+        if ":" not in line:
+            continue
+        left, right = line.split(":", 1)
+        items = [x.strip() for x in left.split("/") if x.strip()]
+        colours = [x.strip() for x in right.split(",") if x.strip() and _plain(x) not in ("notrequired", "")]
+        if items:
+            out.append((items, colours))
+    return out
+
+
+def form_colours(c: Dict[str, Any]) -> List[str]:
+    """A category's colours for the form's Colour box: every item's colours, first seen first."""
+    seen, out = set(), []
+    for _items, colours in colour_lines(c):
+        for col in colours:
+            if _plain(col) not in seen:
+                seen.add(_plain(col))
+                out.append(col)
+    return out
+
+
+def _fits(colour: str, allowed: List[str]) -> str:
+    """The allowed colour the customer's colour is ('light purple' -> 'Lavender/Light Purple'), or ''."""
+    want = _plain(colour)
+    for a in allowed:
+        if want and want in {_plain(x) for x in a.split("/")} | {_plain(a)}:
+            return a
+    return ""
+
+
+def label_colour(rule: Dict[str, Any], product: str, kind: str, colour: str, items_in) -> str:
+    """What the label prints for the customer's colour on this product (e.g. 'MK Wallet', item type 'wallet'):
+    the colour when the item comes in it, CHECK_COLOUR when not, nothing for an item whose colour is "Not required"
+    (owner, 18 Dec 2026), and the colour as given for an item the sheet doesn't list."""
+    colour = " ".join((colour or "").split())
+    if not colour or _plain(colour) == "notrequired":
+        return ""
+    name = _plain(product)
+    best, cat_lists = None, None
+    for c in rule.get("categories") or []:
+        lines = colour_lines(c)
+        for items, colours in lines:
+            for it in items:
+                p = _plain(it)
+                if p and (p == name or (len(p) > 3 and p in name)) and (best is None or len(p) > best[0]):
+                    best = (len(p), colours)
+        kinds = {k for n in [c["title"]] + [x for x in re.split(r"[,/]", c.get("items") or "") if x.strip()] for k in items_in(n.strip())}
+        if kind and kind in kinds and cat_lists is None:
+            cat_lists = (c, lines)
+    if best is not None:
+        allowed = best[1]
+    elif cat_lists is not None:
+        allowed = [col for _i, cols in cat_lists[1] for col in cols]
+    else:
+        return colour  # an item the sheet doesn't cover: printed as the customer gave it
+    if not allowed:
+        return ""  # colour "Not required" for this item: no colour on the label
+    return _fits(colour, allowed) or CHECK_COLOUR

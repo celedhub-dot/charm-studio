@@ -102,8 +102,8 @@ check(not any(data_refs_ok(sc) for sc in flow["screens"]), "every ${data...} a s
 check(set(targets) <= set(screens), "every 'next' screen exists", set(targets) - set(screens))
 check(set(screens) - set(targets) == {"ORDER"}, "every screen can be reached from the Order ID screen")
 pick = [c for c in screens["ITEM_ONE_OF_ONE"]["layout"]["children"] if c["type"] == "Dropdown"][0]["data-source"]
-check([i["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 14,
-      "the item dropdown follows the sheet's 14 categories")
+check([i["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 15,
+      "the item dropdown follows the sheet's 15 categories (Heart Box added)")
 check([i["main-content"]["title"] for i in screens["MODE"]["layout"]["children"][0]["list-items"]]
       == ["Single item", "Combo of 2", "Combo of 3 or 4"]
       and screens["ITEM_TWO_OF_TWO"].get("terminal") and not screens["ITEM_THREE_OF_FOUR"].get("terminal"),
@@ -153,6 +153,32 @@ def routes(sid, seen=()):
     return 1 if not out_of[sid] else sum(routes(n, seen + (sid,)) for n in out_of[sid] if n not in seen)
 check(max(len(v) for v in out_of.values()) <= 4 and routes("ORDER") <= 4,
       "Meta's limit: few routes out of any screen", {k: routes(k) for k in out_of})
+print("Colour box (BOT Rule sheet: only categories marked colour yes)")
+import bot_rule as B
+RULE = B.clean({})
+by = {o["title"]: o["on-select-action"]["payload"] for o in pick}
+check(by["Wallet"]["show_colour"] and [x["id"] for x in by["Wallet"]["colour_options"]] ==
+      ["Black", "Blue", "Brown", "Tan", "Green", "Red", "Grey", "White", F.NOT_REQUIRED], "Wallet: its items' colours and Not required", by["Wallet"])
+check(len(by["Passport cover"]["colour_options"]) == 18, "Passport cover: the 14 imported colours too", by["Passport cover"]["colour_options"])
+check(not by["Pen"]["show_colour"] and not by["Metal keychain"]["show_colour"] and not by["Heart Box"]["show_colour"], "no Colour box where the sheet says No")
+check({c["title"] for c in RULE["categories"] if c["colour"]} == {"Wallet", "Passport cover", "Diary", "Ladies wallet", "Leather keychain",
+      "Sunglasses cover", "Luggage tag"}, "the 7 categories with a colour option")
+colour_box = [c for c in flow["screens"][2]["layout"]["children"] if c.get("name", "").endswith("_colour")]
+check(colour_box and colour_box[0]["type"] == "Dropdown" and colour_box[0]["data-source"] == "${data.colour_options}" and not colour_box[0]["required"],
+      "an optional Colour dropdown on each item screen", colour_box)
+ans = F.reply_text(json.dumps({"order_id": "123456789012", "a_item": "Wallet", "a_colour": "Black", "a_name": "Asha",
+                               "mode": "combo", "b_item": "Diary", "b_colour": F.NOT_REQUIRED, "b_name": "Ravi"}), RULE["categories"])
+check("Wallet - Name: Asha, Colour: Black" in ans and "Diary - Name: Ravi" in ans and "Not" not in ans, "the colour is in the answer; Not required is left out", ans)
+import catalogue as cat
+L = lambda prod, kind, col: B.label_colour(RULE, prod, kind, col, cat.items_in)  # noqa: E731
+check(L("MK Wallet", "wallet", "black") == "Black" and L("MK Wallet", "wallet", "pink") == B.CHECK_COLOUR, "label: a colour the item comes in, else Check Colour")
+check(L("Hornbull Wallet", "wallet", "White") == "White" and L("Texture Wallet", "wallet", "White") == B.CHECK_COLOUR, "each item has its own colours")
+check(L("Imported Passport Cover", "passport cover", "light purple") == "Lavender/Light Purple", "another name for a colour")
+check(L("Plain Ladies Wallet", "ladies wallet", "black") == "" and L("Pen", "pen", "blue") == "" and L("Rakhi", "bracelet", "red") == "",
+      "colour 'Not required' for the item: no colour on the label, not Check Colour")
+check(L("Ladies Wallet", "ladies wallet", "black") == "Black" and L("Ladies Wallet", "ladies wallet", "pink") == B.CHECK_COLOUR
+      and L("Silver Kada", "bracelet", "gold") == B.CHECK_COLOUR, "only that item: others in the same category are still checked")
+check(L("Mystery item", "unknown", "blue") == "blue" and L("MK Wallet", "wallet", "Not required") == "", "an item the sheet doesn't list keeps the colour; Not required prints nothing")
 too_long = []
 for sc in flow["screens"]:
     for comp in sc["layout"]["children"]:
@@ -160,9 +186,11 @@ for sc in flow["screens"]:
             mc = it["main-content"]
             if len(mc["title"]) > 30 or len(mc.get("description", "")) > 20:
                 too_long.append((sc["id"], mc))
-        for it in comp.get("data-source") or []:  # Dropdown / radio: title 30, description 300
+        ds = comp.get("data-source")
+        for it in (ds if isinstance(ds, list) else []):  # Dropdown / radio: title 30, description 300
             if len(it["title"]) > 30 or len(it.get("description", "")) > 300:
                 too_long.append((sc["id"], it["title"]))
+too_long += [o["title"] for p in by.values() for o in p["colour_options"] if len(o["title"]) > 30]
 check(not too_long, "every option's text fits Meta's limits (checked when a customer opens it)", too_long)
 check(len(F.flow_text(CATS)) < 1_000_000, "the form is well under Meta's size limit")
 

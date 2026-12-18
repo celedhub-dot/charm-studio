@@ -29,7 +29,7 @@ For customer chat, the bot asks: "Place Order & share Order ID, Name and Charm (
 | Sunglasses / specs cover | 1 | 1 | Extra name Rs 20, extra charm Rs 20 |
 | Necklace chain / name chain | 1 | 0 | No extra name or charm |
 | Luggage tag | 1 | 1 | No extra name or charm |
-| Belt, Rose, Card | 0 | 0 | Nothing to fill |
+| Belt, Rose, Card, Heart Box | 0 | 0 | Nothing to fill |
 
 After the details are filled, the bot tells the customer their customisation details are saved, will be checked with the order, and the name will be printed on the product.
 
@@ -51,4 +51,10 @@ Owner's decisions to follow the BOT Rule only (18 Dec 2026, apply on numbers whe
 - Previous order opens the form with the last order filled in while its label isn't made; after that the customer gets the query list. New order and Share Order ID open the form on a blank Order ID.
 - Other queries: the customer picks the kind (item question, missing item, damaged or wrong item, return or refund, price or offer, design help, something else), types the query, and it goes to the staff as a Needs-staff chat.
 - Chats shows each form message with "📋 Order form sent (Fill details)" and its Order ID.
+Owner's update of the BOT Rule sheet and Charm List (18 Dec 2026):
+- Colour option: the form shows an optional Colour box only for the categories marked Yes (Wallet, Passport cover, Diary, Ladies wallet, Leather keychain, Sunglasses cover, Luggage tag), listing that category's item colours and "Not required". Each item's colours are kept in Settings > Bot setting ("Colours per item"), e.g. MK Wallet: Black, Blue, Brown, Tan, Green, Red, Grey; Imported and Caption passport covers, Imported keychain and Luggage tag: 14 colours (Greenish, Red, Tan, Brown, Grey, Peach, Pink, Black, Sky Blue, Dark Green, Dark Brown, Lavender/Light Purple, Maroon, Navy Blue).
+- Label Studio prints the customer's colour (form or chat) only when that item comes in it; any other colour prints "Colour - Check Colour". An item whose colour is "Not required" in the sheet (pens, metal keychains, plain clutches, rakhi, necklace chains, rose, card, heart box) prints no colour at all. This replaces the earlier rule that printed any colour as given. An item the sheet doesn't list keeps the colour as given.
+- Heart Box is a category with no name and no charm.
+- Once a customer's order details are saved, the bot sends a Follow on Instagram button (https://www.instagram.com/celedhub/) and a Follow on Facebook button (https://www.facebook.com/celedhub), once per customer: Meesho numbers (85273 76853, 88874 13631) send the Facebook button and Flipkart numbers (83390 39324, 97945 25699) the Instagram button. The text, links, page per marketplace and on/off are in Settings > Bot setting > Follow buttons.
+- The Charm List is for the bot's understanding only (not shown in the form): 0 No charm, 1 Plane, 2 Queen, 3-4 King, 5 Infinite love, 6 Black moustache, 7 Horse with anchor, 8 Moustache, 9 Doctor, 10 Gun, 11 Small camera, 12-13 Love, 14 Pirates, 15 Anchor, 16 Horse, 17 Anchor, 18 Love specs, 19 Heart love, 20 Eiffel Tower, 21 Small moustache, 22 Bike, 23 Camera, 24 HamTum, 25 Mercedes, 26 Long moustache, 27 Wing, 28 Specs, 29 Navigator, 30 Aviator, 31 Mr, 32 Mrs, 33 Specs, 34 Scooter, 35 Aeroplane, 36 Fairy, 37 Guitar, 38 Jeep, 39 Car, 40 Plane, 41 Princess, 42 Dancing girl, 43 Music, 44 Bow, 45 I love you, 46 Heart, 47 Indian flag, 48 Football, 49 Bullet, 50 Rose, 51 Hashtag, 52 Om, 53 CA, 54 Mahakaal, 55 Advocate.
 

@@ -12,7 +12,7 @@ FLOW_NAME = "Order details"
 FLOW_VERSION = "6.3"
 SLOTS = ["a", "b", "c", "d"]  # up to 4 items in a combo
 SLOT_SCREEN = {"a": "ONE", "b": "TWO", "c": "THREE", "d": "FOUR"}
-FIELDS = ["item", "name", "name_two", "name_three", "back", "charm", "charm_two", "charm_three", "xname", "xcharm", "caption"]
+FIELDS = ["item", "colour", "name", "name_two", "name_three", "back", "charm", "charm_two", "charm_three", "xname", "xcharm", "caption"]
 
 
 def _sig(c: Dict[str, Any]) -> Tuple[int, int, str]:
@@ -46,7 +46,9 @@ def _text_input(name: str, label: str, required: bool, helper: str = "") -> Dict
 # Meta allows only a few routes out of a screen, so each item step has ONE details screen: the category picked in the
 # list passes which boxes to show (visible: true/false) and the labels and note to use.
 BOXES = ["name", "name_two", "name_three", "back", "charm", "charm_two", "charm_three", "xname", "xcharm", "caption"]
-SHOW = [f"show_{b}" for b in BOXES] + ["show_note"]
+SHOW = [f"show_{b}" for b in BOXES] + ["show_note", "show_colour"]
+NOT_REQUIRED = "not_required"  # the Colour box's "Not required" choice
+LISTS = ["colour_options"]  # the Colour box's choices, set by the category picked
 TEXTS = ["name_label", "note"]
 
 
@@ -54,8 +56,20 @@ def _bool_decl(keys: List[str]) -> Dict[str, Any]:
     return {k: {"type": "boolean", "__example__": True} for k in keys}
 
 
+def _list_decl(keys: List[str]) -> Dict[str, Any]:
+    return {k: {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "title": {"type": "string"}}},
+                "__example__": [{"id": "Black", "title": "Black"}]} for k in keys}
+
+
+def colour_options(c: Dict[str, Any]) -> List[Dict[str, str]]:
+    """The Colour box's choices for a category (BOT Rule sheet: every item's colours) and "Not required"."""
+    import bot_rule  # the sheet's colour lists
+    opts = [{"id": col[:80], "title": col.replace("/", " / ")[:30]} for col in bot_rule.form_colours(c)]
+    return opts + NO_COLOURS
+
+
 def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
-    """What the details screen shows for a category: which boxes, the first box's label, and a note."""
+    """What the details screen shows for a category: which boxes, the first box's label, a note and the colours."""
     names, charms, extras = _sig(c)
     shown_n, shown_c = (max(names, 3), max(charms, 3)) if extras == "caption" else (names, charms)
     show = {b: False for b in BOXES}
@@ -80,9 +94,11 @@ def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
     else:
         note = f"This item takes {what}."
     return {**{f"show_{b}": v for b, v in show.items()}, "show_note": True,
-            "name_label": "Front side name" if extras == "sides" else "Name", "note": note}
+            "name_label": "Front side name" if extras == "sides" else "Name", "note": note,
+            "show_colour": bool(c.get("colour")), "colour_options": colour_options(c) if c.get("colour") else NO_COLOURS}
 
 
+NO_COLOURS = [{"id": NOT_REQUIRED, "title": "Not required"}]
 NO_ITEM = "no_item"  # the 4th item's "No 4th item" choice (a combo of 3)
 
 
@@ -110,6 +126,8 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = F
     return [
         {"type": "Dropdown", "name": k("item"), "label": "Item", "required": True, "data-source": options},
         {"type": "TextBody", "text": "${data.note}", "visible": "${data.show_note}"},
+        {"type": "Dropdown", "name": k("colour"), "label": "Colour", "required": False, "visible": vis("colour"),
+         "data-source": "${data.colour_options}"},
         box("name", "${data.name_label}"),
         box("name_two", "2nd name", "Optional"),
         box("name_three", "3rd name", "Optional"),
@@ -127,7 +145,7 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = F
 
 
 WORDS = ["ONE", "TWO", "THREE", "FOUR"]
-HIDDEN = {**{k: False for k in SHOW}, "name_label": "Name", "note": ""}  # nothing shown until a category is picked
+HIDDEN = {**{k: False for k in SHOW}, "name_label": "Name", "note": "", "colour_options": NO_COLOURS}  # nothing shown until a category is picked
 
 
 def item_screen_id(n: int, of: int) -> str:
@@ -148,7 +166,7 @@ def _item_screen(n: int, of: int, categories: List[Dict[str, Any]], chart: str =
     screen = {
         "id": item_screen_id(n, of),
         "title": "Your item" if of == 1 else f"Item {n} of {of}",
-        "data": {**_data_decl(ALL_KEYS + TEXTS), **_bool_decl(SHOW)},
+        "data": {**_data_decl(ALL_KEYS + TEXTS), **_bool_decl(SHOW), **_list_decl(LISTS)},
         "layout": {"type": "SingleColumnLayout", "children": [*fields, {"type": "Footer", "label": label, "on-click-action": action}]},
     }
     if n == of:
@@ -260,6 +278,8 @@ def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
                 parts.append(f"Extra name: {g('xname')}")
             if g("xcharm"):
                 parts.append(f"Extra charm: {g('xcharm')}")
+        if g("colour") and g("colour") != NOT_REQUIRED:
+            parts.append(f"Colour: {g('colour')}")
         lines.append(f"{title} - {', '.join(parts)}")
     if get("mode") == "combo" and items > 1:
         lines.insert(1, f"Combo of {items} items")

@@ -2534,8 +2534,11 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
             charm = per_item(charm, [item], False).get(item, "")
         if not one_line(name):
             charm = ""  # Rule: an item without its details is printed by its product name only (the bot asks for them)
-        # Rule: the colour the customer gave in the chat (saved by the bot) is printed with the item, whatever it is
+        # Rule (BOT Rule sheet): the customer's colour (chat or form) is printed when the item comes in it, else
+        # "Check Colour"; "Wallet: Black | Diary: Red" gives each item its own
         colour = one_line(_piece_value(o, name, "colour"))
+        if colour and re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", colour):
+            colour = per_item(colour, [item], False).get(item, "")
         caption = caption_lines(o) if item == "passport cover" else []
         takes_name = not item or cat.NEEDS.get(item, (True, True))[0]
         missing = missing or (takes_name and not one_line(name))
@@ -2566,13 +2569,14 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
             idx = done.get(item, 0)
             done[item] = idx + 1
             k = idx // per_set
-            line = pname_for(item, idx % per_set)
+            line = pname = pname_for(item, idx % per_set)
             if takes_name and one_line(name):
                 line += f"  Name - {shown}"
                 if charm and charm != "-" and (not item or cat.NEEDS.get(item, (True, True))[1] or "logo" in charm.lower()):
                     line += f"  Charm - {one_line(charm)}"
-            if colour:
-                line += f"  Colour - {colour}"
+            shown_colour = bot_rule.label_colour(BOT_RULE, pname, item, colour, cat.items_in) if colour else ""
+            if shown_colour:
+                line += f"  Colour - {shown_colour}"
             sets[min(k, len(sets) - 1)] += [Big(line)] + caption
     pens, pens_due = extra_pen_lines(rows)
     extra_due = extra_due or pens_due
@@ -4946,6 +4950,37 @@ async def send_list(cfg: Dict[str, Any], customer: str, text: str, button: str, 
     return resp.status_code < 300
 
 
+FOLLOW_MARK = "\U0001F44D Follow buttons sent"
+
+
+async def send_follow_buttons(cfg: Dict[str, Any], customer: str, order_id: str, language: str) -> int:
+    """Owner's rule (18 Dec 2026): after an order's details are saved, a button to follow the shop on Instagram and one
+    for Facebook (WhatsApp allows one link button per message). Once per customer. Returns how many were sent."""
+    if not BOT_RULE.get("follow_on") or cfg.get("provider", "meta") != "meta":
+        return 0
+    # Owner: Meesho numbers show the Facebook page, Flipkart numbers Instagram (Settings > Bot setting); others both
+    platform = platform_of(cfg.get("logical_id", ""))
+    pick = BOT_RULE.get(f"follow_{platform.lower()}", "both") if platform else "both"
+    links = [(t, BOT_RULE.get(k)) for t, k in (("Instagram", "instagram_url"), ("Facebook", "facebook_url"))
+             if BOT_RULE.get(k) and pick in ("both", t.lower())]
+    if not links:
+        return 0
+    biz = cfg["logical_id"]
+    if await db().fetchval("SELECT 1 FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' "
+                           "AND position($3 in body) > 0 LIMIT 1", biz, customer, FOLLOW_MARK):
+        return 0
+    text = await localize_reply(BOT_RULE.get("follow_text") or "Follow us", language)
+    sent = 0
+    for i, (site, url) in enumerate(links):
+        body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": customer, "type": "interactive",
+                "interactive": {"type": "cta_url", "body": {"text": (text if i == 0 else f"Also follow us on {site}")[:1000]},
+                                "action": {"name": "cta_url", "parameters": {"display_text": f"Follow on {site}"[:20], "url": url}}}}
+        shown = (text if i == 0 else site) + f"\n\n{FOLLOW_MARK} · {site} · Order ID {order_id}"
+        resp = await send_payload(cfg, customer, body, kind="text", text=shown, source="bot")
+        sent += resp.status_code < 300
+    return sent
+
+
 async def send_start_menu(cfg: Dict[str, Any], customer: str, language: str, returning: bool) -> bool:
     """Rule (BOT Rule sheet): the start message with its options. New customers: Share Order ID; returning customers:
     Previous order / New order; then Bulk order, Delivery time, Other queries."""
@@ -5156,7 +5191,7 @@ BOT_TURN_SYSTEM = (
     "charm from the form exactly, never drop one (the shop works out free and extra ones itself). "
     "If a line says which items need a name (a combo), product_name must give each item, e.g. "
     "'Wallet: Aarav | Keychain: Riya | Pen: Dev'. Take a colour only when the customer asks to change or "
-    "choose the colour. A code like S-400000001 is not an order ID: never return it as order_id. Lines starting "
+    "choose the colour; a form line's 'Colour: Black' is the colour for that item (a combo: 'Wallet: Black | Diary: Red'). A code like S-400000001 is not an order ID: never return it as order_id. Lines starting "
     "with the camera sign were read from the customer's order screenshot: use them for the order ID only, never as "
     "the name, charm or colour (a product title may contain words like 'Name & Charm'). Never quote product or screenshot prices. "
     "For questions or requests about these options, choose action=answer and explain the relevant shop policy in the reply language: "
@@ -6372,6 +6407,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             await send_order_form(cfg, customer, await localize_reply(BOT_RULE.get("form_saved_text") or "", language)
                                   or "Tap Fill details to check your details.", order["order_id"],
                                   order["product_name"] or "", order["charm"] or "")
+        await send_follow_buttons(cfg, customer, order["order_id"], language)  # Owner: follow us, once the order is saved
         return
 
     if s_code and not fields.get("order_id"):
@@ -8890,7 +8926,7 @@ def order_form_status() -> Dict[str, Any]:
 @api.get("/settings/bot-rule")
 async def get_bot_rule():
     """Settings > Bot setting: the BOT Rule (part of the Master Prompt), its defaults and the order form's state."""
-    return {"rule": BOT_RULE, "defaults": bot_rule.DEFAULT, "extras": bot_rule.EXTRAS, "form": order_form_status()}
+    return {"rule": BOT_RULE, "defaults": bot_rule.DEFAULT, "extras": bot_rule.EXTRAS, "follow": bot_rule.FOLLOW_CHOICES, "form": order_form_status()}
 
 
 @api.put("/settings/bot-rule")
@@ -8902,7 +8938,7 @@ async def save_bot_rule(payload: Dict[str, Any] = Body(...)):
     await save_setting("bot_rule", rule)
     apply_bot_rule(rule)
     asyncio.create_task(sync_order_forms_safe())  # a changed list of categories makes a new draft form in Meta
-    return {"rule": BOT_RULE, "defaults": bot_rule.DEFAULT, "extras": bot_rule.EXTRAS, "form": order_form_status()}
+    return {"rule": BOT_RULE, "defaults": bot_rule.DEFAULT, "extras": bot_rule.EXTRAS, "follow": bot_rule.FOLLOW_CHOICES, "form": order_form_status()}
 
 
 @api.post("/settings/order-form/publish")

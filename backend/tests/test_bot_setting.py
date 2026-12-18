@@ -76,8 +76,8 @@ try:
 
         print("The Bot setting page reads and saves the BOT Rule")
         got = c.get("/api/settings/bot-rule", headers=H).json()
-        check([x["title"] for x in got["rule"]["categories"]][:3] == ["Wallet", "Passport cover", "Pen"] and len(got["rule"]["categories"]) == 14,
-              "the sheet's 14 categories, in its order")
+        check([x["title"] for x in got["rule"]["categories"]][:3] == ["Wallet", "Passport cover", "Pen"] and len(got["rule"]["categories"]) == 15,
+              "the sheet's 15 categories, in its order")
         check(len(got["rule"]["rule_text"]) == 7 and "Delivery time" in [m["title"] for m in got["rule"]["menu"]],
               "the rule text and the start menu are there")
         check(set(got["extras"]) == {"paid", "none", "sides", "caption"} and "numbers" in got["form"], "extras choices and the form's state")
@@ -156,6 +156,27 @@ try:
         n = len(sent)
         c.portal.call(server.prompt_for_details, CFG, "919000000556", dict(fields, _form_sent=""), 1)
         check(len(sent) == n + 1 and sent[-1]["type"] != "interactive", "the form goes once per order", sent[-1])
+
+        print("Follow buttons once the order is saved (owner, 18 Dec 2026)")
+        n = len(sent)
+        got = c.portal.call(server.send_follow_buttons, CFG, "919000000556", "357900001111222277", "")
+        cta = [x["interactive"] for x in sent[n:]]
+        check(got == 1 and [x["type"] for x in cta] == ["cta_url"]
+              and [x["action"]["parameters"]["url"] for x in cta] == ["https://www.facebook.com/celedhub"]
+              and [x["action"]["parameters"]["display_text"] for x in cta] == ["Follow on Facebook"],
+              "a Meesho number: the Follow on Facebook button", cta)
+        n = len(sent)
+        flip = {**CFG, "logical_id": "Test Shop Flipkart", "label": "Test Shop Flipkart"}
+        check(c.portal.call(server.send_follow_buttons, flip, "919000000558", "357900001111222255", "") == 1
+              and sent[-1]["interactive"]["action"]["parameters"]["url"] == "https://www.instagram.com/celedhub/",
+              "a Flipkart number: the Follow on Instagram button", sent[n:])
+        check(c.portal.call(server.send_follow_buttons, CFG, "919000000556", "357900001111222299", "") == 0,
+              "once per customer: not again for their next order")
+        server.BOT_RULE["follow_on"] = False
+        check(c.portal.call(server.send_follow_buttons, CFG, "919000000557", "357900001111222277", "") == 0, "off in Bot setting: none")
+        server.BOT_RULE["follow_on"] = True
+        r = c.put("/api/settings/bot-rule", headers=H, json={"rule": {**server.BOT_RULE, "instagram_url": "instagram.com/x"}})
+        check(r.status_code == 400 and "https://" in r.text, "a link must start with https://", r.text)
 
         print("Returning customers: Previous order (the form) or New order")
         c.post("/api/orders", headers=H, json={"order_id": "357900001111222266", "product_name": "Asha",

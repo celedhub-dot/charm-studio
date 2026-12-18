@@ -7,7 +7,7 @@ import { Button } from "../../components/ui/button";
 import SettingsCard from "./SettingsCard";
 
 const NUMS = [0, 1, 2, 3];
-const blankCategory = { title: "", description: "", items: "", names: 1, charms: 0, extras: "none", remarks: "" };
+const blankCategory = { title: "", description: "", items: "", names: 1, charms: 0, extras: "none", colour: false, colours: "", remarks: "" };
 
 function move(list, i, by) {
   const j = i + by;
@@ -104,6 +104,7 @@ export default function BotRuleTab() {
   const set = (patch) => setRule((r) => ({ ...r, ...patch }));
   const setList = (key, i, patch) => setRule((r) => ({ ...r, [key]: r[key].map((x, k) => (k === i ? { ...x, ...patch } : x)) }));
   const extras = data?.extras || {};
+  const follow = data?.follow || { instagram: "Instagram", facebook: "Facebook", both: "Instagram and Facebook", none: "No button" };
 
   const save = async () => {
     setSaving(true);
@@ -166,12 +167,12 @@ export default function BotRuleTab() {
 
       <SettingsCard
         title="Category list"
-        description="What the order form offers and what each item takes. Names and charms are the included ones (0 to 3). The extras column decides the paid extra boxes."
+        description="What the order form offers and what each item takes. Names and charms are the included ones (0 to 3). The extras column decides the paid extra boxes. Colour in form: Yes shows a Colour box with every colour listed. Colours: one line per item, e.g. “MK Wallet: Black, Blue, Brown”; Label Studio prints the customer's colour when that item comes in it, otherwise “Check Colour”."
         testId="bot-rule-categories"
         footer={saveBar}
       >
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-sm">
+          <table className="w-full min-w-[1200px] text-sm">
             <thead className="border-b border-line bg-cream/60 text-left text-xs text-muted">
               <tr>
                 <th className="px-2 py-2">Category</th>
@@ -180,6 +181,8 @@ export default function BotRuleTab() {
                 <th className="px-2 py-2">Names</th>
                 <th className="px-2 py-2">Charms</th>
                 <th className="px-2 py-2">Extras</th>
+                <th className="px-2 py-2">Colour in form</th>
+                <th className="px-2 py-2">Colours per item</th>
                 <th className="px-2 py-2">Remarks</th>
                 <th className="px-2 py-2" />
               </tr>
@@ -205,6 +208,13 @@ export default function BotRuleTab() {
                       {Object.entries(extras).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                     </select>
                   </td>
+                  <td className="px-2 py-2">
+                    <select className="h-10 rounded-lg border border-line bg-white px-2" value={c.colour ? "yes" : "no"} aria-label="Colour in form" onChange={(e) => setList("categories", i, { colour: e.target.value === "yes" })}>
+                      <option value="yes">Yes</option>
+                      <option value="no">No</option>
+                    </select>
+                  </td>
+                  <td className="px-2 py-2"><Textarea rows={3} className="min-w-[16rem]" value={c.colours || ""} aria-label="Colours per item" placeholder="MK Wallet: Black, Blue, Brown" onChange={(e) => setList("categories", i, { colours: e.target.value })} /></td>
                   <td className="px-2 py-2"><Textarea rows={2} value={c.remarks} aria-label="Remarks" onChange={(e) => setList("categories", i, { remarks: e.target.value })} /></td>
                   <td className="px-2 py-2">
                     <RowTools i={i} count={rule.categories.length} label={c.title || "category"} onMove={(a, b) => set({ categories: move(rule.categories, a, b) })} onRemove={(a) => set({ categories: rule.categories.filter((_, k) => k !== a) })} />
@@ -276,6 +286,36 @@ export default function BotRuleTab() {
           <div className="space-y-1.5">
             <Label>Order ID question (no screenshot request)</Label>
             <Textarea rows={2} value={rule.ask_order_id || ""} onChange={(e) => set({ ask_order_id: e.target.value })} />
+          </div>
+        </div>
+      </SettingsCard>
+
+      <SettingsCard title="Follow buttons" description="Once an order's details are saved, the bot sends a Follow button (once per customer): Meesho numbers show the Facebook page, Flipkart numbers Instagram, as chosen below." testId="bot-rule-follow" footer={saveBar}>
+        <div className="space-y-4">
+          <label className="flex items-center gap-3 text-sm">
+            <Switch checked={rule.follow_on !== false} onCheckedChange={(v) => set({ follow_on: v })} aria-label="Send the follow buttons" /> Send the follow buttons after an order is saved
+          </label>
+          <div className="space-y-1.5">
+            <Label>Message with the buttons</Label>
+            <Textarea rows={2} value={rule.follow_text || ""} onChange={(e) => set({ follow_text: e.target.value })} />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {[["follow_meesho", "Meesho numbers show"], ["follow_flipkart", "Flipkart numbers show"]].map(([key, label]) => (
+              <div key={key} className="space-y-1.5">
+                <Label>{label}</Label>
+                <select className="h-10 w-full rounded-lg border border-line bg-white px-2" value={rule[key] || "both"} aria-label={label} onChange={(e) => set({ [key]: e.target.value })}>
+                  {Object.entries(follow).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+          <div className="space-y-1.5">
+            <Label>Instagram link</Label>
+            <Input value={rule.instagram_url || ""} placeholder="https://www.instagram.com/celedhub/" onChange={(e) => set({ instagram_url: e.target.value })} />
+          </div>
+          <div className="space-y-1.5">
+            <Label>Facebook link</Label>
+            <Input value={rule.facebook_url || ""} placeholder="https://www.facebook.com/celedhub" onChange={(e) => set({ facebook_url: e.target.value })} />
           </div>
         </div>
       </SettingsCard>

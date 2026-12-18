@@ -68,7 +68,8 @@ check("gifts listed without a name", "Card" in st[1] and "Heart Box" in st[1], s
 st = server.product_stamp([{"product_name": "Neha", "charm": "1"}], "Customised wallet", 1, None)
 check("no product names saved: item name used", st[1][1] == "Wallet  Name - Neha  Charm - 1", st)
 st = box([{"product_name": "Asha | Ravi", "charm": "4 | 19", "colour": "Asha: black | Ravi: dark chocolate"}], "2 passport cover", 1, "2 MK Passport Cover")
-check("each piece its own colour (by name)", st[1][1].endswith("Colour - black") and st[1][2].endswith("Colour - dark chocolate"), st[1])
+check("each piece its own colour (by name); MK Passport Cover has no dark chocolate: Check Colour",
+      st[1][1].endswith("Colour - Black") and st[1][2].endswith("Colour - Check Colour"), st[1])
 st = box([{"product_name": "Asha | Ravi", "charm": "1 | 2", "colour": "Black | Red"}], "2 passport cover", 1, "2 MK Passport Cover")
 check("each piece its own colour (by place)", st[1][1].endswith("Colour - Black") and st[1][2].endswith("Colour - Red"), st[1])
 st = box([{"product_name": "Asha | Ravi", "charm": "1 | 2", "colour": "Black"}], "2 passport cover", 1, "2 MK Passport Cover")
