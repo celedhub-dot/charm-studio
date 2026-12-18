@@ -19,11 +19,6 @@ def _sig(c: Dict[str, Any]) -> Tuple[int, int, str]:
     return (int(c.get("names") or 0), int(c.get("charms") or 0), c.get("extras") or "none")
 
 
-def _sig_id(sig: Tuple[int, int, str]) -> str:
-    words = ["ZERO", "ONE", "TWO", "THREE"]
-    return f"N{words[sig[0]]}_C{words[sig[1]]}_{sig[2].upper()}"
-
-
 def _key(slot: str, field: str) -> str:
     return f"{slot}_{field}"
 
@@ -47,45 +42,73 @@ def _text_input(name: str, label: str, required: bool, helper: str = "") -> Dict
     return box
 
 
-def _shape_fields(slot: str, sig: Tuple[int, int, str]) -> List[Dict[str, Any]]:
-    k = lambda f: _key(slot, f)  # noqa: E731
-    names, charms, extras = sig
-    if extras == "caption":
-        names, charms = max(names, 3), max(charms, 3)
-    chart = "Number from the charm chart"
-    out: List[Dict[str, Any]] = []
-    name_keys, charm_keys = ["name", "name_two", "name_three"], ["charm", "charm_two", "charm_three"]
-    included_n, included_c = sig[0], sig[1]
-    for i in range(names):
-        label = ("Front side name" if extras == "sides" else "Name") if i == 0 else ("2nd name" if i == 1 else "3rd name")
-        helper = "" if i < included_n else "Optional"
-        out.append(_text_input(k(name_keys[i]), label, i == 0, helper))
-    if extras == "sides" and names:
-        out.append(_text_input(k("back"), "Back side name", False, "Optional, free"))
-    for i in range(charms):
-        label = "Charm number" if i == 0 else ("2nd charm" if i == 1 else "3rd charm")
-        helper = chart if i == 0 else ("Optional, free" if i < included_c else "Optional")
-        out.append(_text_input(k(charm_keys[i]), label, False, helper))
-    if extras == "paid":
-        if names:
-            out.append(_text_input(k("xname"), "Extra name", False, "Optional, Rs 20"))
-        if charms:
-            out.append(_text_input(k("xcharm"), "Extra charm", False, "Optional, Rs 20"))
-    if extras == "caption":
-        out += [{"type": "TextBody", "text": "Gave 3 names or charms? They are free on a Caption passport cover, "
-                                             "otherwise Rs 20 each for the extra name and charm."},
-                {"type": "RadioButtonsGroup", "name": k("caption"), "label": "Caption passport cover?",
-                 "required": False, "data-source": [{"id": "yes", "title": "Yes"}, {"id": "no", "title": "No"}]}]
-    if extras == "none" and (names or charms):
-        what = " and ".join(x for x in (f"{names} name" if names else "", f"{charms} charm" if charms else "") if x)
-        out.append({"type": "TextBody", "text": f"This item takes {what}."})
+# Meta allows only a few routes out of a screen, so each item step has ONE details screen: the category picked in the
+# list passes which boxes to show (visible: true/false) and the labels and note to use.
+BOXES = ["name", "name_two", "name_three", "back", "charm", "charm_two", "charm_three", "xname", "xcharm", "caption"]
+SHOW = [f"show_{b}" for b in BOXES] + ["show_note"]
+TEXTS = ["name_label", "note"]
+
+
+def _bool_decl(keys: List[str]) -> Dict[str, Any]:
+    return {k: {"type": "boolean", "__example__": True} for k in keys}
+
+
+def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
+    """What the details screen shows for a category: which boxes, the first box's label, and a note."""
+    names, charms, extras = _sig(c)
+    shown_n, shown_c = (max(names, 3), max(charms, 3)) if extras == "caption" else (names, charms)
+    show = {b: False for b in BOXES}
+    for i, b in enumerate(["name", "name_two", "name_three"][:shown_n]):
+        show[b] = True
+    for i, b in enumerate(["charm", "charm_two", "charm_three"][:shown_c]):
+        show[b] = True
+    show["back"] = extras == "sides" and names > 0
+    show["xname"] = extras == "paid" and names > 0
+    show["xcharm"] = extras == "paid" and charms > 0
+    show["caption"] = extras == "caption"
+    what = " and ".join(x for x in (f"{names} name" if names else "", f"{charms} charm" if charms else "") if x)
     if not names and not charms:
-        out.append({"type": "TextBody", "text": "No name or charm is needed for this item."})
-    return out
+        note = "No name or charm is needed for this item."
+    elif extras == "caption":
+        note = (f"This item takes {what}. Gave 3 names or charms? They are free on a Caption passport cover, "
+                "otherwise Rs 20 each for the extra name and charm.")
+    elif extras == "paid":
+        note = f"This item takes {what}. An extra name or charm is Rs 20 each."
+    elif extras == "sides":
+        note = "Front side name, and a back side name if you like (free)."
+    else:
+        note = f"This item takes {what}."
+    return {**{f"show_{b}": v for b, v in show.items()}, "show_note": True,
+            "name_label": "Front side name" if extras == "sides" else "Name", "note": note}
 
 
-def _shape_screen(slot: str, sig: Tuple[int, int, str], solo: bool) -> Dict[str, Any]:
-    fields = _shape_fields(slot, sig)
+def _detail_fields(slot: str) -> List[Dict[str, Any]]:
+    k = lambda f: _key(slot, f)  # noqa: E731
+    vis = lambda b: "${data.show_" + b + "}"  # noqa: E731
+
+    def box(b: str, label: str, helper: str = "") -> Dict[str, Any]:
+        out = _text_input(k(b), label, False, helper)
+        out["visible"] = vis(b)
+        return out
+
+    return [
+        {"type": "TextBody", "text": "${data.note}", "visible": "${data.show_note}"},
+        box("name", "${data.name_label}"),
+        box("name_two", "2nd name", "Optional"),
+        box("name_three", "3rd name", "Optional"),
+        box("back", "Back side name", "Optional, free"),
+        box("charm", "Charm number", "Number from the charm chart"),
+        box("charm_two", "2nd charm", "Optional"),
+        box("charm_three", "3rd charm", "Optional"),
+        box("xname", "Extra name", "Optional, Rs 20"),
+        box("xcharm", "Extra charm", "Optional, Rs 20"),
+        {"type": "RadioButtonsGroup", "name": k("caption"), "label": "Caption passport cover?", "required": False,
+         "visible": vis("caption"), "data-source": [{"id": "yes", "title": "Yes"}, {"id": "no", "title": "No"}]},
+    ]
+
+
+def _detail_screen(slot: str, solo: bool) -> Dict[str, Any]:
+    fields = _detail_fields(slot)
     own = {f["name"]: "${form." + f["name"] + "}" for f in fields if "name" in f}
     last = solo or slot == "d"
     if last:
@@ -96,9 +119,9 @@ def _shape_screen(slot: str, sig: Tuple[int, int, str], solo: bool) -> Dict[str,
         action = {"name": "navigate", "next": {"type": "screen", "name": f"PICK_{SLOT_SCREEN[nxt]}"}, "payload": _payload(own)}
         label = "Next item"
     screen = {
-        "id": f"{_sig_id(sig)}_{'SOLO' if solo else SLOT_SCREEN[slot]}",
+        "id": f"DETAIL_{'SOLO' if solo else SLOT_SCREEN[slot]}",
         "title": "Name and charm",
-        "data": _data_decl(ALL_KEYS),
+        "data": {**_data_decl(ALL_KEYS + TEXTS), **_bool_decl(SHOW)},
         "layout": {"type": "SingleColumnLayout", "children": [
             {"type": "TextSubheading", "text": "${data." + _key(slot, "item") + "}"},
             *fields,
@@ -111,15 +134,16 @@ def _shape_screen(slot: str, sig: Tuple[int, int, str], solo: bool) -> Dict[str,
 
 
 def _pick_screen(slot: str, solo: bool, categories: List[Dict[str, Any]]) -> Dict[str, Any]:
+    target = f"DETAIL_{'SOLO' if solo else SLOT_SCREEN[slot]}"
     items = []
     for n, c in enumerate(categories):
         title, desc = c["title"], c.get("description") or ""
-        target = f"{_sig_id(_sig(c))}_{'SOLO' if solo else SLOT_SCREEN[slot]}"
         main: Dict[str, Any] = {"title": title}
         if desc:
             main["description"] = desc
         items.append({"id": f"cat{n + 1}", "main-content": main, "on-click-action": {
-            "name": "navigate", "next": {"type": "screen", "name": target}, "payload": _payload({_key(slot, "item"): title})}})
+            "name": "navigate", "next": {"type": "screen", "name": target},
+            "payload": {**_payload({_key(slot, "item"): title}), **item_view(c)}}})
     if not solo and slot in ("c", "d"):
         items.append({"id": "done", "main-content": {"title": "No more items", "description": "Send my details"},
                       "on-click-action": {"name": "navigate", "next": {"type": "screen", "name": "DONE"}, "payload": _payload({})}})
@@ -134,10 +158,6 @@ def _pick_screen(slot: str, solo: bool, categories: List[Dict[str, Any]]) -> Dic
 
 
 def flow_json(categories: List[Dict[str, Any]]) -> Dict[str, Any]:
-    sigs: List[Tuple[int, int, str]] = []
-    for c in categories:
-        if _sig(c) not in sigs:
-            sigs.append(_sig(c))
     blank = {k: "" for k in ALL_KEYS}
     screens: List[Dict[str, Any]] = [
         {"id": "ORDER", "title": "Order details",
@@ -160,11 +180,10 @@ def flow_json(categories: List[Dict[str, Any]]) -> Dict[str, Any]:
                   "on-click-action": {"name": "navigate", "next": {"type": "screen", "name": "PICK_ONE"},
                                       "payload": _payload({"mode": "combo"})}}]}]}},
         _pick_screen("a", True, categories),
-        *[_shape_screen("a", g, True) for g in sigs],
+        _detail_screen("a", True),
     ]
     for slot in SLOTS:
-        screens.append(_pick_screen(slot, False, categories))
-        screens += [_shape_screen(slot, g, False) for g in sigs]
+        screens += [_pick_screen(slot, False, categories), _detail_screen(slot, False)]
     screens.append({
         "id": "DONE", "title": "Send details", "terminal": True,
         "data": _data_decl(ALL_KEYS),

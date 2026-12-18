@@ -59,9 +59,12 @@ def walk(node, screen):
             elif act["name"] == "complete" and not screen.get("terminal"):
                 problems.append(f"{screen['id']}: complete on a screen that isn't terminal")
             pay = act.get("payload") or {}
-            if screen["id"] != "ORDER" and set(pay) != set(F.ALL_KEYS):
-                problems.append(f"{screen['id']}: payload misses keys")
+            want = set(screens[act["next"]["name"]]["data"]) if act["name"] == "navigate" else set(F.ALL_KEYS)
+            if set(pay) != want:
+                problems.append(f"{screen['id']}: payload keys differ from the next screen's data")
             for v in pay.values():
+                if not isinstance(v, str):
+                    continue
                 m = re.fullmatch(r"\$\{(data|form)\.(\w+)\}", v) if v.startswith("${") else None
                 if v.startswith("${") and not m:
                     problems.append(f"{screen['id']}: bad reference {v}")
@@ -82,6 +85,11 @@ def walk(node, screen):
             walk(v, screen)
 
 
+def data_refs_ok(screen):
+    refs = re.findall(r"\$\{data\.(\w+)\}", json.dumps(screen))
+    return [r for r in refs if r not in screen["data"]]
+
+
 def names_on(screen):
     return {c.get("name") for c in screen["layout"]["children"] if isinstance(c, dict)}
 
@@ -89,6 +97,8 @@ def names_on(screen):
 for s in flow["screens"]:
     walk(s["layout"], s)
 check(not problems, "every action, payload and box is valid", problems[:5])
+check(not any(data_refs_ok(sc) for sc in flow["screens"]), "every ${data...} a screen uses is declared on it",
+      {sc["id"]: data_refs_ok(sc) for sc in flow["screens"] if data_refs_ok(sc)})
 check(set(targets) <= set(screens), "every 'next' screen exists", set(targets) - set(screens))
 check(set(screens) - set(targets) == {"ORDER"}, "every screen can be reached from the Order ID screen")
 pick = [c for c in screens["PICK_SOLO"]["layout"]["children"] if c["type"] == "NavigationList"][0]["list-items"]
@@ -97,14 +107,42 @@ check([i["main-content"]["title"] for i in pick][:3] == ["Wallet", "Passport cov
 check(any(i["id"] == "done" for i in screens["PICK_THREE"]["layout"]["children"][0]["list-items"])
       and not any(i["id"] == "done" for i in screens["PICK_TWO"]["layout"]["children"][0]["list-items"]),
       "a combo needs at least 2 items, and stops at 4")
-boxes = lambda sid: [c.get("label") for c in screens[sid]["layout"]["children"] if c.get("type") == "TextInput"]  # noqa: E731
-check(boxes("NONE_CONE_PAID_SOLO") == ["Name", "Charm number", "Extra name", "Extra charm"], "wallet: name, charm and the paid extras")
-check(boxes("NONE_CZERO_NONE_SOLO") == ["Name"] and boxes("NONE_CONE_NONE_SOLO") == ["Name", "Charm number"],
-      "pen: one name; leather keychain: one name and charm, no extras")
-check(boxes("NONE_CZERO_SIDES_SOLO") == ["Front side name", "Back side name"], "metal keychain: front and back")
-check(boxes("NZERO_CZERO_NONE_SOLO") == [], "belt, rose, card: nothing to fill")
-check(boxes("NONE_CTWO_CAPTION_SOLO") == ["Name", "2nd name", "3rd name", "Charm number", "2nd charm", "3rd charm"],
-      "passport cover: 1 name and 2 charms, room for 3 with the Caption question")
+def boxes(title):
+    """The boxes the details screen shows for a category picked in the list."""
+    item = next(i for i in pick if i["main-content"]["title"] == title)
+    pay = item["on-click-action"]["payload"]
+    check(item["on-click-action"]["next"]["name"] == "DETAIL_SOLO", f"{title}: goes to the one details screen")
+    out = []
+    for c in screens["DETAIL_SOLO"]["layout"]["children"]:
+        if c.get("type") in ("TextInput", "RadioButtonsGroup") and pay[c["visible"][7:-1]]:
+            out.append(pay["name_label"] if c["label"] == "${data.name_label}" else c["label"])
+    return out
+
+
+check(boxes("Wallet") == ["Name", "Charm number", "Extra name", "Extra charm"], "wallet: name, charm and the paid extras")
+check(boxes("Pen") == ["Name"] and boxes("Leather keychain") == ["Name", "Charm number"],
+      "pen: one name; leather keychain: one name and charm, no extras", (boxes("Pen"), boxes("Leather keychain")))
+check(boxes("Metal keychain") == ["Front side name", "Back side name"], "metal keychain: front and back", boxes("Metal keychain"))
+check(boxes("Belt") == [], "belt: nothing to fill", boxes("Belt"))
+check(boxes("Passport cover") == ["Name", "2nd name", "3rd name", "Charm number", "2nd charm", "3rd charm", "Caption passport cover?"],
+      "passport cover: room for 3 names and charms, with the Caption question", boxes("Passport cover"))
+out_of = {}
+for sc in flow["screens"]:
+    out_of[sc["id"]] = set()
+    def nexts(node, sid=sc["id"]):
+        if isinstance(node, dict):
+            if node.get("name") == "navigate":
+                out_of[sid].add(node["next"]["name"])
+            for v in node.values():
+                nexts(v)
+        elif isinstance(node, list):
+            for v in node:
+                nexts(v)
+    nexts(sc)
+def routes(sid, seen=()):
+    return 1 if not out_of[sid] else sum(routes(n, seen + (sid,)) for n in out_of[sid] if n not in seen)
+check(max(len(v) for v in out_of.values()) <= 2 and routes("MODE") <= 10,
+      "Meta's limit: few routes out of any screen", {k: routes(k) for k in out_of})
 check(len(F.flow_text(CATS)) < 1_000_000, "the form is well under Meta's size limit")
 
 print("The form's answer becomes the message the bot reads")
