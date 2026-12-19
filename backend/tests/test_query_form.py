@@ -171,6 +171,70 @@ try:
         check(texts(n) and "already being made" in texts(n)[-1] and inquiry("919000001003")["inquiry_status"] is None,
               "label downloaded: the bot says no, no team query", texts(n))
 
+        print("Typed change: 'order me name change karwana hai' gets the form to edit, never the charm question")
+        contact("919000002009")
+        c.portal.call(lambda: server.db().execute(  # waiting for its charm (pending): its label isn't made
+            "INSERT INTO orders (id, order_id, product_name, charm, channel, customer_phone, source) "
+            "VALUES ('p9','OD357900002222000099','Wallet: Asha','',$1,'919000002009','pending')", FLIP))
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000002009", "Order me name change karwana hai")
+        p = sent[-1].get("interactive") or {}
+        check(p.get("type") == "flow" and p["action"]["parameters"]["flow_cta"] == "Edit details"
+              and p["action"]["parameters"]["flow_action_payload"]["data"]["order_id"] == "OD357900002222000099"
+              and not any("charm" in t.lower() for t in texts(n)), "pending order: the order form with Edit details", texts(n))
+        c.portal.call(server.handle_bot_message, CFG, "919000002009", form_answer(topic="change", option="name"))
+        check((sent[-1].get("interactive") or {}).get("action", {}).get("parameters", {}).get("flow_cta") == "Edit details",
+              "the Query form's Change my order too (not 'already being made')")
+        contact("919000002010")
+        order("357900002222000100", "919000002010", label=True)
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000002010", "mujhe naam badalna hai")
+        check(texts(n) and "already being made" in texts(n)[-1], "label downloaded: already being made", texts(n))
+        kinds = {m: server.edit_asked(m) for m in (
+            "spelling galat hai", "Change 19 to 5 charm", "Colour change ho skta hai kya", "Replace the name with Deepa",
+            "Can I add one more charm", "31 bhi add krna hai charm", "add prefix Adv.", "usme camera wala logo bhi add krna hai",
+            "Do pen pe alag name likh na hai", "Means two different names in two different pens",
+            "any update on my name keychain?", "Kab aayega", "No extra charms needed", "Extra nahi chahiye charm",
+            "Hame name Asha likhana hai", "Will it charge extra?")}
+        check(list(kinds.values()) == ["change"] * 4 + ["extra"] * 4 + ["names"] * 2 + [""] * 6, "the keywords", kinds)
+        contact("919000002012")
+        order("357900002222000120", "919000002012")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000002012", "Can I add one more charm, no 7")
+        check("Rs 20" in texts(n)[-1] and sent[-1]["interactive"]["action"]["parameters"]["flow_cta"] == "Edit details" and inquiry("919000002012")["inquiry_status"] == "open",
+              "an extra charm: Rs 20, the form, and the team is told", texts(n))
+        contact("919000002013")
+        order("357900002222000130", "919000002013")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000002013", "Do pen pe alag alag name likhna hai")
+        check("name for each item" in texts(n)[-1] and sent[-1]["interactive"]["action"]["parameters"]["flow_cta"] == "Edit details", "different names: Combo in the form", texts(n))
+
+        print("'Query thi kuch' gets the Query form")
+        check([server.query_asked(m) for m in ("Query thi kuch", "mujhe kuch puchna hai", "Mujhe kuch batana hai", "ek sawal hai",
+                                               "name batana hai", "Kab aayega", "charm 5")] == [True] * 4 + [False] * 3,
+              "what counts as 'I have a query'")
+        contact("919000002014")
+        order("357900002222000140", "919000002014")
+        c.portal.call(server.handle_bot_message, CFG, "919000002014", "Query thi kuch")
+        p = sent[-1].get("interactive") or {}
+        check(p.get("type") == "flow" and p["action"]["parameters"]["flow_cta"] == "Raise a query"
+              and p["action"]["parameters"]["flow_action_payload"]["data"]["order_id"] == "357900002222000140", "the Query form", p)
+
+        print("The same question is never asked a 3rd time: the chat goes to the team")
+        contact("919000002011")
+        q = "Which charm would you like?"
+        for _ in range(2):
+            c.portal.call(server.record_message, FLIP, "919000002011", "in", "text", "kuch aur", None, "received", "customer")
+            c.portal.call(server.record_message, FLIP, "919000002011", "out", "text", q, None, "sent", "bot")
+        c.portal.call(server.record_message, FLIP, "919000002011", "in", "text", "kuch aur", None, "received", "customer")
+        n = len(sent)
+        c.portal.call(server.asked_twice, CFG, "919000002011", q, {"order_id": "357900002222000111"}, "")
+        check(texts(n) == [server.TEAM_HANDOFF] and inquiry("919000002011")["inquiry_status"] == "open",
+              "handed to the team once", texts(n))
+        n = len(sent)
+        check(c.portal.call(server.asked_twice, CFG, "919000002011", q, {}, "") and texts(n) == [], "then quiet, waiting for the team")
+        check(not c.portal.call(server.asked_twice, CFG, "919000001002", q, {}, ""), "asked once: asked again as usual")
+
         print("Delivery: the app's date; a needed-by date goes to the team and the label")
         contact("919000001004")
         order("357900002222000033", "919000001004")

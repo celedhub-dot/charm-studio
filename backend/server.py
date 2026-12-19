@@ -4483,6 +4483,8 @@ async def _localize(template: str, language: str) -> str:
 async def prompt_for_details(cfg, customer, fields, step, language="", answer=""):
     question = missing_questions(fields) if FEWER_FOLLOWUPS else bot_question(step)
     question = await localize_reply(question, language)
+    if question.strip() and await asked_twice(cfg, customer, question.strip(), fields, language):
+        return
     if answer:
         question = answer + "\n\n" + question
     if fields.get("_set_staff") and not fields.get("_set_flagged"):
@@ -4529,6 +4531,26 @@ async def prompt_for_details(cfg, customer, fields, step, language="", answer=""
     if not fields.get("_shot_asked") and screenshot_again() in (missing_questions(fields) if FEWER_FOLLOWUPS else ""):
         fields["_shot_asked"] = "yes"  # asked once; next time it asks which product
         await db().execute(UPSERT_CONV_SQL, cfg["logical_id"], customer, step, fields)
+
+
+async def asked_twice(cfg, customer, question: str, fields: Dict[str, str], language: str) -> bool:
+    """Owner (19 Dec 2026): the bot never asks the same question a 3rd time while the customer says something else
+    ("Kaunsa charm chahiye?" after "name change karwana hai"): the chat goes to the team instead, said once."""
+    biz = cfg["logical_id"]
+    rows = await db().fetch(
+        "SELECT body FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' AND body<>'' "
+        "AND status<>'failed' AND created_at > now() - interval '6 hours' ORDER BY created_at DESC, id DESC LIMIT 2",
+        biz, customer)
+    handoff = await localize_reply(TEAM_HANDOFF, language)
+    if rows and handoff.strip() in (rows[0]["body"] or ""):
+        return True  # already handed to the team: wait for them
+    if len(rows) < 2 or not all(question in (r["body"] or "") for r in rows):
+        return False
+    await flag_staff_inquiry(biz, customer, "human_request",
+                             f"The bot asked twice and the customer said something else: {question[:300]}",
+                             fields.get("order_id", ""))
+    await send_wa(cfg, customer, handoff)
+    return True
 
 
 def fill_template(text: str, values: Dict[str, str]) -> str:
@@ -5046,10 +5068,11 @@ def rule_text(text: str) -> str:
 
 
 async def editable_order(biz: str, customer: str) -> Optional[asyncpg.Record]:
-    """Rule (BOT Rule sheet): the customer's latest saved order while it can still change (its label not downloaded)."""
+    """Rule (BOT Rule sheet): the customer's latest order while it can still change (its label not downloaded), also
+    one still waiting for a detail (e.g. its charm): its label isn't made either."""
     return await db().fetchrow(
         "SELECT order_id FROM orders o WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' "
-        "AND source NOT IN ('screenshot','pending') AND NOT EXISTS (SELECT 1 FROM label_customers l "
+        "AND NOT EXISTS (SELECT 1 FROM label_customers l "
         "WHERE l.order_id = o.order_id OR l.order_key = o.order_id) ORDER BY created_at DESC LIMIT 1", biz, customer)
 
 
@@ -5276,6 +5299,8 @@ async def answer_query_form(cfg: Dict[str, Any], customer: str, q: Dict[str, Any
             if option == "extra":
                 ask = "An extra name or charm is Rs 20 each. " + ask
                 await flag_query(biz, customer, q, editable["order_id"], message)
+            elif option == "names":
+                ask = "Please choose Combo in the form, fill a name for each item and send it."
             if await send_order_form(cfg, customer, await localize_reply(ask, language), editable["order_id"],
                                      (row or {}).get("product_name") or "", (row or {}).get("charm") or "", edit=True):
                 return
@@ -5873,6 +5898,44 @@ async def open_orders(label: str, customer: str, known=None) -> List[asyncpg.Rec
 
 OLDER_ORDER_RE = re.compile(r"\b(?:first|1st|old|older|earlier|previous|pehle|pehla|pehli|purana|purani)\b(?:\s+\w+)?\s+order\b", re.I)
 CHANGE_RE = re.compile(r"\b(?:chang(?:e|ed|ing)|correct(?:ion)?|galat|wrong|mistake|instead|badal|badlo|badalna|update|edit)\b", re.I)
+EDIT_WHAT_RE = re.compile(r"\b(?:names?|naam|nam|charms?|spelling|details?|colou?r|rang|letters?|logo|symbol|prefix)\b"
+                          r"|नाम|चार्म|रंग", re.I)
+EDIT_VERB_RE = re.compile(r"\b(?:chng|chnge|replace|remove|hata\w*|nikal\w*)\b|बदल|गलत|हटा", re.I)
+EXTRA_ASK_RE = re.compile(r"\b(?:add\w*|extra|one\s+more|another|additional|ek\s+aur|aur\s+ek|bhi\s+(?:add|lag\w*|dal\w*)"
+                          r"|as\s+well)\b", re.I)
+NO_EXTRA_RE = re.compile(r"\b(?:no|not|don'?t|without)\s+(?:need\w*\s+)?(?:any\s+)?(?:extra|add\w*)\b"
+                         r"|\b(?:extra|add\w*)\b.{0,25}\b(?:nahi|nahin|nhi|mat|mt|not\s+need\w*|no\s+need|not\s+required)\b", re.I)
+PER_ITEM_RE = re.compile(r"\b(?:different|alag|alg|separate\w*|dusr\w*|each|har\s+ek|dono\s+pe?r?)\b", re.I)
+
+
+def edit_asked(text: str) -> str:
+    """Owner (19 Dec 2026): the customer wants to change the order's details, read from the chat's keywords:
+    "extra" (add a charm, name or logo: Rs 20 each), "names" (a different name on each item), "change" (name, charm,
+    colour, spelling: "order me name change karwana hai", "Change 19 to 5 charm", "colour change ho skta hai"), or ""
+    ("any update on my name?" is a chase; "no extra charm needed" answers the Rs 20 question)."""
+    said = CHASE_RE.sub(" ", text or "")
+    if not EDIT_WHAT_RE.search(said):
+        return ""
+    if EXTRA_ASK_RE.search(said):
+        return "" if NO_EXTRA_RE.search(said) else "extra"
+    if PER_ITEM_RE.search(said) and re.search(r"\bnames?\b|\bnaam\b|\bnam\b|नाम", said, re.I):
+        return "names"
+    return "change" if CHANGE_RE.search(said) or EDIT_VERB_RE.search(said) else ""
+
+
+# Owner (19 Dec 2026): "query hai", "Query thi kuch", "kuch puchna hai", "mujhe kuch batana hai": the Query form
+QUERY_ASK_RE = re.compile(r"\b(?:query|queries|quary|qurey|sawa+l|savaa?l|questions?|doubt|pu+chh?na|poo?chh?na"
+                          r"|kuch\s+(?:pu+chh?|poo?chh?|bata)\w*|batana)\b|सवाल|पूछना|कुछ\s+बताना", re.I)
+
+
+def query_asked(text: str) -> bool:
+    """A short message that only says the customer has a query (no detail, ID or question of its own)."""
+    said = (text or "").strip()
+    return bool(said and len(said.split()) <= 8 and QUERY_ASK_RE.search(said) and not EDIT_WHAT_RE.search(said)
+                and not re.search(r"\d", said))
+
+
+TEAM_HANDOFF = "Sorry, we couldn't understand that. Our team will read your message and reply here soon."
 WHICH_ORDER = "Which order is this for? Please send its Order ID:"
 
 
@@ -6254,6 +6317,20 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     if conv and (conv["fields"] or {}).get("_query") and cleaned and not detect_ids(cleaned):
         await take_query(cfg, customer, cleaned, conv["fields"]["_query"], language)  # the typed query goes to staff
         return
+    if order_form_id(cfg) and cleaned and not detect_ids(cleaned) and not cleaned.lstrip().startswith("Order form") \
+            and edit_asked(cleaned):
+        # Owner (19 Dec 2026): a typed change ("name change karwana hai", "add one more charm") is the Query form's
+        # Change my order: the order form with Edit details while the label isn't downloaded; after that, the order is
+        # already being made
+        kind = edit_asked(cleaned)  # (checked first: "name change ki query hai" is a change)
+        await answer_query_form(cfg, customer, {"topic": "change", "option": "" if kind == "change" else kind,
+                                                "details": cleaned}, cleaned, language)
+        return
+    if query_asked(cleaned):  # Owner (19 Dec 2026): "query hai": the Query form (8 topics), never the charm question
+        ask = await localize_reply("Please choose what your query is about.", language)
+        if await send_query_form(cfg, customer, ask, await latest_order_id(biz, customer)) \
+                or await send_query_list(cfg, customer, ask):
+            return
     if chat_rule_mode.get() and not collecting and not photo_only and not detect_ids(cleaned) \
             and not GREETING_RE.fullmatch(cleaned) and cleaned \
             and (not last_outbound or last_outbound["created_at"] < now_utc() - timedelta(hours=NEW_CHAT_HOURS)):

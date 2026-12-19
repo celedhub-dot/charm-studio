@@ -356,6 +356,9 @@ class FakeDB:
     async def fetchrow(self, *a):
         return None
 
+    async def fetch(self, *a):
+        return []  # no earlier bot questions
+
     async def fetchval(self, sql, *a):
         return None if "position(" in sql else True  # no form sent for this order yet; the rest: already done
 
