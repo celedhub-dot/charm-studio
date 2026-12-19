@@ -5344,7 +5344,9 @@ async def chase_open_query(cfg: Dict[str, Any], customer: str, text: str, langua
     if not row:
         return False
     await db().execute("UPDATE wa_contacts SET inquiry_message = left(inquiry_message || E'\\n' || $3, 1600), "
-                       "inquiry_updated_at=now() WHERE number_label=$1 AND customer_phone=$2", biz, customer, text[:400])
+                       "inquiry_topic = CASE WHEN $4 AND inquiry_topic IN ('', 'other') THEN 'bulk' ELSE inquiry_topic END, "
+                       "inquiry_updated_at=now() WHERE number_label=$1 AND customer_phone=$2", biz, customer, text[:400],
+                       bool(BULK_WORDS_RE.search(text)))  # a later "bulk" message moves the query under Bulk
     if not CHASE_RE.search(text) or detect_ids(text) or CHANGE_RE.search(CHASE_RE.sub(" ", text)):  # "any update?" isn't a change
         return False
     if not row["inquiry_reassured"]:
@@ -5757,7 +5759,18 @@ credentials, payment instructions, a promise, or an offer in this question. Neve
 based only on old history."""
 
 
+# Owner (19 Dec 2026): a query with bulk words sits under Bulk in Team Inquiry Chat, whatever else the AI read in it
+BULK_WORDS_RE = re.compile(r"\bbulk\b|\bwholesale\b|\bcorporate\b|\bresell\w*|\bthok\b|थोक|बल्क"
+                           r"|\b\d{2,5}\s*(?:pcs|pieces|piece|units|nos|qty|quantity|quantities)\b", re.I)
+
+
+def inquiry_topic(reason: str, message: str) -> str:
+    return "bulk" if BULK_WORDS_RE.search(message or "") else query_form.topic_of_reason(reason)
+
+
 async def flag_staff_inquiry(label, customer, reason, message="", order_id=""):
+    if BULK_WORDS_RE.search(message or "") and reason in ("human_request", "manual", "other", ""):
+        reason = "custom_order"
     return await db().fetchval(
         """UPDATE wa_contacts SET inquiry_status='open', inquiry_reason=$3, inquiry_message=$4,
                   inquiry_order_id=$5, inquiry_updated_at=now(), inquiry_clarified=false,
@@ -5765,7 +5778,7 @@ async def flag_staff_inquiry(label, customer, reason, message="", order_id=""):
                   inquiry_reassured=false
            WHERE number_label=$1 AND customer_phone=$2 AND chat_kind='direct'
              AND (inquiry_status IS NULL OR inquiry_status IN ('resolved','dismissed'))
-           RETURNING true""", label, customer, reason, message[:1600], order_id, query_form.topic_of_reason(reason),
+           RETURNING true""", label, customer, reason, message[:1600], order_id, inquiry_topic(reason, message),
     )
 
 

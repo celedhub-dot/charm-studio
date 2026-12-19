@@ -79,3 +79,4 @@ Owner's update of the BOT Rule sheet and Charm List (18 Dec 2026):
 - Open queries print on their order's label for the packer, in red: SEND PHOTO BEFORE DISPATCH, NEEDED BY <date> (or URGENT DISPATCH), CANCEL ASKED, DON'T MAKE, PHOTOS IN CHAT, CHECK THE CHAT, CARD MESSAGE; any other open query's text goes under the notes.
 - "Team" replaces "Staff" in the app. Team Inquiry Chat opens on the last 3 days (the dates can be changed), with topic buttons (All and the 8 topics; queries the bot finds in typed chat sit under the same topics). The team selects chats (or Select all) and presses Clear: they are marked Resolved and their notes leave the labels. Nothing closes on its own.
 - The Query form goes live with the order form's Publish button.
+- A query with bulk words (bulk, wholesale, corporate, thok, "100 pcs") sits under Bulk in Team Inquiry Chat, also when the word comes in a later message (owner, 19 Dec 2026).

@@ -235,6 +235,24 @@ try:
         check(c.portal.call(server.asked_twice, CFG, "919000002011", q, {}, "") and texts(n) == [], "then quiet, waiting for the team")
         check(not c.portal.call(server.asked_twice, CFG, "919000001002", q, {}, ""), "asked once: asked again as usual")
 
+        print("A query with bulk words sits under Bulk")
+        check([server.inquiry_topic("human_request", m) for m in (
+            "We are interested in your customized product in bulk quantities", "wholesale rate?", "100 pcs chahiye",
+            "thok me chahiye", "where is my parcel")] == ["bulk"] * 4 + ["other"], "the bulk words")
+        contact("919000002015")
+        c.portal.call(server.flag_staff_inquiry, FLIP, "919000002015", "human_request",
+                      "Hello, we are interested in your customized product in bulk quantities.")
+        row = inquiry("919000002015")
+        check(row["inquiry_topic"] == "bulk" and row["inquiry_reason"] == "custom_order", "flagged under Bulk", dict(row))
+        got = c.get("/api/inbox/staff-inquiries", headers=H, params={"status": "open", "topic": "bulk"}).json()
+        check("919000002015" in {g["customer_phone"] for g in got}, "the Bulk button shows it")
+        contact("919000002016")
+        c.portal.call(server.flag_staff_inquiry, FLIP, "919000002016", "human_request", "please call me")
+        c.portal.call(server.chase_open_query, CFG, "919000002016", "we need 200 pieces in bulk", "")
+        check(inquiry("919000002016")["inquiry_topic"] == "bulk", "a later bulk message moves it under Bulk")
+        c.portal.call(lambda: server.db().execute(
+            "UPDATE wa_contacts SET inquiry_status='resolved' WHERE customer_phone IN ('919000002015','919000002016')"))
+
         print("Delivery: the app's date; a needed-by date goes to the team and the label")
         contact("919000001004")
         order("357900002222000033", "919000001004")
