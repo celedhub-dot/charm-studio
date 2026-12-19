@@ -46,7 +46,7 @@ TOPIC_IDS = [t["id"] for t in TOPICS]
 REASON_TOPIC = {
     "urgent_delivery": "delivery", "complaint": "problem", "order_problem": "problem", "cancellation_refund": "cancel",
     "custom_order": "bulk", "logo": "bulk", "additional_quantity": "bulk", "add_on": "change", "packing_change": "gift",
-    "payment": "other", "human_request": "other", "manual": "other",
+    "payment": "payment", "human_request": "other", "manual": "other",
 }
 
 KEYS = ["order_id", "topic", "topic_title", "details_label"]
@@ -185,6 +185,8 @@ def label_alerts(topic: str, option: str, need_by: str, photos: bool, message: s
         out.append(f"NEEDED BY {need_by.upper()}" if need_by else "URGENT DISPATCH")
     elif topic == "cancel":
         out.append("CANCEL ASKED, DON'T MAKE" if option != "return" else "RETURN ASKED, CHECK THE CHAT")
+    elif topic == "payment":  # Owner (19 Dec 2026): extras wait for the payment screenshot
+        out.append("EXTRA PAYMENT PENDING, CHECK THE CHAT")
     elif topic == "gift" and option == "card":
         out.append(f"CARD MESSAGE: {' '.join((message or '-').split())[:80]}")
     if photos and topic in ("problem", "bulk"):

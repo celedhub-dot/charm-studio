@@ -2,7 +2,7 @@
 
 The basis of the app. Any new instruction is checked against it first; a conflict is raised with the reason and its effect, and changed only after approval. Copied word for word from MASTER PROMPT.docx.
 
-Updated by the owner on 19 Dec 2026 (MASTER PROMPT updated 19 Dec 2026.docx): the bot now asks as per the BOT Rule below. Owner's decisions since: ST Pen, Gliter Pen and Metal Keychain take 1 name (Direct on Item), not 0 as the final item sheet says; staff send the payment QR for extras (the bot only states the charge); a metal keychain's back side has no extra charge.
+Updated by the owner on 19 Dec 2026 (MASTER PROMPT updated 19 Dec 2026.docx): the bot now asks as per the BOT Rule below. Owner's decisions since: ST Pen, Gliter Pen and Metal Keychain take 1 name (Direct on Item), not 0 as the final item sheet says; the bot sends the payment QR for extras itself and asks for the payment screenshot (owner, 19 Dec 2026; before this, staff sent it); a metal keychain's back side has no extra charge.
 
 ---
 
@@ -79,4 +79,5 @@ Owner's update of the BOT Rule sheet and Charm List (18 Dec 2026):
 - Open queries print on their order's label for the packer, in red: SEND PHOTO BEFORE DISPATCH, NEEDED BY <date> (or URGENT DISPATCH), CANCEL ASKED, DON'T MAKE, PHOTOS IN CHAT, CHECK THE CHAT, CARD MESSAGE; any other open query's text goes under the notes.
 - "Team" replaces "Staff" in the app. Team Inquiry Chat opens on the last 3 days (the dates can be changed), with topic buttons (All and the 8 topics; queries the bot finds in typed chat sit under the same topics). The team selects chats (or Select all) and presses Clear: they are marked Resolved and their notes leave the labels. Nothing closes on its own.
 - The Query form goes live with the order form's Publish button.
+- Extra charms chosen in the order form (owner, 19 Dec 2026): the bot sends them again on their own ("Extra charm: 43 (₹20 each), Total: ₹20") with the payment QR and asks for the payment screenshot. The query waits under Payment confirmation in Team Inquiry Chat and the label says EXTRA PAYMENT PENDING, CHECK THE CHAT. A photo the customer sends then is the payment screenshot (thanked once, not read as an order). The team taps Payment received (the extra goes on the label as (paid for extra) and the customer is told) or Not paid (the extra is dropped). Gift wrap payments get the same two buttons.
 - A query with bulk words (bulk, wholesale, corporate, thok, "100 pcs") sits under Bulk in Team Inquiry Chat, also when the word comes in a later message (owner, 19 Dec 2026).

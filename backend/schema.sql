@@ -387,3 +387,4 @@ ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_need_by text NOT NULL D
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_details text NOT NULL DEFAULT '';
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_photos boolean NOT NULL DEFAULT false;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_reassured boolean NOT NULL DEFAULT false;
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_proof text NOT NULL DEFAULT '';  -- the payment screenshot's message id

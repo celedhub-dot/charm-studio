@@ -3498,8 +3498,8 @@ def merge_extra_pens(saved: str, new: str) -> str:
     return " | ".join(out)[:300]
 
 
-EXTRA_CHARM_NOTE = ("Extra charms are ₹20 each. Our team will share the payment details; please send the payment "
-                    "screenshot here and we'll add the extra charm after confirming it.")
+EXTRA_CHARM_NOTE = ("Extra charms are ₹20 each. Please pay with the QR code we're sending and share the payment "
+                    "screenshot here; we'll add the extra charm after checking it.")
 
 
 S_CODE_RE = re.compile(r"\b[sS]\s*-\s*\d{6,}\b")
@@ -5282,6 +5282,66 @@ async def answer_gift(cfg: Dict[str, Any], customer: str, yes: bool, language: s
         await send_wa(cfg, customer, await localize_reply("Our team will share the payment details for gift wrap (Rs 40) here soon.", language))
 
 
+def _count_extras(text: str) -> int:
+    """'43' -> 1, 'Diary: 43, 12' -> 2, 'Asha: 4; Ravi: 9' -> 2"""
+    return sum(len([x for x in re.sub(r"^[^:]{1,40}:", "", part).split(",") if x.strip()])
+               for part in re.split(r"\s*[;|]\s*", text or "") if part.strip())
+
+
+async def ask_extra_payment(cfg: Dict[str, Any], customer: str, order_id: str, language: str) -> bool:
+    """Owner (19 Dec 2026): extra charms the customer chose are asked for again on their own, with the amount, the
+    payment QR and "share the payment screenshot"; the query waits under Payment in Team Inquiry Chat."""
+    biz = cfg["logical_id"]
+    rows = await db().fetch("SELECT extra_charms, extra_pens FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 "
+                            "AND NOT extra_paid", biz, customer, order_id)
+    charms = "; ".join(r["extra_charms"] for r in rows if r["extra_charms"])
+    pens = sum(len(pen_names(r["extra_pens"])) for r in rows if r["extra_pens"])
+    n = _count_extras(charms)
+    if not n and not pens:
+        return False
+    total = 20 * n + EXTRA_PEN_PRICE * pens
+    lines = ([f"Extra charm: {charms} (₹20 each)"] if n else []) + ([f"Extra pen: {pens} (₹{EXTRA_PEN_PRICE} each)"] if pens else [])
+    summary = "\n".join(lines) + f"\nTotal: ₹{total}"
+    open_row = await db().fetchrow("SELECT inquiry_details FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2 "
+                                   "AND inquiry_status IN ('open','in_progress') AND inquiry_topic='payment'", biz, customer)
+    if open_row and open_row["inquiry_details"] == summary:
+        return False  # the same extras were already asked for: no second QR
+    await flag_query(biz, customer, {"topic": "payment", "option": "extra", "details": summary}, order_id,
+                     f"Extra payment ₹{total} for order {order_id}: QR sent, waiting for the payment screenshot\n{summary}")
+    caption = summary + "\n\n" + await localize_reply(
+        f"Please pay ₹{total} with this QR code and share the payment screenshot here. We'll add it to your order "
+        "after checking the payment.", language)
+    if not await send_gift_qr(cfg, customer, caption):
+        await send_wa(cfg, customer, summary + "\n\n" + await localize_reply(
+            f"Please pay ₹{total} for the extras. Our team will share the payment details here soon; then share the "
+            "payment screenshot here.", language))
+    return True
+
+
+async def payment_proof(cfg: Dict[str, Any], customer: str, message_id: str, reply: bool) -> bool:
+    """Owner (19 Dec 2026): a photo sent while an extra or gift wrap payment is waiting is the payment screenshot:
+    it goes with the query (moved to the top) for the team to confirm, and the bot doesn't read it as an order."""
+    biz = cfg["logical_id"]
+    had = await db().fetchval(
+        """SELECT inquiry_photos FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2
+             AND inquiry_status IN ('open','in_progress')
+             AND (inquiry_topic='payment' OR (inquiry_topic='gift' AND inquiry_option='wrap'))""", biz, customer)
+    if had is None:
+        return False
+    await db().execute(
+        """UPDATE wa_contacts SET inquiry_photos=true, inquiry_proof=$3, inquiry_updated_at=now(),
+                  inquiry_message = CASE WHEN $4 THEN inquiry_message
+                                         ELSE left(inquiry_message || E'\\nPayment screenshot received', 1600) END
+           WHERE number_label=$1 AND customer_phone=$2""", biz, customer, message_id, had)
+    first = not had
+    if reply and first:
+        lang = await db().fetchval("SELECT reply_language FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2",
+                                   biz, customer) or "English"
+        await send_wa(cfg, customer, await localize_reply(
+            "Thank you! We've received your payment screenshot. Our team will check it and confirm here.", lang))
+    return True
+
+
 async def answer_query_form(cfg: Dict[str, Any], customer: str, q: Dict[str, Any], text: str, language: str) -> None:
     """Owner (19 Dec 2026): route a filled Query form: the bot settles it, or it goes to the team (Team Inquiry
     Chat) and, where the packer must act, onto the label."""
@@ -5774,7 +5834,7 @@ async def flag_staff_inquiry(label, customer, reason, message="", order_id=""):
     return await db().fetchval(
         """UPDATE wa_contacts SET inquiry_status='open', inquiry_reason=$3, inquiry_message=$4,
                   inquiry_order_id=$5, inquiry_updated_at=now(), inquiry_clarified=false,
-                  inquiry_topic=$6, inquiry_option='', inquiry_need_by='', inquiry_details='', inquiry_photos=false,
+                  inquiry_topic=$6, inquiry_option='', inquiry_need_by='', inquiry_details='', inquiry_photos=false, inquiry_proof='',
                   inquiry_reassured=false
            WHERE number_label=$1 AND customer_phone=$2 AND chat_kind='direct'
              AND (inquiry_status IS NULL OR inquiry_status IN ('resolved','dismissed'))
@@ -5783,7 +5843,8 @@ async def flag_staff_inquiry(label, customer, reason, message="", order_id=""):
 
 
 TOPIC_REASON = {"change": "add_on", "delivery": "urgent_delivery", "photo": "photo", "gift": "packing_change",
-                "problem": "complaint", "cancel": "cancellation_refund", "bulk": "custom_order", "other": "human_request"}
+                "problem": "complaint", "cancel": "cancellation_refund", "bulk": "custom_order", "other": "human_request",
+                "payment": "payment"}
 
 
 async def flag_query(label: str, customer: str, q: Dict[str, Any], order_id: str, message: str) -> None:
@@ -5792,7 +5853,7 @@ async def flag_query(label: str, customer: str, q: Dict[str, Any], order_id: str
     await db().execute(
         """UPDATE wa_contacts SET inquiry_status='open', inquiry_reason=$3, inquiry_message=left($4, 1600),
                   inquiry_order_id=$5, inquiry_updated_at=now(), inquiry_clarified=false, inquiry_topic=$6,
-                  inquiry_option=$7, inquiry_need_by=$8, inquiry_details=$9, inquiry_photos=$10, inquiry_reassured=false
+                  inquiry_option=$7, inquiry_need_by=$8, inquiry_details=$9, inquiry_photos=$10, inquiry_reassured=false, inquiry_proof=''
            WHERE number_label=$1 AND customer_phone=$2""",
         label, customer, TOPIC_REASON.get(q["topic"], "human_request"), message, order_id or "", q["topic"],
         q.get("option") or "", q.get("need_by") or "", (q.get("details") or "")[:600], bool(q.get("photos")),
@@ -6805,6 +6866,8 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             await send_order_form(cfg, customer, await localize_reply(BOT_RULE.get("form_saved_text") or "", language)
                                   or "Tap Fill details to check your details.", order["order_id"],
                                   order["product_name"] or "", order["charm"] or "")
+        if waiting or order.get("extra_pens"):  # Owner (19 Dec 2026): the extras on their own, with the payment QR
+            await ask_extra_payment(cfg, customer, order["order_id"], language)
         await send_follow_buttons(cfg, customer, order["order_id"], language)  # Owner: follow us, once the order is saved
         return
 
@@ -7444,6 +7507,8 @@ async def process_value(cfg: Dict[str, Any], value: Dict[str, Any]) -> None:
         mode = cfg.get("bot_mode") or "ask"
         if msg.get("group_id") or await bot_stays_out(customer):
             continue  # group message or saved contact: stored in Chats only; the bot never replies or reads
+        if kind == "image" and await payment_proof(cfg, customer, msg["id"], mode == "ask" and not await staff_handling(label, customer)):
+            continue  # the payment screenshot for a waiting extra / gift wrap payment
         if kind == "image" and not text.strip():
             # every photo wakes the bot: it may be the screenshot of another order (read after the customer pauses)
             text = "[photo]"
@@ -7965,7 +8030,7 @@ async def staff_inquiries(status: Literal["open", "in_progress", "resolved"] = "
     rows = await db().fetch(
         f"""SELECT number_label, customer_phone, name, inquiry_reason, inquiry_message, inquiry_order_id,
                    inquiry_updated_at, inquiry_status, {_topic_sql()} AS inquiry_topic, inquiry_option, inquiry_need_by,
-                   inquiry_photos
+                   inquiry_photos, inquiry_proof
             FROM wa_contacts WHERE {' AND '.join(conds)}
             ORDER BY inquiry_updated_at DESC, number_label, customer_phone LIMIT 201 OFFSET ${len(args)}""", *args)
     return [row_dict(row) for row in rows]
@@ -7987,6 +8052,37 @@ async def clear_team_inquiries(payload: TeamInquiryClear):
            WHERE c.number_label=p.label AND c.customer_phone=p.phone AND c.inquiry_status IN ('open','in_progress')
            RETURNING 1""", [c[0] for c in chats], [c[1] for c in chats])
     return {"cleared": len(rows)}
+
+
+class PaymentCheck(BaseModel):
+    confirm: bool  # true: payment received; false: not paid, the extras are dropped
+
+
+@api.post("/inbox/staff-inquiries/{label}/{phone}/payment")
+async def confirm_inquiry_payment(label: str, phone: str, payload: PaymentCheck):
+    """Owner (19 Dec 2026): Team Inquiry Chat > Payment: the team checks the screenshot and confirms (the extras go on
+    the label as "(paid for extra)", gift wrap is marked paid) or drops them; the query is resolved."""
+    q = await db().fetchrow("SELECT inquiry_topic, inquiry_option, inquiry_order_id FROM wa_contacts WHERE number_label=$1 "
+                            "AND customer_phone=$2 AND inquiry_status IN ('open','in_progress')", label, phone)
+    if not q or not (q["inquiry_topic"] == "payment" or (q["inquiry_topic"] == "gift" and q["inquiry_option"] == "wrap")):
+        raise HTTPException(409, "This chat has no payment waiting.")
+    oid = q["inquiry_order_id"] or ""
+    if q["inquiry_topic"] == "gift":
+        await db().execute(
+            "UPDATE orders SET notes = replace(notes, $4, $5) WHERE channel=$1 AND customer_phone=$2 AND order_id=$3",
+            label, phone, oid, GIFT_NOTE, "GIFT WRAP (paid)" if payload.confirm else "NO GIFT WRAP (not paid)")
+    else:
+        for row in await db().fetch("SELECT id FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 AND "
+                                    "(extra_charms<>'' OR extra_names<>'' OR extra_pens<>'') AND NOT extra_paid", label, phone, oid):
+            await confirm_extra_charms(row["id"], ExtraCharmsIn(confirm=payload.confirm))
+    await db().execute("UPDATE wa_contacts SET inquiry_status='resolved', inquiry_updated_at=now() WHERE number_label=$1 "
+                       "AND customer_phone=$2", label, phone)
+    cfg = next((c for c in active_numbers() if c["logical_id"] == label), None)
+    if payload.confirm and cfg:
+        lang = await db().fetchval("SELECT reply_language FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2",
+                                   label, phone) or "English"
+        await send_wa(cfg, phone, await localize_reply("Payment received, thank you! We've added it to your order.", lang))
+    return {"ok": True}
 
 
 @api.patch("/inbox/staff-inquiries/{label}/{phone}")

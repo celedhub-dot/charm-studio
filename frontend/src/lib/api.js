@@ -254,6 +254,9 @@ export const getUnread = (number, archived, important) =>
 export const getTemplates = (number, refresh = false) =>
   api.get("/inbox/templates", { params: { number, refresh: refresh || undefined } }).then((r) => r.data);
 export const sendTemplate = (data) => api.post("/inbox/send-template", data).then((r) => r.data);
+// Team Inquiry Chat > Payment: payment received (confirm) or not paid (the extras are dropped)
+export const confirmInquiryPayment = (label, phone, confirm) =>
+  api.post(`/inbox/staff-inquiries/${encodeURIComponent(label)}/${encodeURIComponent(phone)}/payment`, { confirm }).then((res) => res.data);
 export const getMediaBlob = (messageId) =>
   api.get(`/inbox/media/${encodeURIComponent(messageId)}`, { responseType: "blob" }).then((r) => r.data);
 // Team chat inside group chats (stays in Custom Label, never sent on WhatsApp)

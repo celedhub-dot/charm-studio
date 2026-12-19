@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, createSearchParams } from "react-router";
 import { toast } from "sonner";
 import { Button } from "../components/ui/button";
-import { clearTeamInquiries, errorMessage, getStaffInquiries, updateStaffInquiry } from "../lib/api";
+import { clearTeamInquiries, confirmInquiryPayment, errorMessage, getMediaBlob, getStaffInquiries, updateStaffInquiry } from "../lib/api";
 import { formatDate } from "../lib/utils";
 
 const STATUSES = { open: "Open", in_progress: "In progress", resolved: "Resolved" };
@@ -17,7 +17,29 @@ const REASONS = {
 const TOPICS = {
   all: "All", change: "Change my order", delivery: "Delivery", photo: "Photo before dispatch", gift: "Gift",
   problem: "Problem with item", cancel: "Cancel or return", bulk: "Bulk / logo / custom", other: "Something else",
+  payment: "Payment confirmation",
 };
+// Owner (19 Dec 2026): extras and gift wrap wait for the payment screenshot; the team confirms it here
+const waitsForPayment = (item) => item.inquiry_topic === "payment" || (item.inquiry_topic === "gift" && item.inquiry_option === "wrap");
+
+function PaymentProof({ messageId }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let live = true;
+    let made = "";
+    getMediaBlob(messageId).then((blob) => {
+      made = URL.createObjectURL(blob);
+      if (live) setUrl(made); else URL.revokeObjectURL(made);
+    }).catch(() => {});
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, [messageId]);
+  if (!url) return <p className="text-xs text-muted">Loading payment screenshot…</p>;
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="inline-block">
+      <img src={url} alt="Payment screenshot" className="max-h-64 rounded-md border border-line" />
+    </a>
+  );
+}
 const PAGE_SIZE = 200;
 const key = (item) => JSON.stringify([item.number_label, item.customer_phone]);
 const day = (offset) => {
@@ -78,6 +100,20 @@ export default function StaffInquiries() {
       refresh();
     } catch (err) {
       toast.error(errorMessage(err, "Couldn't update the inquiry"));
+      refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const payment = async (item, confirm) => {
+    setBusy(true);
+    try {
+      await confirmInquiryPayment(item.number_label, item.customer_phone, confirm);
+      toast.success(confirm ? "Payment confirmed: the extras are added and the customer is told" : "Marked not paid: the extras are removed");
+      refresh();
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't update the payment"));
       refresh();
     } finally {
       setBusy(false);
@@ -165,7 +201,7 @@ export default function StaffInquiries() {
                     <p className="text-sm text-muted">
                       {item.number_label} · {TOPICS[item.inquiry_topic] || REASONS[item.inquiry_reason] || "Query"}
                       {item.inquiry_need_by ? ` · Needed by ${item.inquiry_need_by}` : ""}
-                      {item.inquiry_photos ? " · Photos in chat" : ""}
+                      {item.inquiry_photos ? (waitsForPayment(item) ? " · Payment screenshot received" : " · Photos in chat") : ""}
                     </p>
                   </div>
                 </div>
@@ -173,6 +209,12 @@ export default function StaffInquiries() {
               </div>
               {item.inquiry_order_id && <p className="text-sm">Order {item.inquiry_order_id}</p>}
               {item.inquiry_message && <p className="whitespace-pre-wrap break-words text-sm">{item.inquiry_message}</p>}
+              {waitsForPayment(item) && (item.inquiry_proof ? <PaymentProof messageId={item.inquiry_proof} /> :
+                <p className="text-sm text-amber-700">Waiting for the payment screenshot</p>)}
+              {status !== "resolved" && waitsForPayment(item) && <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={busy} onClick={() => payment(item, true)}>Payment received</Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => payment(item, false)}>Not paid</Button>
+              </div>}
               {status !== "resolved" && <div className="flex flex-wrap gap-2">
                 {status === "open" && <Button size="sm" variant="outline" disabled={busy}
                   onClick={() => move(item, "in_progress")}>Mark in progress</Button>}

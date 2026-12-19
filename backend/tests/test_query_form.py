@@ -235,6 +235,45 @@ try:
         check(c.portal.call(server.asked_twice, CFG, "919000002011", q, {}, "") and texts(n) == [], "then quiet, waiting for the team")
         check(not c.portal.call(server.asked_twice, CFG, "919000001002", q, {}, ""), "asked once: asked again as usual")
 
+        print("Extra charm from the order form: asked on its own with the payment QR, then confirmed by the team")
+        contact("919000002017")
+        c.portal.call(lambda: server.db().execute(
+            "INSERT INTO orders (id, order_id, product_name, charm, extra_charms, channel, customer_phone, source) "
+            "VALUES ('x-2017','OD357900002222000099','Sachin','31','43',$1,'919000002017','whatsapp')", FLIP))
+        n = len(sent)
+        check(c.portal.call(server.ask_extra_payment, CFG, "919000002017", "OD357900002222000099", "English"), "asked")
+        got_msgs = [str(m) for m in sent[n:]]
+        ask = next((t for t in got_msgs if "Extra charm: 43" in t), "")
+        check("₹20" in ask and "screenshot" in ask, "the extra charm, its price and the screenshot ask", got_msgs)
+        row = inquiry("919000002017")
+        check(row["inquiry_status"] == "open" and row["inquiry_topic"] == "payment"
+              and row["inquiry_order_id"] == "OD357900002222000099", "waiting under Payment in Team Inquiry Chat", dict(row))
+        check(server.query_form.label_alerts("payment", "extra", "", False, "") == ["EXTRA PAYMENT PENDING, CHECK THE CHAT"],
+              "the label tells the packer the payment is pending")
+        n = len(sent)
+        c.portal.call(server.ask_extra_payment, CFG, "919000002017", "OD357900002222000099", "English")
+        check(len(sent) == n, "the same extras are not asked twice")
+        c.portal.call(server.payment_proof, CFG, "919000002017", "wamid.PROOF1", True)
+        c.portal.call(server.payment_proof, CFG, "919000002017", "wamid.PROOF2", True)
+        row = inquiry("919000002017")
+        thanks = [m for m in sent[n:] if "payment screenshot" in str(m)]
+        check(row["inquiry_photos"] and row["inquiry_proof"] == "wamid.PROOF2" and len(thanks) == 1,
+              "the screenshot goes with the query; thanked once", (dict(row), len(thanks)))
+        got = c.get("/api/inbox/staff-inquiries", headers=H, params={"status": "open", "topic": "payment"}).json()
+        check(any(g["customer_phone"] == "919000002017" and g["inquiry_proof"] == "wamid.PROOF2" for g in got),
+              "the Payment confirmation button lists it with the screenshot")
+        old_active = server.active_numbers
+        server.active_numbers = lambda *a, **k: [CFG]
+        n = len(sent)
+        r = c.post(f"/api/inbox/staff-inquiries/{FLIP}/919000002017/payment", headers=H, json={"confirm": True})
+        server.active_numbers = old_active
+        charm = c.portal.call(server.db().fetchval, "SELECT string_agg(charm, ',') FROM orders WHERE customer_phone='919000002017'")
+        check(r.status_code == 200 and "43 (paid for extra)" in (charm or "") and inquiry("919000002017")["inquiry_status"] == "resolved"
+              and any("Payment received" in str(m) for m in sent[n:]), "Payment received: on the label, resolved, customer told",
+              (r.status_code, r.text, charm))
+        r = c.post(f"/api/inbox/staff-inquiries/{FLIP}/919000002017/payment", headers=H, json={"confirm": True})
+        check(r.status_code == 409, "no payment waiting: refused")
+
         print("A query with bulk words sits under Bulk")
         check([server.inquiry_topic("human_request", m) for m in (
             "We are interested in your customized product in bulk quantities", "wholesale rate?", "100 pcs chahiye",
