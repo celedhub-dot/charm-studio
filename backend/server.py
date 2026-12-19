@@ -15,6 +15,7 @@ import customers
 import engraving
 import bot_rule
 import order_form
+import query_form
 import product_search
 import employees
 from label_pdf import (
@@ -2422,6 +2423,45 @@ def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
     return ("CUSTOMISATION", lines, GREEN)
 
 
+async def query_alerts(rows: List[Dict[str, Any]]) -> List[str]:
+    """Owner (19 Dec 2026): what open queries for these orders tell the packer (Team Inquiry Chat; Clear removes
+    them), and gift wrap from the order's notes. 'QUERY: ...' lines are printed as notes, the rest in red."""
+    out: List[str] = []
+    if any("GIFT WRAP" in (r.get("notes") or "").upper() for r in rows):
+        out.append(GIFT_NOTE)
+    ids = [r["order_id"] for r in rows if r.get("order_id")]
+    chats = [(r.get("channel") or "", r.get("customer_phone") or "") for r in rows if r.get("customer_phone")]
+    if not ids and not chats:
+        return out
+    found = await db().fetch(
+        """SELECT inquiry_topic, inquiry_reason, inquiry_option, inquiry_need_by, inquiry_photos, inquiry_details,
+                  inquiry_message FROM wa_contacts WHERE inquiry_status IN ('open','in_progress')
+             AND (inquiry_order_id = ANY($1::text[])
+                  OR (inquiry_order_id = '' AND number_label = ANY($2::text[]) AND customer_phone = ANY($3::text[])))""",
+        ids, [c[0] for c in chats], [c[1] for c in chats])
+    for f in found:
+        topic = f["inquiry_topic"] or query_form.topic_of_reason(f["inquiry_reason"])
+        if topic == "gift" and f["inquiry_option"] == "wrap":
+            continue  # printed from the order's notes
+        for line in query_form.label_alerts(topic, f["inquiry_option"], f["inquiry_need_by"], f["inquiry_photos"],
+                                            f["inquiry_details"] or f["inquiry_message"]):
+            if line not in out:
+                out.append(line)
+    return out
+
+
+def add_alerts(stamp: tuple, alerts: List[str]) -> tuple:
+    if not alerts or not stamp:
+        return stamp
+    head, lines, colour = stamp
+    lines = list(lines)
+    at = 1 if lines and lines[0] == PANEL_NOTE else 0
+    red = [Alert(a) for a in alerts if not a.startswith("QUERY:")]
+    lines[at:at] = red
+    lines += [a for a in alerts if a.startswith("QUERY:")]
+    return (head, lines, colour)
+
+
 LABEL_FONT_SIZE = 8.0  # every label box uses this size
 PANEL_NOTE = "(**check product Name in panel)"  # printed on every label box
 
@@ -2922,13 +2962,14 @@ async def pdf_annotate(
                     if miss and not any(a["order_id"] == order["order_id"] for a in asks):
                         asks.append({"order_id": order["order_id"], "channel": order["channel"],
                                      "phone": order["customer_phone"], "entries": miss})
+                notes_q = [] if check else await query_alerts(items or [order])
                 if box:  # each product by its name, with its own name and charm (per set when the label has 2+)
-                    stamps.append(box)
+                    stamps.append(add_alerts(box, notes_q))
                     continue
                 if items:  # combo: one line per item, each with its own name and charm
-                    stamps.append(combo_stamp(items))
+                    stamps.append(add_alerts(combo_stamp(items), notes_q))
                     continue
-                stamps.append(order_stamp(order, check))
+                stamps.append(add_alerts(order_stamp(order, check), notes_q))
             else:
                 not_found += 1
                 page_names[i] = ([], title, qty, detected[0] if detected else "")
@@ -4775,6 +4816,7 @@ async def record_message(
 # (app_settings "order_form": {"publish": true}). {"off": true} stops sending it. Typed details always still work.
 ORDER_FORMS: Dict[str, Dict[str, Any]] = {}  # number label -> {"draft_id", "draft_status", "errors", "live_id", ...}
 ORDER_FORM_STATE: Dict[str, Any] = {}
+QUERY_FORMS: Dict[str, Dict[str, Any]] = {}  # number label -> the Query form in Meta (same shape)
 
 
 async def graph_call(cfg: Dict[str, Any], method: str, path: str, **kw: Any) -> httpx.Response:
@@ -4783,11 +4825,13 @@ async def graph_call(cfg: Dict[str, Any], method: str, path: str, **kw: Any) -> 
                                     headers={"Authorization": f"Bearer {cfg['token']}"}, **kw)
 
 
-async def _sync_one_form(cfg: Dict[str, Any], f: Dict[str, Any], text: str, version: str, publish: bool) -> Dict[str, Any]:
+async def _sync_one_form(cfg: Dict[str, Any], f: Dict[str, Any], text: str, version: str, publish: bool,
+                         name: str = order_form.FLOW_NAME, keys: Optional[List[str]] = None) -> Dict[str, Any]:
     f = dict(f)
+    keys = list(order_form.ALL_KEYS if keys is None else keys)
     if not f.get("draft_id") or (f.get("draft_version") != version and f.get("draft_status") != "DRAFT"):
         r = await graph_call(cfg, "POST", f"{cfg['waba_id']}/flows",
-                             json={"name": f"{order_form.FLOW_NAME} {version[:6]}", "categories": ["OTHER"]})
+                             json={"name": f"{name} {version[:6]}", "categories": ["OTHER"]})
         if r.status_code >= 300:
             f["error"] = r.text[:500]
             return f
@@ -4810,7 +4854,7 @@ async def _sync_one_form(cfg: Dict[str, Any], f: Dict[str, Any], text: str, vers
             if old:
                 await graph_call(cfg, "POST", f"{old}/deprecate")
             f["live_id"] = f["draft_id"]
-            f["live_keys"] = list(order_form.ALL_KEYS)
+            f["live_keys"] = keys
         f["preview"] = ((info.get("preview") or {}).get("preview_url")) or f.get("preview", "")
     if publish and f.get("draft_status") == "DRAFT" and not f.get("errors"):
         r = await graph_call(cfg, "POST", f"{f['draft_id']}/publish")
@@ -4818,12 +4862,12 @@ async def _sync_one_form(cfg: Dict[str, Any], f: Dict[str, Any], text: str, vers
             old = f.get("live_id")
             if old and old != f["draft_id"]:
                 await graph_call(cfg, "POST", f"{old}/deprecate")
-            f.update(live_id=f["draft_id"], draft_status="PUBLISHED", live_keys=list(order_form.ALL_KEYS))
+            f.update(live_id=f["draft_id"], draft_status="PUBLISHED", live_keys=keys)
         else:
             f["error"] = r.text[:500]
             return f
     if f.get("live_id") and f.get("live_id") == f.get("draft_id") and f.get("draft_version") == version:
-        f["live_keys"] = list(order_form.ALL_KEYS)  # what the live form takes, kept for when a newer draft waits
+        f["live_keys"] = keys  # what the live form takes, kept for when a newer draft waits
     f.pop("error", None)
     return f
 
@@ -4853,6 +4897,34 @@ async def sync_order_forms() -> None:
     ORDER_FORM_STATE.update(state)
     ORDER_FORMS.clear()
     ORDER_FORMS.update(numbers)
+    await sync_query_forms()
+
+
+async def sync_query_forms() -> None:
+    """Owner (19 Dec 2026): the Query form, kept in Meta like the order form (app_settings "query_form"); it goes
+    live only on Publish ({"publish": true})."""
+    state = await db().fetchval("SELECT value FROM app_settings WHERE key='query_form'") or {}
+    state = dict(state) if isinstance(state, dict) else {}
+    numbers = dict(state.get("numbers") or {})
+    text = query_form.flow_text()
+    version = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    by_waba: Dict[str, Dict[str, Any]] = {}
+    for cfg in WA_ALL:
+        if cfg["provider"] != "meta" or not cfg.get("token") or not cfg.get("waba_id") or not cfg.get("active"):
+            continue
+        if cfg["waba_id"] not in by_waba:
+            try:
+                by_waba[cfg["waba_id"]] = await _sync_one_form(cfg, numbers.get(cfg["logical_id"]) or {}, text, version,
+                                                               bool(state.get("publish")), query_form.FLOW_NAME, ["order_id"])
+            except (httpx.HTTPError, ValueError) as exc:
+                by_waba[cfg["waba_id"]] = {**(numbers.get(cfg["logical_id"]) or {}), "error": str(exc)[:300]}
+        numbers[cfg["logical_id"]] = by_waba[cfg["waba_id"]]
+    state["numbers"] = numbers
+    if state.get("publish") and numbers and all(n.get("live_id") and n.get("live_id") == n.get("draft_id") for n in numbers.values()):
+        state["publish"] = False
+    await save_setting("query_form", state)
+    QUERY_FORMS.clear()
+    QUERY_FORMS.update(numbers)
 
 
 async def sync_order_forms_safe() -> None:
@@ -4942,6 +5014,30 @@ async def send_order_form(cfg: Dict[str, Any], to: str, question: str, order_id:
                                 "flow_action_payload": {"screen": "ORDER", "data": form_data(cfg, order_id, product_name, charm)}}}}}
     mark = (EDIT_MARK if edit else FORM_MARK) + (f" \u00b7 Order ID {order_id}" if order_id else "")
     resp = await send_payload(cfg, to, body, kind="text", text=f"{question}\n\n{mark}", source="bot")
+    return resp.status_code < 300
+
+
+QUERY_MARK = "\U0001F4CB Query form sent (Raise a query)"
+
+
+def query_form_id(cfg: Dict[str, Any]) -> str:
+    if cfg.get("provider", "meta") != "meta":
+        return ""
+    return (QUERY_FORMS.get(cfg.get("logical_id", "")) or {}).get("live_id", "")
+
+
+async def send_query_form(cfg: Dict[str, Any], to: str, question: str, order_id: str = "") -> bool:
+    """Owner (19 Dec 2026): the Query form (8 topics) instead of typing the query; False when it isn't live."""
+    flow_id = query_form_id(cfg)
+    if not flow_id:
+        return False
+    body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "interactive",
+            "interactive": {"type": "flow", "body": {"text": question[:1000]},
+                            "action": {"name": "flow", "parameters": {
+                                "flow_message_version": "3", "flow_token": query_form.FLOW_TOKEN, "flow_id": flow_id,
+                                "flow_cta": "Raise a query", "flow_action": "navigate",
+                                "flow_action_payload": {"screen": "TOPIC", "data": {"order_id": (order_id or "")[:60]}}}}}}
+    resp = await send_payload(cfg, to, body, kind="text", text=f"{question}\n\n{QUERY_MARK}", source="bot")
     return resp.status_code < 300
 
 
@@ -5059,7 +5155,7 @@ async def answer_menu(cfg: Dict[str, Any], customer: str, choice: Dict[str, str]
                                  "LIMIT 1", biz, customer):
             text = await localize_reply("Your order is already being made, so the name and charm can't be changed now. "
                                         "For anything else, please choose your query below.", language)
-            if await send_query_list(cfg, customer, text):
+            if await send_query_form(cfg, customer, text, order["order_id"] if order else "") or await send_query_list(cfg, customer, text):
                 return
             reply = text
         else:
@@ -5068,7 +5164,9 @@ async def answer_menu(cfg: Dict[str, Any], customer: str, choice: Dict[str, str]
     if choice["id"] in ("order", "new"):  # Rule: the form opens on the Order ID
         if await send_order_form(cfg, customer, reply or "Please enter your Order ID", ""):
             return
-    if choice["id"] == "other" and await send_query_list(cfg, customer, reply or "Please choose your query."):
+    if choice["id"] == "other" and (await send_query_form(cfg, customer, reply or "Please choose your query.",
+                                                          await latest_order_id(cfg["logical_id"], customer))
+                                    or await send_query_list(cfg, customer, reply or "Please choose your query.")):
         return
     if reply:
         await send_wa(cfg, customer, reply)
@@ -5088,6 +5186,147 @@ async def take_query(cfg: Dict[str, Any], customer: str, text: str, query: str, 
     await set_conv_flag(biz, customer, "_query", "")
     await flag_staff_inquiry(biz, customer, bot_rule.QUERY_REASON.get(qid, "human_request"), f"{title}: {text}"[:1600], order_id)
     await send_wa(cfg, customer, await localize_reply(BOT_RULE.get("query_done") or "Thank you! Our team will reply soon.", language))
+
+
+# Owner (19 Dec 2026): typed questions the bot answers itself, and the gift wrap offer
+DELIVERY_ASK_RE = re.compile(
+    r"\bkab\s*(?:tak|tk)?\s*(?:aa?(?:y|e)\w*|mil\w*|deliver\w*|pahunch\w*|ready)|\bdeliver(?:y|ed)?\s*(?:date|time|kab|status)"
+    r"|\bwhen\b.{0,40}\b(?:come|arrive|deliver\w*|receive|reach|ship\w*|dispatch\w*)|\bexpected\s+(?:date|deliver\w*)"
+    r"|\bwhere\s+is\s+my\s+(?:order|parcel)|\btrack(?:ing)?\b|\bshipped\s+or\s+not|\bkitne\s+din|\bhow\s+many\s+days", re.I)
+URGENT_RE = re.compile(r"\b(?:urgent\w*|jaldi|asap|birthday|anniversary|tomorrow|kal\s+tak|before\s+\d|by\s+\d|faster)\b", re.I)
+PHOTO_ASK_RE = re.compile(
+    r"\bpreview\b|\b(?:send|share|show|bhej\w*|dikha\w*)\b.{0,25}\b(?:photo|pic|pics|picture|image)s?\b"
+    r"|\b(?:photo|pic|pics|picture|image)s?\b.{0,25}\b(?:send|share|bhej\w*|dikha\w*|before\s+dispatch)", re.I)
+CHASE_RE = re.compile(r"\?|\b(?:any update|update|reply|respond|response|nobody|no one|waiting|status|batao)\b", re.I)
+GIFT_YES, GIFT_NO = "Yes, add gift wrap", "No, thanks"
+GIFT_NOTE = "GIFT WRAP Rs 40 - check payment screenshot in chat"
+
+
+def portal_reply(biz: str) -> str:
+    where = platform_of(biz) or "Flipkart or Meesho"
+    return f"Please check your delivery date in the {where} app: open My Orders and tap your order."
+
+
+async def send_buttons(cfg: Dict[str, Any], customer: str, text: str, buttons: List[Tuple[str, str]]) -> bool:
+    if cfg.get("provider", "meta") != "meta":
+        return False
+    body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": customer, "type": "interactive",
+            "interactive": {"type": "button", "body": {"text": text[:1024]}, "action": {"buttons": [
+                {"type": "reply", "reply": {"id": bid, "title": title[:20]}} for bid, title in buttons]}}}
+    shown = text + "\n\n" + "  ".join(f"[{title}]" for _, title in buttons)
+    resp = await send_payload(cfg, customer, body, kind="text", text=shown, source="bot")
+    return resp.status_code < 300
+
+
+async def latest_order_id(biz: str, customer: str) -> str:
+    return await db().fetchval("SELECT order_id FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' "
+                               "ORDER BY created_at DESC LIMIT 1", biz, customer) or ""
+
+
+async def send_gift_qr(cfg: Dict[str, Any], customer: str, caption: str) -> bool:
+    qr = await db().fetchval("SELECT value FROM app_settings WHERE key='gift_qr'") or {}
+    if not isinstance(qr, dict) or not qr.get("data"):
+        return False
+    try:
+        data, mime = base64.b64decode(qr["data"]), qr.get("mime") or "image/jpeg"
+        media_id = await wa_upload(cfg, data, mime, "payment-qr.jpg")
+        _cache_media(media_id, data, mime)
+        resp = await send_payload(cfg, customer, {"messaging_product": "whatsapp", "to": customer, "type": "image",
+                                                  "image": {"id": media_id, "caption": caption[:1024]}},
+                                  kind="image", text=caption, source="bot",
+                                  media={"media_id": media_id, "media_mime": mime, "media_name": "payment-qr.jpg"})
+        return resp.is_success
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Could not send the payment QR: %s", type(exc).__name__)
+        return False
+
+
+async def answer_gift(cfg: Dict[str, Any], customer: str, yes: bool, language: str) -> None:
+    """Owner: gift wrap is Rs 40; on Yes the bot sends the payment QR and the label asks to check the payment."""
+    biz = cfg["logical_id"]
+    if not yes:
+        await send_wa(cfg, customer, await localize_reply("Okay, no gift wrap. Thank you!", language))
+        return
+    order_id = await latest_order_id(biz, customer)
+    if order_id:
+        await db().execute(
+            "UPDATE orders SET notes = CASE WHEN notes ILIKE '%GIFT WRAP%' THEN notes WHEN notes = '' THEN $3 "
+            "ELSE notes || '; ' || $3 END WHERE channel=$1 AND customer_phone=$2 AND order_id=$4",
+            biz, customer, GIFT_NOTE, order_id)
+    await flag_query(biz, customer, {"topic": "gift", "option": "wrap"}, order_id, "Gift wrap Rs 40: QR sent, waiting for the payment screenshot")
+    caption = await localize_reply("Please pay Rs 40 for gift wrap with this QR code and share the payment screenshot here.", language)
+    if not await send_gift_qr(cfg, customer, caption):
+        await send_wa(cfg, customer, await localize_reply("Our team will share the payment details for gift wrap (Rs 40) here soon.", language))
+
+
+async def answer_query_form(cfg: Dict[str, Any], customer: str, q: Dict[str, Any], text: str, language: str) -> None:
+    """Owner (19 Dec 2026): route a filled Query form: the bot settles it, or it goes to the team (Team Inquiry
+    Chat) and, where the packer must act, onto the label."""
+    biz = cfg["logical_id"]
+    order_id = q.get("order_id") or await latest_order_id(biz, customer)
+    done = BOT_RULE.get("query_done") or "Thank you! We've shared your query with our team. Someone will reply here soon."
+    message = text[text.find(query_form.HEADER) + len(query_form.HEADER):].strip() if query_form.HEADER in text else text
+    topic, option = q["topic"], q.get("option") or ""
+    if topic == "change":
+        editable = await editable_order(biz, customer)
+        if editable:
+            row = await db().fetchrow("SELECT product_name, charm FROM orders WHERE channel=$1 AND customer_phone=$2 "
+                                      "AND order_id=$3 ORDER BY created_at DESC LIMIT 1", biz, customer, editable["order_id"])
+            ask = "Please change the details in the form and send it."
+            if option == "extra":
+                ask = "An extra name or charm is Rs 20 each. " + ask
+                await flag_query(biz, customer, q, editable["order_id"], message)
+            if await send_order_form(cfg, customer, await localize_reply(ask, language), editable["order_id"],
+                                     (row or {}).get("product_name") or "", (row or {}).get("charm") or "", edit=True):
+                return
+        elif order_id and await db().fetchval("SELECT 1 FROM orders WHERE channel=$1 AND customer_phone=$2 "
+                                             "AND order_id NOT LIKE 'wa-%' LIMIT 1", biz, customer):
+            await send_wa(cfg, customer, await localize_reply(
+                "Your order is already being made, so the name and charm can't be changed now.", language))
+            return
+        elif await send_order_form(cfg, customer, await localize_reply(
+                "Please enter your Order ID and the details in the form.", language), q.get("order_id") or ""):
+            return
+    if topic == "delivery" and option in ("", "where") and not q.get("need_by"):
+        await send_wa(cfg, customer, await localize_reply(portal_reply(biz), language))
+        return
+    if topic == "gift" and option == "wrap":
+        await send_buttons(cfg, customer, await localize_reply("Gift wrap is Rs 40. Shall we add it?", language),
+                           [("gift_yes", GIFT_YES), ("gift_no", GIFT_NO)])
+        return
+    await flag_query(biz, customer, q, order_id, message)
+    if topic == "photo":
+        reply = "We will try."
+    elif topic == "delivery":
+        reply = "Thank you! We've noted the date for our team. " + portal_reply(biz)
+    elif topic == "cancel":
+        reply = ("Please cancel your order in the {p} app (My Orders). We've also told our team." if option != "return"
+                 else "Please request the return in the {p} app (My Orders). We've also told our team.").format(
+                     p=platform_of(biz) or "Flipkart or Meesho")
+    elif topic in ("problem", "bulk") and not q.get("photos"):
+        reply = done + " Please share photos here in this chat."
+    else:
+        reply = done
+    await send_wa(cfg, customer, await localize_reply(reply, language))
+
+
+async def chase_open_query(cfg: Dict[str, Any], customer: str, text: str, language: str) -> bool:
+    """Owner: a customer with an open query writes again: the message is added to the query (it moves to the top);
+    a chase ("any update?") gets "Your query is with our team" once, then the bot stays quiet."""
+    biz = cfg["logical_id"]
+    row = await db().fetchrow("SELECT inquiry_reassured FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2 "
+                              "AND inquiry_status IN ('open','in_progress')", biz, customer)
+    if not row:
+        return False
+    await db().execute("UPDATE wa_contacts SET inquiry_message = left(inquiry_message || E'\\n' || $3, 1600), "
+                       "inquiry_updated_at=now() WHERE number_label=$1 AND customer_phone=$2", biz, customer, text[:400])
+    if not CHASE_RE.search(text) or detect_ids(text) or CHANGE_RE.search(CHASE_RE.sub(" ", text)):  # "any update?" isn't a change
+        return False
+    if not row["inquiry_reassured"]:
+        await db().execute("UPDATE wa_contacts SET inquiry_reassured=true WHERE number_label=$1 AND customer_phone=$2",
+                           biz, customer)
+        await send_wa(cfg, customer, await localize_reply("Your query is with our team. Someone will reply here soon.", language))
+    return True
 
 
 async def send_wa(cfg: Dict[str, Any], to: str, text: str, source: str = "bot") -> httpx.Response:
@@ -5124,6 +5363,12 @@ async def send_payload(
     return resp
 
 
+def query_photos(msg: Dict[str, Any]) -> List[Dict[str, str]]:
+    i = (msg.get("interactive") or {}) if msg.get("type") == "interactive" else {}
+    q = query_form.parse((i.get("nfm_reply") or {}).get("response_json", "")) if i.get("type") == "nfm_reply" else None
+    return (q or {}).get("photos") or []
+
+
 def message_content(msg: Dict[str, Any]) -> tuple:
     """(kind, readable text) for any incoming/echoed WhatsApp message."""
     t = msg.get("type") or "other"
@@ -5136,7 +5381,10 @@ def message_content(msg: Dict[str, Any]) -> tuple:
         return "text", (msg.get("button") or {}).get("text", "")
     if t == "interactive":
         i = msg.get("interactive") or {}
-        if i.get("type") == "nfm_reply":  # the customer's answer from the order form
+        if i.get("type") == "nfm_reply":  # the customer's answer from the order form (or the Query form)
+            q = query_form.parse((i.get("nfm_reply") or {}).get("response_json", ""))
+            if q:
+                return "text", query_form.reply_text(q)
             return "text", order_form.reply_text((i.get("nfm_reply") or {}).get("response_json", ""), BOT_RULE["categories"]) or "Order form sent"
         reply = i.get("button_reply") or i.get("list_reply") or {}
         return "text", reply.get("title", "")
@@ -5487,10 +5735,29 @@ based only on old history."""
 async def flag_staff_inquiry(label, customer, reason, message="", order_id=""):
     return await db().fetchval(
         """UPDATE wa_contacts SET inquiry_status='open', inquiry_reason=$3, inquiry_message=$4,
-                  inquiry_order_id=$5, inquiry_updated_at=now(), inquiry_clarified=false
+                  inquiry_order_id=$5, inquiry_updated_at=now(), inquiry_clarified=false,
+                  inquiry_topic=$6, inquiry_option='', inquiry_need_by='', inquiry_details='', inquiry_photos=false,
+                  inquiry_reassured=false
            WHERE number_label=$1 AND customer_phone=$2 AND chat_kind='direct'
              AND (inquiry_status IS NULL OR inquiry_status IN ('resolved','dismissed'))
-           RETURNING true""", label, customer, reason, message[:1600], order_id,
+           RETURNING true""", label, customer, reason, message[:1600], order_id, query_form.topic_of_reason(reason),
+    )
+
+
+TOPIC_REASON = {"change": "add_on", "delivery": "urgent_delivery", "photo": "photo", "gift": "packing_change",
+                "problem": "complaint", "cancel": "cancellation_refund", "bulk": "custom_order", "other": "human_request"}
+
+
+async def flag_query(label: str, customer: str, q: Dict[str, Any], order_id: str, message: str) -> None:
+    """Owner (19 Dec 2026): a query from the Query form (or a typed photo request) for the Team Inquiry Chat, with
+    its topic; it opens a new query or updates the open one (moved to the top)."""
+    await db().execute(
+        """UPDATE wa_contacts SET inquiry_status='open', inquiry_reason=$3, inquiry_message=left($4, 1600),
+                  inquiry_order_id=$5, inquiry_updated_at=now(), inquiry_clarified=false, inquiry_topic=$6,
+                  inquiry_option=$7, inquiry_need_by=$8, inquiry_details=$9, inquiry_photos=$10, inquiry_reassured=false
+           WHERE number_label=$1 AND customer_phone=$2""",
+        label, customer, TOPIC_REASON.get(q["topic"], "human_request"), message, order_id or "", q["topic"],
+        q.get("option") or "", q.get("need_by") or "", (q.get("details") or "")[:600], bool(q.get("photos")),
     )
 
 
@@ -5969,6 +6236,13 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             await send_wa(cfg, customer, reply)
         return
     collecting = bool(conv and any((conv["fields"] or {}).get(k) for k in ("order_id", *DETAIL_KEYS)))
+    query = query_form.read_text(cleaned)
+    if query:  # Owner (19 Dec 2026): a filled Query form
+        await answer_query_form(cfg, customer, query, cleaned, language)
+        return
+    if lowered in (GIFT_YES.casefold(), GIFT_NO.casefold()):  # the gift wrap offer's buttons
+        await answer_gift(cfg, customer, lowered == GIFT_YES.casefold(), language)
+        return
     choice = menu_choice(cleaned)
     if choice:  # Rule (BOT Rule sheet): an option picked from the start menu
         await answer_menu(cfg, customer, choice, language)
@@ -6033,6 +6307,18 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     known = await db().fetchrow(
         f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' "
         "AND source NOT IN ('screenshot','pending') ORDER BY created_at DESC LIMIT 1", biz, customer)
+    if cleaned and not courtesy and not photo_only and not detect_ids(cleaned) and not CHANGE_RE.search(cleaned):
+        if DELIVERY_ASK_RE.search(cleaned) and not URGENT_RE.search(cleaned):
+            # Owner: "kab aayega": check the date in the Flipkart / Meesho app (by this number's platform)
+            await send_wa(cfg, customer, await localize_reply(portal_reply(biz), language))
+            return
+        if PHOTO_ASK_RE.search(cleaned) and known:
+            # Owner: "send photo before dispatch": "We will try", and the label tells the packer
+            await flag_query(biz, customer, {"topic": "photo"}, known["order_id"], cleaned)
+            await send_wa(cfg, customer, await localize_reply("We will try.", language))
+            return
+    if cleaned and not courtesy and not photo_only and await chase_open_query(cfg, customer, cleaned, language):
+        return
     if cfg.get("staff_inquiries") and not courtesy and not photo_only and await route_staff_inquiry(
         cfg, customer, cleaned, history, known, language
     ):
@@ -7061,6 +7347,10 @@ async def process_value(cfg: Dict[str, Any], value: Dict[str, Any]) -> None:
         kind, text = message_content(msg)
         await record_message(label, customer, "in", kind, text, msg["id"], "received", "customer",
                              name=names.get(customer, ""), at=_msg_time(msg), media=message_media(msg))
+        for n, photo in enumerate(query_photos(msg), 1):  # Owner: photos from the Query form show in the chat
+            await record_message(label, customer, "in", "image", "", f"{msg['id']}-photo{n}", "received", "customer",
+                                 at=_msg_time(msg), media={"media_id": photo["id"], "media_mime": photo["mime"],
+                                                           "media_name": photo["name"]})
         mode = cfg.get("bot_mode") or "ask"
         if msg.get("group_id") or await bot_stays_out(customer):
             continue  # group message or saved contact: stored in Chats only; the bot never replies or reads
@@ -7560,16 +7850,53 @@ class StaffInquiryUpdate(BaseModel):
     status: Literal["open", "in_progress", "resolved", "dismissed"]
 
 
+def _topic_sql() -> str:
+    cases = " ".join(f"WHEN '{r}' THEN '{t}'" for r, t in query_form.REASON_TOPIC.items())
+    return f"COALESCE(NULLIF(inquiry_topic, ''), CASE inquiry_reason {cases} ELSE 'other' END)"
+
+
 @api.get("/inbox/staff-inquiries")
-async def staff_inquiries(status: Literal["open", "in_progress", "resolved"] = "open", offset: int = 0):
+async def staff_inquiries(status: Literal["open", "in_progress", "resolved"] = "open", offset: int = 0,
+                          date_from: Optional[str] = None, date_to: Optional[str] = None, topic: Optional[str] = None):
+    """Team Inquiry Chat: by status, the dates the query came or changed (India time) and its topic."""
+    conds, args = ["inquiry_status=$1"], [status]
+    for value, op, extra in ((date_from, ">=", ""), (date_to, "<", " + 1")):
+        if value:
+            try:
+                day = datetime.strptime(value[:10], "%Y-%m-%d").date()
+            except ValueError:
+                raise HTTPException(400, "Dates must look like 2026-12-19.") from None
+            args.append(day)
+            conds.append(f"(inquiry_updated_at AT TIME ZONE 'Asia/Kolkata')::date {op} ${len(args)}::date{extra}")
+    if topic and topic != "all":
+        args.append(topic)
+        conds.append(f"{_topic_sql()} = ${len(args)}")
+    args.append(max(0, offset))
     rows = await db().fetch(
-        """SELECT number_label, customer_phone, name, inquiry_reason, inquiry_message,
-                  inquiry_order_id, inquiry_updated_at, inquiry_status
-           FROM wa_contacts WHERE inquiry_status=$1
-           ORDER BY inquiry_updated_at DESC, number_label, customer_phone LIMIT 51 OFFSET $2""",
-        status, max(0, offset),
-    )
+        f"""SELECT number_label, customer_phone, name, inquiry_reason, inquiry_message, inquiry_order_id,
+                   inquiry_updated_at, inquiry_status, {_topic_sql()} AS inquiry_topic, inquiry_option, inquiry_need_by,
+                   inquiry_photos
+            FROM wa_contacts WHERE {' AND '.join(conds)}
+            ORDER BY inquiry_updated_at DESC, number_label, customer_phone LIMIT 201 OFFSET ${len(args)}""", *args)
     return [row_dict(row) for row in rows]
+
+
+class TeamInquiryClear(BaseModel):
+    chats: List[Dict[str, str]]  # [{"number_label", "customer_phone"}]
+
+
+@api.post("/inbox/staff-inquiries/clear")
+async def clear_team_inquiries(payload: TeamInquiryClear):
+    """Team Inquiry Chat: Clear the selected chats in one go (marked Resolved; their label notes go)."""
+    chats = [(c.get("number_label") or "", c.get("customer_phone") or "") for c in payload.chats[:1000]]
+    if not chats:
+        return {"cleared": 0}
+    rows = await db().fetch(
+        """UPDATE wa_contacts c SET inquiry_status='resolved', inquiry_updated_at=now(), inquiry_clarified=false
+           FROM unnest($1::text[], $2::text[]) AS p(label, phone)
+           WHERE c.number_label=p.label AND c.customer_phone=p.phone AND c.inquiry_status IN ('open','in_progress')
+           RETURNING 1""", [c[0] for c in chats], [c[1] for c in chats])
+    return {"cleared": len(rows)}
 
 
 @api.patch("/inbox/staff-inquiries/{label}/{phone}")
@@ -8968,6 +9295,31 @@ async def save_bot_rule(payload: Dict[str, Any] = Body(...)):
     return {"rule": BOT_RULE, "defaults": bot_rule.DEFAULT, "extras": bot_rule.EXTRAS, "follow": bot_rule.FOLLOW_CHOICES, "form": order_form_status()}
 
 
+@api.get("/settings/gift-qr")
+async def get_gift_qr():
+    """Settings > Bot setting: the payment QR the bot sends for gift wrap (Rs 40)."""
+    qr = await db().fetchval("SELECT value FROM app_settings WHERE key='gift_qr'") or {}
+    if not isinstance(qr, dict) or not qr.get("data"):
+        raise HTTPException(404, "No QR code uploaded yet.")
+    return Response(base64.b64decode(qr["data"]), media_type=qr.get("mime") or "image/jpeg")
+
+
+@api.post("/settings/gift-qr")
+async def upload_gift_qr(file: UploadFile = File(...)):
+    data = await file.read()
+    mime = file.content_type if file.content_type in ("image/jpeg", "image/png") else ""
+    if not mime or not data or len(data) > 5 * 1024 * 1024:
+        raise HTTPException(400, "Please upload a JPG or PNG picture under 5 MB.")
+    await save_setting("gift_qr", {"data": base64.b64encode(data).decode("ascii"), "mime": mime})
+    return {"ok": True}
+
+
+@api.delete("/settings/gift-qr")
+async def delete_gift_qr():
+    await db().execute("DELETE FROM app_settings WHERE key='gift_qr'")
+    return {"ok": True}
+
+
 @api.post("/settings/order-form/publish")
 async def publish_order_form():
     """Owner or permitted staff: publish the draft form so the bot starts sending it (Meta: published forms can't be
@@ -8975,6 +9327,8 @@ async def publish_order_form():
     state = dict(ORDER_FORM_STATE)
     state["publish"], state["off"] = True, False
     await save_setting("order_form", state)
+    q_state = await db().fetchval("SELECT value FROM app_settings WHERE key='query_form'") or {}
+    await save_setting("query_form", {**(q_state if isinstance(q_state, dict) else {}), "publish": True})  # the Query form too
     ORDER_FORM_STATE.update(state)
     await sync_order_forms_safe()
     state = dict(ORDER_FORM_STATE)

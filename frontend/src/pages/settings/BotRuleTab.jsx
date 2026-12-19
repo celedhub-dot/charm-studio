@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { FloppyDisk, ArrowCounterClockwise, Plus, Trash, ArrowUp, ArrowDown, RocketLaunch, ArrowSquareOut } from "@phosphor-icons/react";
-import { getBotRule, saveBotRule, publishOrderForm, errorMessage } from "../../lib/api";
+import { getBotRule, saveBotRule, publishOrderForm, errorMessage, getGiftQr, uploadGiftQr, deleteGiftQr } from "../../lib/api";
 import { Input, Label, Textarea, Spinner, Switch, Badge } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/button";
 import SettingsCard from "./SettingsCard";
@@ -15,6 +15,55 @@ function move(list, i, by) {
   const next = [...list];
   [next[i], next[j]] = [next[j], next[i]];
   return next;
+}
+
+// Owner (19 Dec 2026): the payment QR the bot sends when a customer accepts gift wrap (Rs 40)
+function GiftQrCard() {
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => getGiftQr().then((blob) => setUrl(URL.createObjectURL(blob))).catch(() => setUrl(""));
+  useEffect(() => { load(); }, []);
+  const upload = async (file) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      await uploadGiftQr(file);
+      toast.success("QR code saved");
+      load();
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't save the QR code"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await deleteGiftQr();
+      setUrl("");
+    } catch (err) {
+      toast.error(errorMessage(err, "Couldn't remove the QR code"));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <SettingsCard title="Gift wrap payment QR" testId="bot-rule-gift-qr"
+      description="Gift wrap is Rs 40. When a customer says yes, the bot sends this QR code and asks for the payment screenshot. The label then says: GIFT WRAP Rs 40 - check payment screenshot in chat.">
+      <div className="flex flex-wrap items-center gap-4">
+        {url ? <img src={url} alt="Gift wrap payment QR code" className="h-40 w-auto rounded-lg border border-line" /> :
+          <p className="text-sm text-muted">No QR code yet. Without one, the bot says the team will share the payment details.</p>}
+        <div className="flex flex-wrap gap-2">
+          <label className="inline-flex cursor-pointer items-center rounded-lg border border-line bg-white px-3 py-2 text-sm font-medium">
+            {url ? "Change QR code" : "Upload QR code"}
+            <input type="file" accept="image/jpeg,image/png" className="sr-only" disabled={busy}
+              onChange={(e) => { upload(e.target.files?.[0]); e.target.value = ""; }} />
+          </label>
+          {url && <Button type="button" variant="ghost" disabled={busy} onClick={remove}>Remove</Button>}
+        </div>
+      </div>
+    </SettingsCard>
+  );
 }
 
 function RowTools({ i, count, onMove, onRemove, label }) {
@@ -320,9 +369,11 @@ export default function BotRuleTab() {
         </div>
       </SettingsCard>
 
+      <GiftQrCard />
+
       <SettingsCard
         title="Other queries"
-        description="The kinds of query a customer picks after 'Other queries'. They then type it, and it goes to the staff (Chats > Needs staff)."
+        description="The kinds of query a customer picks after 'Other queries'. Used only while the Query form isn't live: they then type it, and it goes to the team (Team Inquiry Chat)."
         testId="bot-rule-queries"
         footer={saveBar}
       >

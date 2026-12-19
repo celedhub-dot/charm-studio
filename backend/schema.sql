@@ -379,3 +379,11 @@ CREATE TABLE IF NOT EXISTS customer_returns (
     added_at   timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE customer_returns ENABLE ROW LEVEL SECURITY;
+
+-- Owner (19 Dec 2026): the Query form's topic and details on the Team Inquiry Chat query (docs/QUERY_FORM_DESIGN.md)
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_topic text NOT NULL DEFAULT '';
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_option text NOT NULL DEFAULT '';
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_need_by text NOT NULL DEFAULT '';
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_details text NOT NULL DEFAULT '';
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_photos boolean NOT NULL DEFAULT false;
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_reassured boolean NOT NULL DEFAULT false;

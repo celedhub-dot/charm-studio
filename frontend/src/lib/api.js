@@ -5,8 +5,17 @@ export const BASE = (process.env.REACT_APP_BACKEND_URL || "").replace(/\/+$/, ""
 
 export const api = axios.create({ baseURL: `${BASE}/api` });
 
-export const getStaffInquiries = (status, offset) =>
-  api.get("/inbox/staff-inquiries", { params: { status, offset } }).then((res) => res.data);
+export const getStaffInquiries = (status, offset, filters = {}) =>
+  api.get("/inbox/staff-inquiries", { params: { status, offset, ...filters } }).then((res) => res.data);
+export const clearTeamInquiries = (chats) =>
+  api.post("/inbox/staff-inquiries/clear", { chats }).then((res) => res.data);
+export const getGiftQr = () => api.get("/settings/gift-qr", { responseType: "blob" }).then((res) => res.data);
+export const uploadGiftQr = (file) => {
+  const form = new FormData();
+  form.append("file", file);
+  return api.post("/settings/gift-qr", form).then((res) => res.data);
+};
+export const deleteGiftQr = () => api.delete("/settings/gift-qr").then((res) => res.data);
 export const updateStaffInquiry = (label, phone, status) =>
   api.patch(`/inbox/staff-inquiries/${encodeURIComponent(label)}/${encodeURIComponent(phone)}`, { status });
 

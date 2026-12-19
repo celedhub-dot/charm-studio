@@ -33,7 +33,7 @@ DEFAULT: Dict[str, Any] = {
         "Every new chat starts with this start message and its options. The bot asks for the Order ID only, never for a "
         "screenshot (a screenshot the customer sends is still read). After every Order ID it sends the form; names and "
         "charms the customer already typed are filled in the form and can be changed there. The charm chart is in the form.",
-        "Other queries: the customer picks the kind of query from a list and types it; it goes to the staff.",
+        "Other queries: the customer fills the Query form (8 topics); the bot settles it or it goes to the team.",
     ],
     "menu_on": True,
     "menu_text": "Hi! 😊 Please place your order on {platform} and share your Order ID, the name to print and the charm "

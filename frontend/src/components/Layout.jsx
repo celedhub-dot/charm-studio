@@ -10,7 +10,7 @@ export const NAV = [
   { to: "/", label: "Dashboard", icon: SquaresFour, id: "dashboard" },
   { to: "/chats", label: "Chats", icon: ChatCenteredText, id: "chats", badge: "unread" },
   { to: "/important", label: "Important Chat/Order", icon: Star, id: "important", badge: "important_unread" },
-  { to: "/staff-inquiries", label: "Staff inquiry chats", icon: ChatsCircle, id: "staff-inquiries", badge: "staff_unread" },
+  { to: "/staff-inquiries", label: "Team Inquiry Chat", icon: ChatsCircle, id: "staff-inquiries", badge: "staff_unread" },
   { to: "/customer-data", label: "Customer Order Data", icon: ChatsCircle, id: "customer-data" },
   { to: "/customer-database", label: "Customer Database", icon: AddressBook, id: "customer-database" },
   { to: "/orders", label: "Orders", icon: Package, id: "orders" },

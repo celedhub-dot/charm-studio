@@ -226,7 +226,7 @@ function NumberDialog({ open, number, onClose, onSaved }) {
                 <input type="checkbox" checked={form.staff_inquiries ?? false}
                   disabled={form.bot_mode !== "ask"}
                   onChange={(event) => setForm({ ...form, staff_inquiries: event.target.checked })} />
-                Route staff inquiries automatically
+                Route team inquiries automatically
               </label>
             )}
             {!d360 && (

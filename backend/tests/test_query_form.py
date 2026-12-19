@@ -1,0 +1,271 @@
+"""The Query form (owner, 19 Dec 2026; docs/QUERY_FORM_DESIGN.md): its 8 topics, how the bot routes a filled form,
+the typed delivery and photo questions, gift wrap with the payment QR, open queries, the red label notes and the
+Team Inquiry Chat (dates, topics, Clear). Made-up numbers and names.
+
+    cd backend
+    .venv/Scripts/python.exe tests/test_query_form.py
+"""
+import asyncio
+import json
+import os
+import secrets
+import sys
+from pathlib import Path
+
+import asyncpg
+from dotenv import load_dotenv
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+load_dotenv(BACKEND / ".env")
+
+SCHEMA = "charm_test_query_form"
+os.environ.update({"DB_SCHEMA": SCHEMA, "AUTH_SECRET": secrets.token_urlsafe(48), "ADMIN_PASSWORD": "legacy-pass-123",
+                   "BOT_REPLY_WAIT_SECONDS": "0", "RESET_PASSWORD": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": "",
+                   "AI_PROVIDER": "anthropic", "OCR_URL": "", "OCR_KEY": "", "NAME_READ_START_SECONDS": "9999"})
+
+
+async def drop():
+    conn = await asyncpg.connect(os.environ["DATABASE_URL"], statement_cache_size=0)
+    try:
+        await conn.execute(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE')
+    finally:
+        await conn.close()
+
+
+asyncio.run(drop())
+
+import query_form  # noqa: E402
+import server  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+passed = 0
+
+
+def check(cond, label, extra=""):
+    global passed
+    if not cond:
+        raise AssertionError(f"FAILED: {label} {extra}")
+    passed += 1
+    print(f"  ok  {label}")
+
+
+sent = []
+
+
+class Resp:
+    status_code = 200
+    is_success = True
+
+    def json(self):
+        return {"messages": [{"id": f"wamid.Q{len(sent)}"}]}
+
+
+async def fake_post(cfg, path, body):
+    sent.append(body)
+    return Resp()
+
+
+async def fake_upload(cfg, data, mime, filename):
+    return "media-qr-1"
+
+
+server.wa_post = fake_post
+server.wa_upload = fake_upload
+FLIP = "Test Shop Flipkart"
+CFG = {"logical_id": FLIP, "label": FLIP, "provider": "meta", "phone_id": "1", "token": "x", "active": True}
+
+
+def texts(since):
+    out = []
+    for x in sent[since:]:
+        if x["type"] == "text":
+            out.append(x["text"]["body"])
+        elif x["type"] == "interactive":
+            out.append(x["interactive"]["body"]["text"])
+        elif x["type"] == "image":
+            out.append(x["image"]["caption"])
+    return out
+
+
+def form_answer(**kw):
+    return query_form.reply_text({"topic": "other", "option": "", "order_id": "", "need_by": "", "details": "", "photos": [], **kw})
+
+
+try:
+    print("The form: 8 topics, each with its own options")
+    flow = query_form.flow_json()
+    topics = flow["screens"][0]["layout"]["children"][0]["list-items"]
+    check([t["main-content"]["title"] for t in topics] == ["Change my order", "Delivery", "Photo before dispatch", "Gift",
+                                                         "Problem with item", "Cancel or return", "Bulk / logo / custom",
+                                                         "Something else"], "the 8 topics in order")
+    check(all(len(t["main-content"]["description"]) <= 20 and len(t["main-content"]["title"]) <= 30 for t in topics),
+          "titles and descriptions within Meta's limits")
+    check({t["on-click-action"]["next"]["name"] for t in topics} == {"DETAILS"}, "one route out of the topic screen")
+    photo_on = {t["id"]: t["on-click-action"]["payload"]["show_photo"] for t in topics}
+    check(photo_on == {"change": False, "delivery": False, "photo": False, "gift": False, "problem": True, "cancel": False,
+                       "bulk": True, "other": False}, "a photo box only for Problem and Bulk", photo_on)
+    q = query_form.parse(json.dumps({"flow_token": "query-form", "topic": "problem", "option": "damaged", "order_id": " OD1 ",
+                                     "details": "torn  cover", "photos": [{"id": "m1", "file_name": "a.jpg", "mime_type": "image/jpeg"}]}))
+    check(q and q["option"] == "damaged" and q["order_id"] == "OD1" and q["details"] == "torn cover" and q["photos"][0]["id"] == "m1",
+          "the answer is read, with its photos", q)
+    check(query_form.parse(json.dumps({"a_name": "Asha", "order_id": "1"})) is None, "an order form answer isn't a query")
+    text = query_form.reply_text(q)
+    check(text.splitlines()[:2] == ["Query form", "Topic: Problem with item - Damaged item"] and "Photos: 1" in text, "Chats shows it", text)
+    back = query_form.read_text("[photo]\n" + text)
+    check(back["topic"] == "problem" and back["option"] == "damaged" and back["photos"] == 1, "the bot reads it back", back)
+    check(query_form.label_alerts("photo", "", "", False, "") == ["SEND PHOTO BEFORE DISPATCH"]
+          and query_form.label_alerts("delivery", "needby", "24 Dec", False, "") == ["NEEDED BY 24 DEC"]
+          and query_form.label_alerts("cancel", "cancel", "", False, "") == ["CANCEL ASKED, DON'T MAKE"]
+          and query_form.label_alerts("delivery", "where", "", False, "") == []
+          and query_form.label_alerts("problem", "damaged", "", True, "torn")[-1] == "PHOTOS IN CHAT, CHECK THE CHAT",
+          "the red label notes")
+
+    with TestClient(server.app) as c:
+        tok = c.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]
+        tok = c.post("/api/account/setup", headers={"Authorization": f"Bearer {tok}"},
+                     json={"name": "Owner", "email": "o@x.test", "password": "mango-river-42"}).json()["token"]
+        H = {"Authorization": f"Bearer {tok}"}
+        server.ORDER_FORMS[FLIP] = {"live_id": "1111", "draft_id": "1111"}
+        server.QUERY_FORMS[FLIP] = {"live_id": "3333", "draft_id": "3333"}
+
+        def contact(phone):
+            c.portal.call(server.record_message, FLIP, phone, "in", "text", "hello", None, "received", "customer")
+            c.portal.call(server.record_message, FLIP, phone, "out", "text", "Thank you!", None, "sent", "bot")  # not a new chat
+
+        def order(oid, phone, label=False):
+            c.portal.call(lambda: server.db().execute(
+                "INSERT INTO orders (id, order_id, product_name, charm, channel, customer_phone, source) "
+                "VALUES ($1,$2,'Wallet: Asha','12',$3,$4,'bot')", oid + "-row", oid, FLIP, phone))
+            if label:
+                c.portal.call(lambda: server.db().execute(
+                    "INSERT INTO label_customers (order_key, order_id) VALUES ($1, $1)", oid))
+
+        def inquiry(phone):
+            return c.portal.call(server.db().fetchrow, "SELECT * FROM wa_contacts WHERE customer_phone=$1", phone)
+
+        print("Other queries opens the Query form")
+        contact("919000001001")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001001", "Other queries")
+        p = sent[-1]["interactive"]
+        check(p["type"] == "flow" and p["action"]["parameters"]["flow_id"] == "3333"
+              and p["action"]["parameters"]["flow_cta"] == "Raise a query"
+              and p["action"]["parameters"]["flow_action_payload"] == {"screen": "TOPIC", "data": {"order_id": ""}},
+              "the Query form, on the topic screen", p)
+
+        print("Change my order: the order form to edit, or 'already being made'")
+        contact("919000001002")
+        order("357900002222000011", "919000001002")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001002", form_answer(topic="change", option="name"))
+        p = sent[-1]["interactive"]
+        check(p["type"] == "flow" and p["action"]["parameters"]["flow_cta"] == "Edit details"
+              and p["action"]["parameters"]["flow_action_payload"]["data"]["order_id"] == "357900002222000011",
+              "label not downloaded: the order form with Edit details", p)
+        check(inquiry("919000001002")["inquiry_status"] is None, "no team query for a change the bot settles")
+        contact("919000001003")
+        order("357900002222000022", "919000001003", label=True)
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001003", form_answer(topic="change", option="name"))
+        check(texts(n) and "already being made" in texts(n)[-1] and inquiry("919000001003")["inquiry_status"] is None,
+              "label downloaded: the bot says no, no team query", texts(n))
+
+        print("Delivery: the app's date; a needed-by date goes to the team and the label")
+        contact("919000001004")
+        order("357900002222000033", "919000001004")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001004", "Mera order kab aayega")
+        check(texts(n) == ["Please check your delivery date in the Flipkart app: open My Orders and tap your order."],
+              "typed 'kab aayega' on a Flipkart number: check the Flipkart app", texts(n))
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001004",
+                      form_answer(topic="delivery", option="needby", need_by="24 Dec", details="birthday"))
+        row = inquiry("919000001004")
+        check(row["inquiry_status"] == "open" and row["inquiry_topic"] == "delivery" and row["inquiry_need_by"] == "24 Dec"
+              and row["inquiry_order_id"] == "357900002222000033", "the team gets it, with the date and the order", dict(row))
+        alerts = c.portal.call(server.query_alerts, [{"order_id": "357900002222000033", "channel": FLIP, "customer_phone": "919000001004"}])
+        check(alerts == ["NEEDED BY 24 DEC"], "the label says NEEDED BY", alerts)
+
+        print("Photo before dispatch: 'We will try' and the label note")
+        contact("919000001005")
+        order("357900002222000044", "919000001005")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001005", "Please send me photo before dispatch")
+        check(texts(n) == ["We will try."] and inquiry("919000001005")["inquiry_topic"] == "photo", "typed: We will try", texts(n))
+        stamp = server.add_alerts(server.order_stamp({"order_id": "357900002222000044", "product_name": "Asha"}),
+                                  c.portal.call(server.query_alerts, [{"order_id": "357900002222000044"}]))
+        check(isinstance(stamp[1][1], server.Alert) and stamp[1][1] == "SEND PHOTO BEFORE DISPATCH", "printed in red on the label", stamp[1][:3])
+
+        print("An open query: the customer chases once, then quiet")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001005", "Any update?")
+        c.portal.call(server.handle_bot_message, CFG, "919000001005", "any update??")
+        check(texts(n) == ["Your query is with our team. Someone will reply here soon."], "reassured once", texts(n))
+        check("any update??" in inquiry("919000001005")["inquiry_message"], "the messages are added to the query")
+
+        print("Cancel: the app, the team and the label")
+        contact("919000001006")
+        order("357900002222000055", "919000001006")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001006", form_answer(topic="cancel", option="cancel"))
+        check("Flipkart app" in texts(n)[-1] and inquiry("919000001006")["inquiry_topic"] == "cancel", "cancel in the app, team told", texts(n))
+        check(c.portal.call(server.query_alerts, [{"order_id": "357900002222000055"}]) == ["CANCEL ASKED, DON'T MAKE"], "the CANCEL note")
+
+        print("Gift wrap: Rs 40, the QR, the label asks to check the payment")
+        r = c.post("/api/settings/gift-qr", headers=H, files={"file": ("qr.jpg", b"\xff\xd8fake-jpeg", "image/jpeg")})
+        check(r.status_code == 200 and c.get("/api/settings/gift-qr", headers=H).content == b"\xff\xd8fake-jpeg", "the QR is uploaded", r.text)
+        check(c.post("/api/settings/gift-qr", headers=H, files={"file": ("a.txt", b"x", "text/plain")}).status_code == 400, "only pictures")
+        contact("919000001007")
+        order("357900002222000066", "919000001007")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001007", form_answer(topic="gift", option="wrap"))
+        b = sent[-1]["interactive"]
+        check(b["type"] == "button" and "Rs 40" in b["body"]["text"]
+              and [x["reply"]["title"] for x in b["action"]["buttons"]] == ["Yes, add gift wrap", "No, thanks"], "asks with Yes / No", b)
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001007", "Yes, add gift wrap")
+        check(sent[-1]["type"] == "image" and sent[-1]["image"]["id"] == "media-qr-1" and "screenshot" in sent[-1]["image"]["caption"],
+              "Yes: the QR, asking for the screenshot", sent[n:])
+        notes = c.portal.call(server.db().fetchval, "SELECT notes FROM orders WHERE order_id='357900002222000066'")
+        check(server.GIFT_NOTE in notes, "the order's notes", notes)
+        check(c.portal.call(server.query_alerts, [{"order_id": "357900002222000066", "notes": notes}]) == [server.GIFT_NOTE],
+              "the label: GIFT WRAP Rs 40 - check payment")
+
+        print("Problem with item without photos: asked to share them in the chat")
+        contact("919000001008")
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000001008", form_answer(topic="problem", option="missing", order_id="OD3579000000001"))
+        check("share photos" in texts(n)[-1] and inquiry("919000001008")["inquiry_order_id"] == "OD3579000000001", "asks for photos", texts(n))
+
+        print("Photos from the form show in the chat")
+        value = {"messages": [{"id": "wamid.QF1", "from": "919000001009", "timestamp": "1766100000", "type": "interactive",
+                               "interactive": {"type": "nfm_reply", "nfm_reply": {"response_json": json.dumps({
+                                   "flow_token": "query-form", "topic": "bulk", "details": "50 keychains",
+                                   "photos": [{"id": "mp1", "file_name": "logo.png", "mime_type": "image/png"}]})}}}]}
+        server.WA_ALL.append({**CFG, "bot_mode": "off"})
+        c.portal.call(server.process_value, {**CFG, "bot_mode": "off"}, value)
+        rows = c.portal.call(server.db().fetch, "SELECT kind, body, media_id FROM wa_messages WHERE customer_phone='919000001009' ORDER BY created_at, kind DESC")
+        check([r["kind"] for r in rows] == ["text", "image"] and rows[0]["body"].startswith("Query form\nTopic: Bulk / logo / custom")
+              and rows[1]["media_id"] == "mp1", "the answer and its photo", [dict(r) for r in rows])
+
+        print("Team Inquiry Chat: dates, topics, Clear")
+        got = c.get("/api/inbox/staff-inquiries", headers=H, params={"status": "open"}).json()
+        check(len(got) >= 5 and {"delivery", "photo", "cancel", "gift", "problem"} <= {g["inquiry_topic"] for g in got}, "the topics", got)
+        got = c.get("/api/inbox/staff-inquiries", headers=H, params={"status": "open", "topic": "photo"}).json()
+        check([g["customer_phone"] for g in got] == ["919000001005"], "a topic button shows only that topic", got)
+        got = c.get("/api/inbox/staff-inquiries", headers=H, params={"status": "open", "date_from": "2020-01-01", "date_to": "2020-01-03"}).json()
+        check(got == [], "other dates: none")
+        check(c.get("/api/inbox/staff-inquiries", headers=H, params={"date_from": "19-12"}).status_code == 400, "a bad date is refused")
+        c.portal.call(lambda: server.db().execute(
+            "UPDATE wa_contacts SET inquiry_status='open', inquiry_reason='urgent_delivery', inquiry_topic='', "
+            "inquiry_updated_at=now() WHERE customer_phone='919000001001'"))
+        got = c.get("/api/inbox/staff-inquiries", headers=H, params={"status": "open", "topic": "delivery"}).json()
+        check({g["customer_phone"] for g in got} == {"919000001001", "919000001004"}, "a query the AI found in chat sits under its topic", got)
+        r = c.post("/api/inbox/staff-inquiries/clear", headers=H, json={"chats": [
+            {"number_label": FLIP, "customer_phone": "919000001005"}, {"number_label": FLIP, "customer_phone": "919000001006"}]})
+        check(r.json() == {"cleared": 2} and inquiry("919000001005")["inquiry_status"] == "resolved", "Clear: both resolved", r.text)
+        check(c.portal.call(server.query_alerts, [{"order_id": "357900002222000044"}]) == [], "and their label notes are gone")
+    print(f"\n{passed} checks passed")
+finally:
+    asyncio.run(drop())

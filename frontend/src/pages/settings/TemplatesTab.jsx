@@ -150,7 +150,7 @@ export default function TemplatesTab() {
           <Input data-testid={`tpls-text-${part}-${i}`} className="h-9 text-sm" placeholder="e.g. Celed Hub" value={slot.text} onChange={(e) => setSlot(part, i, { text: e.target.value })} />
         ) : (
           <span className="text-xs text-muted">
-            {!slot.field ? "" : slot.field === "message" ? "What staff type in the reply box" : "Filled in from the customer's chat and latest order"}
+            {!slot.field ? "" : slot.field === "message" ? "What the team types in the reply box" : "Filled in from the customer's chat and latest order"}
           </span>
         )}
       </div>
@@ -309,7 +309,7 @@ export default function TemplatesTab() {
                       data-testid="tpls-late"
                     />
                     <span>
-                      <b>Use for replies after 24 hours.</b> When a chat's reply window has closed, staff just type in the reply box and it's sent with this
+                      <b>Use for replies after 24 hours.</b> When a chat's reply window has closed, the team just types in the reply box and it's sent with this
                       template (a small Meta fee each).
                       {!hasMessage && ' Set one blank to "Your message" to turn this on.'}
                     </span>

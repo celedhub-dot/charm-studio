@@ -362,7 +362,7 @@ function ConversationList({
 /* ---------- Messages ---------- */
 const SOURCE_META = {
   bot: { label: "Bot", icon: Robot },
-  staff: { label: "Staff", icon: User },
+  staff: { label: "Team", icon: User },
   phone_app: { label: "Phone app", icon: DeviceMobile },
   team: { label: "Team", icon: UsersThree },
 };
@@ -1144,12 +1144,12 @@ function Thread({ sel, onBack, onSent, onDeleted }) {
           {!group && <button
             type="button"
             className="rounded-full p-2 text-[#54656F] hover:bg-black/5"
-            title="Flag for staff"
-            aria-label="Flag for staff"
+            title="Flag for team"
+            aria-label="Flag for team"
             onClick={async () => {
               try {
                 await updateStaffInquiry(contact.number_label, contact.customer_phone, "open");
-                toast.success("Chat flagged for staff");
+                toast.success("Chat flagged for team");
               } catch (error) {
                 toast.error(errorMessage(error, "Couldn't flag the chat"));
               }

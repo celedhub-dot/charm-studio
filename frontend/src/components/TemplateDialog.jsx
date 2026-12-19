@@ -403,7 +403,7 @@ export default function TemplateDialog({
                 <label className="flex items-start gap-2 rounded-lg border border-forest/30 bg-forest-50 p-2.5 text-xs text-ink" data-testid="tpl-late-reply-label">
                   <input type="checkbox" className="mt-0.5" checked={lateReply} onChange={(e) => setLateReply(e.target.checked)} data-testid="tpl-late-reply" />
                   <span>
-                    <b>Use for replies after 24 hours.</b> When a chat's reply window has closed, staff just type in the reply box and it's sent
+                    <b>Use for replies after 24 hours.</b> When a chat's reply window has closed, the team just types in the reply box and it's sent
                     with this template, with the customer's details filled in. Meta charges a small fee for each one.
                   </span>
                 </label>
