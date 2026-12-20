@@ -399,6 +399,31 @@ try:
         check([r["kind"] for r in rows] == ["text", "image"] and rows[0]["body"].startswith("Query form\nTopic: Bulk / logo / custom")
               and rows[1]["media_id"] == "mp1", "the answer and its photo", [dict(r) for r in rows])
 
+        print("The order form's optional photo: in the chat and on the label, not read as a screenshot")
+        item = server.BOT_RULE["categories"][0]["title"]
+        def filled(mid, phone, oid, **more):
+            c.portal.call(server.process_value, {**CFG, "bot_mode": "off"}, {"messages": [{
+                "id": mid, "from": phone, "timestamp": "1766100000", "type": "interactive", "interactive": {
+                    "type": "nfm_reply", "nfm_reply": {"response_json": json.dumps({
+                        "flow_token": "order-form", "order_id": oid, "mode": "single", "a_item": item, "a_name": "Asha", **more})}}}]})
+        filled("wamid.OF1", "919000002031", "OD357900002222000131", photos=[{"id": "op1", "file_name": "logo.jpg", "mime_type": "image/jpeg"}])
+        filled("wamid.OF2", "919000002032", "OD357900002222000132", photos=[])
+        rows = c.portal.call(server.db().fetch, "SELECT kind, body, media_id, ai_note FROM wa_messages WHERE customer_phone='919000002031' ORDER BY kind DESC")
+        check([r["kind"] for r in rows] == ["text", "image"] and rows[0]["body"].endswith("Photos: 1") and rows[1]["media_id"] == "op1",
+              "the answer and its photo", [dict(r) for r in rows])
+        from datetime import datetime, timezone
+        reads = []
+        async def no_read(cfg, media_id):
+            reads.append(media_id)
+        old_read, server.read_screenshot = server.read_screenshot, no_read
+        said = c.portal.call(server.bot_input, CFG, FLIP, "919000002031", datetime(2020, 1, 1, tzinfo=timezone.utc))
+        server.read_screenshot = old_read
+        check("Asha" in said and "hoto" not in said and not reads, "the bot reads the details, not the photo", (said, reads))
+        lab = lambda phone, oid: c.portal.call(server.query_alerts, [{"order_id": oid, "channel": FLIP, "customer_phone": phone, "notes": ""}])  # noqa: E731
+        check(lab("919000002031", "357900002222000131") == ["CUSTOMER PHOTO IN CHAT, CHECK THE CHAT"], "the label tells the packer")
+        check(lab("919000002032", "357900002222000132") == [] and lab("919000002031", "357900002222000999") == [],
+              "no photo, or another order: nothing on the label")
+
         print("Team Inquiry Chat: dates, topics, Clear")
         got = c.get("/api/inbox/staff-inquiries", headers=H, params={"status": "open"}).json()
         check(len(got) >= 5 and {"delivery", "photo", "cancel", "gift", "problem"} <= {g["inquiry_topic"] for g in got}, "the topics", got)

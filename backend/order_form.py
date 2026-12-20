@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Tuple
 FLOW_NAME = "Order details"
 FLOW_VERSION = "6.3"
 SLOTS = ["a", "b", "c", "d"]  # up to 4 items in a combo
+MAX_PHOTOS = 3
 SLOT_SCREEN = {"a": "ONE", "b": "TWO", "c": "THREE", "d": "FOUR"}
 FIELDS = ["item", "colour", "name", "name_two", "name_three", "back", "charm", "charm_two", "charm_three", "xname", "xcharm", "caption"]
 
@@ -157,7 +158,12 @@ def _item_screen(n: int, of: int, categories: List[Dict[str, Any]], chart: str =
     fields = _item_fields(slot, categories, optional=(n == 4), chart=chart)
     own = {f["name"]: "${form." + f["name"] + "}" for f in fields if "name" in f}
     if n == of:
-        action = {"name": "complete", "payload": _payload(own)}
+        # Owner (20 Dec 2026): an optional photo with the details. Meta: one photo box a screen, and photos can't be
+        # carried to another screen, so it sits on the last one.
+        fields = [*fields, {"type": "PhotoPicker", "name": "photos", "label": "Photo (optional)",
+                            "description": "Logo, design or anything to show us", "photo-source": "camera_gallery",
+                            "min-uploaded-photos": 0, "max-uploaded-photos": MAX_PHOTOS}]
+        action = {"name": "complete", "payload": {**_payload(own), "photos": "${form.photos}"}}
         label = "Send details"
     else:
         action = {"name": "navigate", "next": {"type": "screen", "name": item_screen_id(n + 1, of)},
@@ -227,12 +233,24 @@ def _clean(v: Any) -> str:
     return "" if v.startswith("${") else " ".join(v.split())[:80]
 
 
+def photos(response_json: str) -> List[Dict[str, str]]:
+    """The photos sent with the form: [{"id", "mime", "name"}]."""
+    try:
+        data = json.loads(response_json or "{}")
+    except ValueError:
+        return []
+    sent = data.get("photos") if isinstance(data, dict) else None
+    return [{"id": str(p["id"]), "mime": str(p.get("mime_type") or "image/jpeg"), "name": str(p.get("file_name") or "photo.jpg")[:120]}
+            for p in (sent if isinstance(sent, list) else []) if isinstance(p, dict) and p.get("id")][:MAX_PHOTOS]
+
+
 def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
     """The form's answer as the message the bot reads (and staff see in Chats):
          Order form
          Order ID: 123456789012
          Wallet - Name: Rahul, Charm: 12, Extra name: Priya
-         Metal keychain - Front side: Rahul, Back side: Asha"""
+         Metal keychain - Front side: Rahul, Back side: Asha
+         Photos: 1"""
     try:
         data = json.loads(response_json or "{}")
     except ValueError:
@@ -283,4 +301,6 @@ def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
         lines.append(f"{title} - {', '.join(parts)}")
     if get("mode") == "combo" and items > 1:
         lines.insert(1, f"Combo of {items} items")
+    if len(lines) > 1 and photos(response_json):
+        lines.append(f"Photos: {len(photos(response_json))}")
     return "\n".join(lines) if len(lines) > 1 else ""

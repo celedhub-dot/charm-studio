@@ -59,7 +59,7 @@ def walk(node, screen):
             elif act["name"] == "complete" and not screen.get("terminal"):
                 problems.append(f"{screen['id']}: complete on a screen that isn't terminal")
             pay = act.get("payload") or {}
-            want = set(screens[act["next"]["name"]]["data"]) if act["name"] == "navigate" else set(F.ALL_KEYS)
+            want = set(screens[act["next"]["name"]]["data"]) if act["name"] == "navigate" else {*F.ALL_KEYS, "photos"}
             if set(pay) != want:
                 problems.append(f"{screen['id']}: payload keys differ from the next screen's data")
             for v in pay.values():
@@ -263,6 +263,9 @@ check([x["title"] for x in rows] == ["Previous order", "New order", "Bulk order"
       "returning customer: Previous order or New order", rows)
 check(F.prefill("1", "Pen: Asha | Diary: Ravi", "31")["b_name"] == "Ravi" and F.prefill("1", "", "")["a_name"] == ""
       and set(F.prefill("1")) == set(F.ALL_KEYS), "typed names and charms fill the form, item by item")
+pickers = {s["id"]: [c for c in s["layout"]["children"] if c["type"] == "PhotoPicker"] for s in flow["screens"]}
+check(all(len(p) == (1 if screens[i].get("terminal") else 0) for i, p in pickers.items())
+      and all(c["min-uploaded-photos"] == 0 for p in pickers.values() for c in p), "one optional photo box, on the last screen only")
 chart_flow = F.flow_json(CATS, "QUJD")
 img = [c for c in {x["id"]: x for x in chart_flow["screens"]}["ITEM_ONE_OF_ONE"]["layout"]["children"] if c["type"] == "Image"]
 check(img and img[0]["src"] == "QUJD" and img[0]["visible"] == "${data.show_charm}", "the charm chart shows with the charm boxes")

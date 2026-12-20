@@ -2439,6 +2439,12 @@ async def query_alerts(rows: List[Dict[str, Any]]) -> List[str]:
              AND (inquiry_order_id = ANY($1::text[])
                   OR (inquiry_order_id = '' AND number_label = ANY($2::text[]) AND customer_phone = ANY($3::text[])))""",
         ids, [c[0] for c in chats], [c[1] for c in chats])
+    wanted = {norm_id(i) for i in ids}
+    if chats and any(wanted & {norm_id(i) for i in re.findall(r"^Order ID: (.+)$", b["body"], re.M)} for b in await db().fetch(
+            "SELECT body FROM wa_messages WHERE number_label = ANY($1::text[]) AND customer_phone = ANY($2::text[]) "
+            "AND direction='in' AND body LIKE 'Order form%' AND body ~ '\\nPhotos: [1-9]'",
+            [c[0] for c in chats], [c[1] for c in chats])):
+        out.append("CUSTOMER PHOTO IN CHAT, CHECK THE CHAT")  # sent with the order form
     for f in found:
         topic = f["inquiry_topic"] or query_form.topic_of_reason(f["inquiry_reason"])
         if topic == "gift" and f["inquiry_option"] == "wrap":
@@ -4303,6 +4309,10 @@ async def name_worker() -> None:
         await asyncio.sleep(2 if more else 900)
 
 
+FORM_PHOTO_NOTE = "Photo sent with the order form"
+FORM_PHOTOS_RE = re.compile(r"^Photos: \d+$", re.M)  # the order form's last line; for staff and the label, not a detail
+
+
 async def bot_input(cfg: Dict[str, Any], label: str, customer: str, since: datetime) -> str:
     """The customer's messages since `since`, with what was read from their order screenshots."""
     await read_new_screenshots(cfg, label, customer, since)
@@ -4312,7 +4322,11 @@ async def bot_input(cfg: Dict[str, Any], label: str, customer: str, since: datet
         label, customer, since)
     parts = []
     for r in rows:
+        if r["ai_note"] == FORM_PHOTO_NOTE:
+            continue
         body = (r["body"] or "").strip()
+        if body.startswith("Order form"):
+            body = FORM_PHOTOS_RE.sub("", body).strip()
         note = without_buyer(r["ai_note"]) if (r["ai_note"] or "").startswith(SCREENSHOT_NOTE) else ""
         if r["kind"] == "image" and not body and not note:
             body = "[photo]"
@@ -5454,6 +5468,12 @@ def query_photos(msg: Dict[str, Any]) -> List[Dict[str, str]]:
     i = (msg.get("interactive") or {}) if msg.get("type") == "interactive" else {}
     q = query_form.parse((i.get("nfm_reply") or {}).get("response_json", "")) if i.get("type") == "nfm_reply" else None
     return (q or {}).get("photos") or []
+
+
+def order_form_photos(msg: Dict[str, Any]) -> List[Dict[str, str]]:
+    i = (msg.get("interactive") or {}) if msg.get("type") == "interactive" else {}
+    answer = (i.get("nfm_reply") or {}).get("response_json", "") if i.get("type") == "nfm_reply" else ""
+    return [] if not answer or query_form.parse(answer) else order_form.photos(answer)
 
 
 def message_content(msg: Dict[str, Any]) -> tuple:
@@ -7504,6 +7524,13 @@ async def process_value(cfg: Dict[str, Any], value: Dict[str, Any]) -> None:
             await record_message(label, customer, "in", "image", "", f"{msg['id']}-photo{n}", "received", "customer",
                                  at=_msg_time(msg), media={"media_id": photo["id"], "media_mime": photo["mime"],
                                                            "media_name": photo["name"]})
+        for n, photo in enumerate(order_form_photos(msg), 1):  # Owner (20 Dec 2026): the order form's optional photos
+            pid = f"{msg['id']}-photo{n}"
+            await record_message(label, customer, "in", "image", "", pid, "received", "customer",
+                                 at=_msg_time(msg), media={"media_id": photo["id"], "media_mime": photo["mime"],
+                                                           "media_name": photo["name"]})
+            # a logo or design, not an order screenshot: never read for an Order ID or a buyer's name
+            await db().execute("UPDATE wa_messages SET ai_note=$2, name_read=true WHERE wa_message_id=$1", pid, FORM_PHOTO_NOTE)
         mode = cfg.get("bot_mode") or "ask"
         if msg.get("group_id") or await bot_stays_out(customer):
             continue  # group message or saved contact: stored in Chats only; the bot never replies or reads
