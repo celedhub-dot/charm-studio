@@ -183,7 +183,7 @@ def _item_screen(n: int, of: int, categories: List[Dict[str, Any]], chart: str =
     if last:
         # Owner (20 Dec 2026): an optional photo with the details. Meta: one photo box a screen, and photos can't be
         # carried to another screen, so it sits on the last one.
-        fields = [*fields, {"type": "PhotoPicker", "name": "photos", "label": "Photo (optional)",
+        fields = [*fields, {"type": "PhotoPicker", "name": "photos", "label": "Photo",
                             "description": "Logo, design or anything to show us", "photo-source": "camera_gallery",
                             "min-uploaded-photos": 0, "max-uploaded-photos": MAX_PHOTOS}]
         action = {"name": "complete", "payload": {**_payload(own), "photos": "${form.photos}"}}
