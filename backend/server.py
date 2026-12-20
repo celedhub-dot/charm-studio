@@ -2211,15 +2211,24 @@ def sub_order(detected: List[str]) -> tuple:
     return (m.group(1), int(m.group(2))) if m else ("", 0)
 
 
+def same_purchase(order_id: str, base: str) -> bool:
+    """A saved ID is the label's purchase order: every digit, or a cut-off one (8+ digits) the label's ID starts with,
+    as match_orders accepts it."""
+    saved = id_digits(re.sub(r"(?<=\d{8})[_-]\d{1,2}$", "", (order_id or "").strip()))
+    return saved == base or id_digits(order_id) == base or (len(saved) >= MIN_ID_DIGITS and base.startswith(saved))
+
+
 def plan_labels(pages: List[tuple], orders: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Match every label of a PDF: [(detected IDs, quantity printed)] -> [{matches, status, piece, pieces, qty, check}].
+    """Match every label of a PDF: [(detected IDs, quantity printed, product)] -> [{matches, status, piece, pieces, qty,
+    check, share}]. share "2,2,4": this label's names are 2 of the 4, after the first 2 (packs of 2, labels for 2+).
     Meesho prints a bulk order as one label per piece (_1, _2 ... _7) while the customer's names are saved together in
     one order. Rule: one name per label, in order. When the number of names and labels differ, every label shows all
     the names and needs a review (check=True)."""
     plan, groups = [], {}
-    for i, (detected, qty) in enumerate(pages):
+    takes = [engraving.label_takes(p[2] if len(p) > 2 else "", p[1]) for p in pages]
+    for i, (detected, qty) in enumerate(p[:2] for p in pages):
         found = match_orders(detected, orders) if detected else []
-        plan.append({"matches": found, "status": label_status(detected, found), "piece": 0, "pieces": 0, "qty": qty, "check": False})
+        plan.append({"matches": found, "status": label_status(detected, found), "piece": 0, "pieces": 0, "qty": qty, "check": False, "share": ""})
         base, n = sub_order(detected)
         if base:
             groups.setdefault(base, []).append((i, n))
@@ -2238,11 +2247,14 @@ def plan_labels(pages: List[tuple], orders: List[Dict[str, Any]]) -> List[Dict[s
         if len(nums) == 1 and whole:  # a single label
             saved_qty = str((row or {}).get("quantity") or "").strip()
             i = members[0][0]
-            if len(names) > 1 and saved_qty == str(len(names)) and plan[i]["qty"] < len(names):
+            if len(names) > 1 and saved_qty == str(len(names)) and takes[i] < len(names):
                 plan[i].update(check=True, status="needs_review")  # the other pieces' labels aren't in this PDF
             continue
-        share = whole and len(names) == len(nums)
+        per = {n: takes[i] for i, n in members}  # how many names each label takes
+        share = whole and len(names) in (len(nums), sum(per.values()))
         for i, n in members:
+            if share and len(names) == sum(per.values()) != len(nums):
+                plan[i]["share"] = f"{sum(v for k, v in per.items() if k < n)},{per[n]},{len(names)}"
             if share:
                 plan[i].update(matches=[row], status="matched")
             if not row or plan[i]["matches"]:
@@ -2252,10 +2264,10 @@ def plan_labels(pages: List[tuple], orders: List[Dict[str, Any]]) -> List[Dict[s
     return plan
 
 
-def label_order(order: Dict[str, Any], detected: List[str], piece: int, pieces: int, qty: int) -> Dict[str, Any]:
+def label_order(order: Dict[str, Any], detected: List[str], piece: int, pieces: int, qty: int, share: str = "") -> Dict[str, Any]:
     """The order as printed on one label of a bulk order: this piece's name (and charm) and the label's own quantity."""
     base, _ = sub_order(detected)
-    if not piece or not base or sub_order([order.get("order_id") or ""])[0] != base and id_digits(order.get("order_id") or "") != base:
+    if not piece or not base or not same_purchase(order.get("order_id") or "", base):
         return order
     out = {**order, "quantity": str(qty)}
     if piece > 1:
@@ -2264,8 +2276,9 @@ def label_order(order: Dict[str, Any], detected: List[str], piece: int, pieces: 
     for key in ("product_name", "charm"):
         value = aligned if key == "charm" else order.get(key) or ""
         parts = name_parts(value if key == "product_name" or "|" in value or "\n" in value else "")
-        if pieces > 1 and len(parts) == pieces:
-            out[key] = parts[piece - 1]
+        start, count, total = (int(x) for x in share.split(",")) if share else (piece - 1, 1, pieces)
+        if pieces > 1 and len(parts) == total:
+            out[key] = " | ".join(parts[start:start + count])
     return out
 
 
@@ -2342,7 +2355,8 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
                 except Exception as exc:
                     raise HTTPException(502, f"AI could not read label page {i + 1}. Try again or use standard matching.") from exc
                 detected = detect_ids(answer)
-            read.append((detected, engraving.label_product(text, CATALOGUE)[1]))
+            title, n = engraving.label_product(text, CATALOGUE)
+            read.append((detected, n, title))
             label_date = detect_label_date(text)
             pix = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5))
             pages.append(
@@ -2358,12 +2372,12 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
     finally:
         doc.close()
     plan = await asyncio.to_thread(plan_labels, read, orders)
-    for page, (detected, _), p in zip(pages, read, plan):
+    for page, (detected, *_), p in zip(pages, read, plan):
         summary[p["status"]] += 1
         matches, shown = p["matches"], p["status"] == "matched" or p["check"]
         page.update(
-            matches=matches, status=p["status"], piece=p["piece"], pieces=p["pieces"], label_qty=p["qty"], check_names=p["check"],
-            printed=label_order(matches[0], detected, p["piece"], p["pieces"], p["qty"]) if matches and shown else None,
+            matches=matches, status=p["status"], piece=p["piece"], pieces=p["pieces"], label_qty=p["qty"], check_names=p["check"], share=p["share"],
+            printed=label_order(matches[0], detected, p["piece"], p["pieces"], p["qty"], p["share"]) if matches and shown else None,
             # matched on the first N digits only: the card says so, to be checked
             match_digits=partial_digits(detected, matches) if shown else 0,
             match_order_id=matches[0]["order_id"] if matches and shown else "",
@@ -2637,6 +2651,9 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         lines.append(f"Check: order saved as Qty {saved_qty[0]}, label is Qty {qty}")
     elif len(totals) > 1 and saved_qty and max(saved_qty) > qty and any(len(engraving.piece_names(o)) > qty for o in rows):
         lines.append(f"Check: order saved as Qty {max(saved_qty)}, label is Qty {qty}")
+    elif len(totals) == 1 and saved_qty and cat.has_set(title) and max(saved_qty) > (takes := engraving.label_takes(title, qty)) \
+            and any(len(engraving.piece_names(o)) > takes for o in rows):
+        lines.append(f"Check: order saved as Qty {max(saved_qty)}, label is Qty {qty}")
     for k, items in enumerate(sets, 1):
         if qty > 1:
             lines.append(f"{'Set' if len(totals) > 1 else 'Quantity'} {k}")
@@ -2762,7 +2779,9 @@ async def pdf_preview(
             text = single[0].get_text()
             num = lambda key: int(d[key]) if str(d.get(key) or "").isdigit() else 0  # noqa: E731
             hit, title, qty = engraving.label_listing(text, CATALOGUE)
-            order = label_order(order, detect_ids(text), num("piece"), num("pieces"), qty)
+            share = str(d.get("share") or "")
+            share = share if re.fullmatch(r"\d{1,3},\d{1,3},\d{1,3}", share) else ""
+            order = label_order(order, detect_ids(text), num("piece"), num("pieces"), qty, share)
             stamp = (None if d.get("check") else product_stamp([order], title, qty, hit)) or order_stamp(order, bool(d.get("check")))
         out = fitz.open(stream=build_label_pdf(single, [stamp], position, font_size), filetype="pdf")
         pg = out[0]
@@ -2806,10 +2825,10 @@ async def engraving_txt_from_filled(file: UploadFile = File(...)):
                 hit, title, qty = engraving.label_listing(text, CATALOGUE)
                 labels.setdefault(norm_id(oid), (oid, title, qty, hit))
             await breathe()
-        plan = await asyncio.to_thread(plan_labels, [([o], q) for o, _, q, _ in labels.values()], orders)
+        plan = await asyncio.to_thread(plan_labels, [([o], q, t) for o, t, q, _ in labels.values()], orders)
         for (oid, title, qty, hit), p in zip(labels.values(), plan):
             found = p["matches"] if p["status"] == "matched" or p["check"] else []
-            found = [label_order(o, [oid], p["piece"], p["pieces"], qty) for o in found]
+            found = [label_order(o, [oid], p["piece"], p["pieces"], qty, p["share"]) for o in found]
             blocks += engraving.txt_blocks_for_page(found, title, qty, oid, listing_products(hit))
     finally:
         doc.close()
@@ -2917,7 +2936,7 @@ async def pdf_annotate(
             seen_customers.append(label_customer(text, title, qty, hit))
             await breathe()
         warnings = await record_label_customers(seen_customers, file.filename or "labels.pdf")
-        plan = await asyncio.to_thread(plan_labels, [(ids, q) for _, ids, _, q in labels], orders)
+        plan = await asyncio.to_thread(plan_labels, [(ids, q, t) for _, ids, t, q in labels], orders)
         for i, (text, detected, title, qty) in enumerate(labels):
             pno = str(i + 1)
             if override_map.get(pno) == "__none__":
@@ -2953,9 +2972,9 @@ async def pdf_annotate(
                     await db().execute("UPDATE orders SET buyer_name=$2 WHERE id = ANY($1::text[]) AND buyer_name=''",
                                        [o["id"] for o in items or [order]], buyer)
                     order["buyer_name"] = buyer
-                order = label_order(order, detected, plan[i]["piece"], plan[i]["pieces"], qty)
+                order = label_order(order, detected, plan[i]["piece"], plan[i]["pieces"], qty, plan[i]["share"])
                 if plan[i]["pieces"] > 1:
-                    items = [label_order(o, detected, plan[i]["piece"], plan[i]["pieces"], qty) for o in items]
+                    items = [label_order(o, detected, plan[i]["piece"], plan[i]["pieces"], qty, plan[i]["share"]) for o in items]
                 page_names[i] = (items or [order], title, qty, "")
                 page_rows[i] = items or [order]
                 box = None if check else product_stamp(items or [order], title, qty, listings[i])

@@ -162,7 +162,7 @@ function LabelPreview({ file, page, opts, details, className }) {
 // the server picks this label's name from a bulk order, the same way it does for the download
 const detailsOf = (order, page, check = false) =>
   order
-    ? { ...Object.fromEntries(DETAIL_KEYS.map((k) => [k, order[k] || ""])), order_id: order.order_id || "", piece: page.piece || 0, pieces: page.pieces || 0, check }
+    ? { ...Object.fromEntries(DETAIL_KEYS.map((k) => [k, order[k] || ""])), order_id: order.order_id || "", piece: page.piece || 0, pieces: page.pieces || 0, share: page.share || "", check }
     : null;
 
 export function StickerPreview({ position }) {

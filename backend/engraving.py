@@ -226,6 +226,22 @@ def item_names(names: List[str]) -> List[Tuple[List[str], str]]:
     return out
 
 
+_PACK_N = re.compile(r"\b(?:pack|set|combo)\s*(?:of\s*)?(\d{1,2}|two)\b|\b(\d{1,2}|two)\s*(?:pcs?|pieces?)\b|\b(2|two)\s*-?\s*in\s*-?\s*(?:1|one)\b", re.I)
+_PAIR_WORD = re.compile(r"\b(?:couples?|pair|duo|combo|twin|set)\b", re.I)
+
+
+def label_takes(title: str, qty: int) -> int:
+    """How many names one label takes for a product of one kind: its quantity x the pieces in one pack ("Pack of 2",
+    "Passport Cover Duo"). "for Men & Women" is not a pack. A combo of different items takes one name per set."""
+    qty = max(1, qty)
+    if len(cat.items_in(title) if title else []) > 1:
+        return qty
+    plain = re.sub(r"^\s*\[set:[^\]]*\]\s*", "", title or "", flags=re.I)
+    m = _PACK_N.search(plain)
+    size = next((x for x in m.groups() if x), "1") if m else "2" if _PAIR_WORD.search(plain) else "1"
+    return qty * max(1, 2 if size.lower() == "two" else int(size), sum(cat.set_counts(title).values()))
+
+
 _PACK_RX = re.compile(r"\b(?:pack|set|combo)\s*of\s*\d|\b\d+\s*(?:pcs|pieces|in\s*1)\b", re.I)
 
 
@@ -335,6 +351,13 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
                 split = [x.strip() for x in re.split(r"\s+/\s+", names[0]) if x.strip()]
                 if len(split) > 1 and n == len(split):  # "Mehtab / Ayesha" on 2 passport covers: one name each
                     names = split
+            pair, asked = bool(_PAIR_RX.search(title or "")), n
+            if not combo and len(names) > 1 and cat.has_set(title):
+                # Rule (Master Prompt): the SKU and the label's quantity decide how many names are used, not the number
+                # the customer gave: 10 names on a label for 1 diary is 1 name and 9 extra
+                takes = label_takes(title, qty)
+                pair = len(names) <= takes
+                n = n if pair else takes
             if not names:
                 out.append((item, o, "", n))
             elif combo:  # "Wallet: Asha | Keychain: Ravi": this item's own name
@@ -353,14 +376,14 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
                     out.append((item, o, extra_piece(item, o, mine[0], mine[1:]), n))  # Rule: more names than the item takes are extra
                 else:
                     out.append((item, o, mine[0] if mine else whole, n))
-            elif len(names) > 1 and (_PAIR_RX.search(title or "") or n >= len(names) or all(front_back(x) for x in names)):
+            elif len(names) > 1 and (pair or n >= len(names) or all(front_back(x) for x in names)):
                 each = n // len(names) if n % len(names) == 0 and n > len(names) else 1
                 out += [(item, o, _WHOSE_RX.sub("", x) or x, each) for x in names]
                 if per_set > 1 and n > each * len(names):  # a pack of 3 with 2 names: the third is still to be asked
                     out.append((item, o, "", n - each * len(names)))
             elif len(names) > 1:
                 clean = [_WHOSE_RX.sub("", x) or x for x in names]
-                if item in TWO_SIDED and len(clean) == 2 and n == 1:  # Rule: a metal keychain's back side is free
+                if item in TWO_SIDED and len(clean) == 2 and n == 1 and asked == 1:  # Rule: a metal keychain's back side is free
                     out.append((item, o, PieceName(clean[0], back=clean[1]), n))
                 else:  # Rule (Master Prompt): one name per piece; the names beyond are extra (Rs 20 each)
                     out += [(item, o, x, 1) for x in clean[:n - 1]]

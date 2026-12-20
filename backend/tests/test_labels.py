@@ -174,6 +174,41 @@ two = [{"id": "p", "order_id": B + "_1", "product_name": "A, B"}, {"id": "q", "o
 got = server.plan_labels([([B + "_1"], 1), ([B + "_2"], 1)], two)
 check([p["matches"][0]["id"] for p in got] == ["p", "q"] and not got[0]["piece"], "each label has its own saved order: unchanged")
 
+print("Names follow the label's quantity: cut-off Order IDs, packs, too many names")
+import engraving  # noqa: E402
+DIARY = "[set: diary] Personalized Name Leather Diary | Premium Customized Notebook"
+DUO = "[set: passport cover] Lavender Engraved Passport Cover Duo | Customized Holder"
+ONE = "[set: passport cover] Men & Women Travel Black Leather Wallet (4 Card Slots)"
+TEN = [f"Name{i}" for i in range(1, 11)]
+
+
+def txt(names, labels, title, saved=B, qty=1, **row):
+    """The engraved names of each label, as the .txt file lists them."""
+    rows = [{"id": "x", "order_id": saved, "product_name": " | ".join(names), "quantity": "", "charm": "", **row}]
+    pages = [([f"{B}_{n}"], qty, title) for n in labels]
+    out = []
+    for p, (d, q, t) in zip(server.plan_labels(pages, rows), pages):
+        o = server.label_order(p["matches"][0], d, p["piece"], p["pieces"], q, p["share"])
+        out.append([x for _, ln in engraving.txt_blocks_for_page([o], t, q, d[0]) for x in ln if x])
+    return out
+
+
+for saved in (B, B[:12], B[:9], "Order #" + B[:12]):
+    check(txt(TEN, range(1, 11), DIARY, saved, quantity="10") == [[x] for x in TEN], f"10 names, 10 labels, saved ID {saved}: one name on each")
+lab = server.label_order({"order_id": B[:12], "product_name": "A | B", "charm": "1 | 2"}, [B + "_2"], 2, 2, 1)
+check(lab["product_name"] == "B" and lab["charm"].startswith("2") and lab["quantity"] == "1", "a cut-off ID gets its own charm and the label's quantity", lab)
+check(server.label_order({"order_id": "346654813999", "product_name": "A | B"}, [B + "_2"], 2, 2, 1)["product_name"] == "A | B", "another order chosen by hand is left alone")
+check(txt(TEN[:4], [1, 2], DUO, quantity="1") == [TEN[:2], TEN[2:4]], "4 names, 2 labels of a pack of 2: two names each")
+check(txt(TEN[:2], [1], DUO, quantity="2") == [TEN[:2]], "2 names, one pack of 2: both are used")
+check(txt(TEN[:6], [1, 2], DIARY, qty=3) == [TEN[:3], TEN[3:6]], "6 names, 2 labels for 3 each")
+got = engraving.txt_blocks_for_page(
+    [{"order_id": "OD439161640237637100", "product_name": " | ".join(TEN), "quantity": "10"}], DIARY, 1, "")
+names = [x for _, ln in got for x in ln if x]
+check(names == ["Name1"] + [f"{x} (extra)" for x in TEN[1:]], "10 names, one label for 1 diary: 1 name, 9 marked (extra)", names)
+got = engraving.txt_blocks_for_page([{"product_name": "Name1 | Name2"}], ONE, 1, "")
+check([x for _, ln in got for x in ln if x] == ["Name1", "Name2 (extra)"], "'for Men & Women' is not a pack of 2", got)
+check([engraving.label_takes(t, 2) for t in (DIARY, DUO, ONE, "Keychain pack of 5", "[set: 2 metal keychain] Keychain", "[set: wallet, pen] Combo")] == [2, 4, 2, 10, 4, 2], "how many names a label takes")
+
 print("Box: wraps and grows, nothing cut off")
 many = " | ".join(f"Name Surname {i}" for i in range(1, 31))
 long_stamp = server.order_stamp({"product_name": many, "notes": "please pack carefully " * 12 + "END", "quantity": "30"})
