@@ -251,6 +251,8 @@ export const sendInboxMessage = (numberLabel, to, text) =>
 // number / archived: what "shown" (the Unread filter's count) covers
 export const getUnread = (number, archived, important) =>
   api.get("/inbox/unread", { params: { number: number || undefined, archived: archived || undefined, important: important || undefined } }).then((r) => r.data);
+// Side popup: unread messages on Important chats and about bulk orders
+export const getChatAlerts = () => api.get("/inbox/alerts").then((r) => r.data);
 export const getTemplates = (number, refresh = false) =>
   api.get("/inbox/templates", { params: { number, refresh: refresh || undefined } }).then((r) => r.data);
 export const sendTemplate = (data) => api.post("/inbox/send-template", data).then((r) => r.data);

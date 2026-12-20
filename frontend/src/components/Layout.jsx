@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
 import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode, Star, AddressBook } from "@phosphor-icons/react";
+import ChatAlerts from "./ChatAlerts";
 import BrandMark, { useBrandLogo } from "./BrandMark";
 import { cn } from "../lib/utils";
 import { useSession } from "../lib/session";
@@ -219,6 +220,8 @@ export default function Layout() {
           </div>
         </div>
       )}
+
+      {allowed(me, "/chats") && <ChatAlerts />}
 
       <main className="lg:pl-64">
         <div className={cn(

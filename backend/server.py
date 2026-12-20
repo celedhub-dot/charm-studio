@@ -8201,6 +8201,31 @@ async def inbox_unread(number: str = "", archived: bool = False, important: bool
             "important_unread": int(extra["important"])}
 
 
+@api.get("/inbox/alerts")
+async def inbox_alerts():
+    """Owner (20 Dec 2026): the side popup. One alert per chat with an unread customer message from the last 24 hours
+    that is on an Important chat or speaks of a bulk order; muted chats give none. Reading the chat ends it."""
+    rows = await db().fetch(
+        """SELECT m.id, c.number_label, c.customer_phone, c.name, m.kind, m.body, m.created_at,
+                  c.important_at IS NOT NULL AS important
+           FROM wa_contacts c CROSS JOIN LATERAL (
+               SELECT id, kind, body, created_at FROM wa_messages
+               WHERE number_label = c.number_label AND customer_phone = c.customer_phone AND direction = 'in'
+               ORDER BY created_at DESC LIMIT LEAST(c.unread, 50)) m
+           WHERE c.unread > 0 AND NOT c.muted AND c.last_inbound_at > now() - interval '24 hours'
+             AND m.created_at > now() - interval '24 hours'
+           ORDER BY m.created_at DESC""")
+    found: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for r in rows:  # newest first: a bulk message is shown ahead of a later "ok" in the same chat
+        bulk = bool(BULK_WORDS_RE.search(r["body"] or ""))
+        key = (r["number_label"], r["customer_phone"])
+        if not (bulk or r["important"]) or (key in found and (found[key]["bulk"] or not bulk)):
+            continue
+        found[key] = {"id": r["id"], "number_label": key[0], "customer_phone": key[1], "name": r["name"], "bulk": bulk,
+                      "important": r["important"], "text": (r["body"] or f"[{r['kind']}]")[:200], "at": r["created_at"].isoformat()}
+    return sorted(found.values(), key=lambda a: a["at"], reverse=True)
+
+
 @api.get("/inbox/history-labels")
 async def inbox_history_labels():
     """Names of chats that aren't connected to a WhatsApp number (imported history), for the number filters."""

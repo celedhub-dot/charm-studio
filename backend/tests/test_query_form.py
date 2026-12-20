@@ -274,6 +274,35 @@ try:
         r = c.post(f"/api/inbox/staff-inquiries/{FLIP}/919000002017/payment", headers=H, json={"confirm": True})
         check(r.status_code == 409, "no payment waiting: refused")
 
+        print("Side popup: unread messages on Important chats and about bulk orders")
+        def say(phone, text):
+            c.portal.call(server.record_message, FLIP, phone, "in", "text", text, None, "received", "customer")
+        def popup(phone):
+            return next((a for a in c.get("/api/inbox/alerts", headers=H).json() if a["customer_phone"] == phone), None)
+        def mark(phone, **kw):
+            r = c.patch(f"/api/inbox/conversations/{FLIP}/{phone}", headers=H, json=kw)
+            check(r.status_code == 200, f"chat updated {kw}", r.text)
+        say("919000002021", "Hello")
+        check(popup("919000002021") is None, "an ordinary message gives no popup")
+        say("919000002021", "We need 100 pcs in bulk")
+        first = popup("919000002021")
+        say("919000002021", "ok")
+        check(first and first["bulk"] and "100 pcs" in first["text"] and popup("919000002021")["id"] == first["id"],
+              "a bulk message gives one popup, kept after a later ok", first)
+        mark("919000002021", muted=True)
+        check(popup("919000002021") is None, "a muted chat gives none")
+        mark("919000002021", muted=False, unread=False)
+        check(popup("919000002021") is None, "reading the chat ends it")
+        say("919000002021", "thanks")
+        check(popup("919000002021") is None, "a bulk message already read doesn't come back")
+        say("919000002022", "Hello")
+        mark("919000002022", important=True)
+        one = popup("919000002022")
+        say("919000002022", "Any update")
+        two = popup("919000002022")
+        check(one and one["important"] and not one["bulk"] and two["text"] == "Any update" and two["id"] != one["id"],
+              "an Important chat: each new message is a new popup", (one, two))
+
         print("A query with bulk words sits under Bulk")
         check([server.inquiry_topic("human_request", m) for m in (
             "We are interested in your customized product in bulk quantities", "wholesale rate?", "100 pcs chahiye",
