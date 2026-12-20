@@ -157,7 +157,7 @@ try:
         c.portal.call(server.prompt_for_details, CFG, "919000000556", fields, 1)
         p = sent[-1]["interactive"]
         data = p["action"]["parameters"]["flow_action_payload"]["data"]
-        check(p["type"] == "flow" and data["order_id"] == "357900001111222277" and data["a_name"] == "Asha" and data["b_name"] == "Ravi",
+        check(p["type"] == "flow" and data["order_id"] == "357900001111222277" and data["a_name"] == "Asha" and "Ravi" in (data.get("b_name"), data.get("a_s2_name")),
               "after the Order ID: the form, with what they typed filled in", data)
         n = len(sent)
         c.portal.call(server.prompt_for_details, CFG, "919000000556", dict(fields, _form_sent=""), 1)
@@ -190,6 +190,35 @@ try:
         check(len(flows) == 1 and flows[0]["interactive"]["action"]["parameters"]["flow_cta"] == "Edit details"
               and "Ravi" in flows[0]["interactive"]["body"]["text"],
               "an edit made in the form: the update, with the Edit details button again", [x.get("interactive", x.get("text")) for x in sent[n:]])
+
+        print("A form for 2 or more sets (owner, 20 Dec 2026)")
+        orders = lambda oid: [dict(r) for r in c.portal.call(server.db().fetch,  # noqa: E731
+                              "SELECT product_name, charm, quantity, notes, extra_charms FROM orders WHERE order_id=$1 ORDER BY created_at, notes", oid)]
+        form = lambda oid, *lines: "\n".join(["Order form", *lines[:1], f"Order ID: {oid}", *lines[1:]])  # noqa: E731
+        def last_flow(n):
+            f = [x for x in sent[n:] if x["type"] == "interactive" and x["interactive"]["type"] == "flow"]
+            return f[-1]["interactive"] if f else {"body": {"text": ""}, "action": {"parameters": {"flow_action_payload": {"data": {}}}}}
+        oid, n = "357900001111222255", len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000000571", form(oid, "Quantity: 3", "Wallet - Name: Asha, Charm: 12",
+                      "Set 2: Wallet - Name: Ravi, Charm: 5", "Set 3: Wallet - Name: same as Set 1, Charm: same as Set 1"))
+        got, f = orders(oid), last_flow(n)
+        check(len(got) == 1 and got[0]["product_name"] == "Asha | Ravi | Asha" and [x.split(" ")[0] for x in got[0]["charm"].split(" | ")] == ["12", "5", "12"]
+              and got[0]["quantity"] == "3" and not got[0]["extra_charms"], "3 sets of one item: saved set by set, nothing extra", got)
+        data = f["action"]["parameters"]["flow_action_payload"]["data"]
+        check("Set 2: Ravi, charm 5" in f["body"]["text"], "the customer sees every set", f["body"]["text"])
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000000571", form(oid, "Quantity: 2", "Wallet - Name: Asha, Charm: 12",
+                      "Set 2: Wallet - Name: Meena, Charm: 99"))
+        got = orders(oid)
+        check(len(got) == 1 and got[0]["product_name"] == "Asha | Meena" and got[0]["quantity"] == "2" and "Check charm: Set 2 - 99" in got[0]["notes"],
+              "edited to 2 sets; a charm off the chart is noted, not saved", got)
+        check("1 to 55" in last_flow(n)["body"]["text"], "and the customer is asked for another charm", last_flow(n)["body"]["text"])
+        oid = "357900001111222266"
+        c.portal.call(server.handle_bot_message, CFG, "919000000572", form(oid, "Quantity: 2", "Wallet - Name: Asha, Charm: 12",
+                      "Pen - Name: Dev", "Set 2: Wallet - Name: Ravi, Charm: 5", "Set 2: Pen - Name: Om"))
+        got = {("Pen" if "pen" in r["notes"].lower() else "Wallet"): r for r in orders(oid)}
+        check(len(orders(oid)) == 2 and got["Wallet"]["product_name"] == "Asha | Ravi" and got["Pen"]["product_name"] == "Dev | Om"
+              and got["Wallet"]["charm"].startswith("12") and not got["Pen"]["charm"], "a combo: one row per item, each with its sets", orders(oid))
 
         print("Follow buttons once the order is saved (owner, 18 Dec 2026)")
         n = len(sent)

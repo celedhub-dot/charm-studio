@@ -94,6 +94,14 @@ def names_on(screen):
     return {c.get("name") for c in screen["layout"]["children"] if isinstance(c, dict)}
 
 
+def shown(expr, data):
+    """Whether a box shows: "${data.show_x}" or a formula "${`${data.show_x} && (${data.qty} == '2')`}"."""
+    if not expr.startswith("${`"):
+        return data[expr[7:-1]]
+    py = re.sub(r"\$\{data\.(\w+)\}", lambda m: repr(data[m.group(1)]), expr[3:-2]).replace("&&", "and").replace("||", "or")
+    return eval(py)
+
+
 for s in flow["screens"]:
     walk(s["layout"], s)
 check(not problems, "every action, payload and box is valid", problems[:5])
@@ -104,7 +112,9 @@ check(set(screens) - set(targets) == {"ORDER"}, "every screen can be reached fro
 pick = [c for c in screens["ITEM_ONE_OF_ONE"]["layout"]["children"] if c["type"] == "Dropdown"][0]["data-source"]
 check([i["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 15,
       "the item dropdown follows the sheet's 15 categories (Heart Box added)")
-check([i["main-content"]["title"] for i in screens["MODE"]["layout"]["children"][0]["list-items"]]
+mode = screens["MODE"]["layout"]["children"]
+check(mode[1]["name"] == "qty" and [x["id"] for x in mode[1]["data-source"]] == [str(n) for n in range(1, 11)], "quantity 1 to 10 right under the choice")
+check([i["title"] for i in mode[0]["data-source"]]
       == ["Single item", "Combo of 2", "Combo of 3 or 4"]
       and screens["ITEM_TWO_OF_TWO"].get("terminal") and not screens["ITEM_THREE_OF_FOUR"].get("terminal"),
       "single or a combo of 2 to 4; the last item sends the details")
@@ -116,15 +126,15 @@ check(got == "Order form\nCombo of 3 items\nOrder ID: 123\nPen - Name: Asha\nBel
       "'No 4th item' is left out of the answer", got)
 
 
-def boxes(title):
+def boxes(title, qty="1"):
     """The boxes the item screen shows once a category is picked in the dropdown."""
     item = next(i for i in pick if i["title"] == title)
     act = item["on-select-action"]
     check(act["name"] == "update_data", f"{title}: picking it updates the boxes on the same screen")
-    pay = act["payload"]
+    pay = {**act["payload"], "qty": qty}
     out = []
     for c in screens["ITEM_ONE_OF_ONE"]["layout"]["children"]:
-        if c.get("type") in ("TextInput", "RadioButtonsGroup") and pay[c["visible"][7:-1]]:
+        if c.get("type") in ("TextInput", "RadioButtonsGroup") and shown(c["visible"], pay):
             out.append(pay["name_label"] if c["label"] == "${data.name_label}" else c["label"])
     return out
 
@@ -133,6 +143,12 @@ check(boxes("Wallet") == ["Name", "Charm number", "Extra name", "Extra charm"], 
 check(boxes("Pen") == ["Name"] and boxes("Leather keychain") == ["Name", "Charm number"],
       "pen: one name; leather keychain: one name and charm, no extras", (boxes("Pen"), boxes("Leather keychain")))
 check(boxes("Metal keychain") == ["Front side name", "Back side name"], "metal keychain: front and back", boxes("Metal keychain"))
+check(boxes("Wallet", "3") == ["Name", "Charm number", "Set 2: Name", "Set 2: Charm number", "Set 3: Name", "Set 3: Charm number"],
+      "wallet, quantity 3: a name and charm for each set, no paid extras", boxes("Wallet", "3"))
+check(boxes("Pen", "2") == ["Name", "Set 2: Name"] and boxes("Belt", "5") == [], "quantity boxes follow the item", boxes("Pen", "2"))
+name_boxes = [c for s in flow["screens"] for c in s["layout"]["children"] if c["type"] == "TextInput" and c["name"] != "order_id" and "charm" not in c["name"]]
+check(name_boxes and all(c["max-chars"] == "16" for c in name_boxes), "every name box takes 16 letters at most")
+check(max(len(s["layout"]["children"]) for s in flow["screens"]) <= 50, "Meta's limit: 50 components a screen")
 check(boxes("Belt") == [], "belt: nothing to fill", boxes("Belt"))
 check(boxes("Passport cover") == ["Name", "2nd name", "3rd name", "Charm number", "2nd charm", "3rd charm", "Caption passport cover?"],
       "passport cover: room for 3 names and charms, with the Caption question", boxes("Passport cover"))
@@ -208,6 +224,42 @@ msg = {"type": "interactive", "interactive": {"type": "nfm_reply", "nfm_reply": 
     {"order_id": "123456789012", "a_item": "Pen", "a_name": "Dev", "flow_token": "order-form"})}}}
 check(server.message_content(msg) == ("text", "Order form\nOrder ID: 123456789012\nPen - Name: Dev"),
       "the webhook reads the form's answer as text", server.message_content(msg))
+
+print("Quantity: a name and charm for each set")
+ans = {"order_id": "123456789012", "mode": "combo", "qty": "3", "a_item": "Wallet", "a_name": "Asha", "a_charm": "12", "a_colour": "Black",
+       "a_s2_name": "Ravi", "a_s2_charm": "5", "a_s9_name": "Never", "b_item": "Belt", "c_item": "Metal keychain", "c_name": "Dev, A", "c_back": "98",
+       "c_s3_name": "Om", "d_item": F.NO_ITEM}
+got = F.reply_text(json.dumps(ans), CATS)
+check("Quantity: 3" in got and "Set 2: Wallet - Name: Ravi, Charm: 5" in got and "Set 3: Wallet - Name: same as Set 1" in got
+      and "Set 3: Metal keychain - Name: Om" in got and "Never" not in got, "a line for each set", got)
+check(not re.search("Set 2|same as", F.first_set(got)) and "Wallet - Name: Asha" in F.first_set(got), "the AI reads the first set only", F.first_set(got))
+check(F.parse_sets(F.reply_text(json.dumps({**ans, "qty": "1"}), CATS)) == [], "one set: read as before")
+rows = {r["item"]: r for r in server.form_set_rows(got, [])}
+check(rows["wallet"]["product_name"] == "Asha | Ravi | Asha" and rows["wallet"]["charm"].count("|") == 2
+      and rows["wallet"]["charm"].split(" | ")[1].startswith("5 (") and rows["wallet"]["colour"] == "Black", "wallet: names and charms set by set", rows)
+check(rows["metal keychain"]["product_name"] == "Front: Dev, A, Back: 98 | Front: Dev, A, Back: 98 | Om" and not rows["metal keychain"]["charm"],
+      "metal keychain: front and back kept, no charm", rows)
+long = "A Very Long Saved Name"
+r = server.form_set_rows("Order form\nQuantity: 2\nOrder ID: 1\nPen - Name: -\nSet 2: Pen - Name: Ravi", [row(product_name=f"{long} | Dev")])
+check(r[0]["product_name"] == f"{long} | Ravi", "a longer name saved before is kept when its box is left blank", r)
+r = server.form_set_rows("Order form\nQuantity: 2\nOrder ID: 1\nWallet - Name: Asha, Charm: 12\nSet 2: Wallet - Name: Ravi, Charm: 99", [])
+check(r[0]["charm"].endswith("| -") and r[0]["check"] == "Check charm: Set 2 - 99", "a charm that isn't on the chart is never saved", r)
+p = F.prefill("1", "Wallet: Asha | Pen: Dev | Wallet: Ravi | Pen: Om", "12 (Love) | - | 5 | -")
+check((p["qty"], p["a_name"], p["a_s2_name"], p["b_name"], p["b_s2_name"], p["a_s2_charm"], p["b_charm"]) == ("2", "Asha", "Ravi", "Dev", "Om", "5", ""),
+      "Edit details opens with every set filled in", p)
+p = F.prefill("1", "Asha | Ravi | Dev", "12, 5, 6")
+check((p["qty"], p["a_name"], p["a_s3_name"], p["a_s3_charm"]) == ("3", "Asha", "Dev", "6"), "one product, 3 names: 3 sets", p)
+wal = [row(product_name="Asha | Ravi | Asha", charm="12 (Love) | 5 (Infinite love) | 6 (Black moustache)", quantity="3", notes="Item: Wallet"),
+       row(product_name="Dev | Om | Dev", quantity="3", notes="Item: Pen")]
+lines = server.product_stamp(wal, "[set: wallet, pen] Combo", 3, None)[1]
+w = [x for x in lines if "Charm - " in x]
+check([x.split("Charm - ")[1].split(" ")[0] for x in w] == ["12", "5", "6"], "label for 3 sets: each set has its own charm, also with the same name", lines)
+lines = server.product_stamp(wal, "[set: wallet, pen] Combo", 1, None)[1]
+check(any("Asha, Ravi, Asha (extra)" in x for x in lines), "label for 1 set: the form's other sets are extra (Master Prompt)", lines)
+check(E.piece_names(row(product_name="Front: Dev, Back: 98 | Om")) == ["Front: Dev, Back: 98", "Om"]
+      and E.piece_names(row(product_name="Front: Dev | Back: 98")) == ["Front: Dev | Back: 98"], "front and back in a list of sets")
+txt = [x for _, ln in E.txt_blocks_for_page(wal, "[set: wallet, pen] Combo", 3, "") for x in ln if x]
+check(txt == ["Asha", "Ravi", "Asha", "Dev", "Om", "Dev"], ".txt: one name for each set of each item", txt)
 
 print("Item rules from the sheet")
 check(cat.items_in("MK Keychain") == ["leather keychain"] and cat.items_in("Alpha keychain") == ["leather keychain"]

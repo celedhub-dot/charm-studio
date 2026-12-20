@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { FloppyDisk, ArrowCounterClockwise, ChatCircleText } from "@phosphor-icons/react";
+import { FloppyDisk, ArrowCounterClockwise, ChatCircleText, CheckCircle, Prohibit, CaretRight } from "@phosphor-icons/react";
 import { saveSettings, errorMessage } from "../../lib/api";
 import { useSession } from "../../lib/session";
-import { Input, Label, Textarea, Spinner } from "../../components/ui/primitives";
+import { Label, Textarea, Spinner } from "../../components/ui/primitives";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/overlays";
+import { cn } from "../../lib/utils";
 import { Button } from "../../components/ui/button";
 import SettingsCard from "./SettingsCard";
 import LearningCard from "./LearningCard";
@@ -18,12 +20,6 @@ const BOT_FIELDS = [
   { key: "ask_order_id", label: "1. Order ID question", help: "Sent when a customer first messages you with something other than a greeting, or types start / restart." },
   { key: "ask_product_name", label: "2. Name to print", help: "" },
   { key: "ask_charm", label: "3. Charm choice", help: "" },
-  {
-    key: "charms_out",
-    label: "Charms out of stock",
-    help: "Charm numbers with commas between them, e.g. 9, 20. The bot tells customers they aren't available and asks for another one. Leave it empty when every charm is in stock.",
-    rows: 1,
-  },
   { key: "ask_notes", label: "4. Notes", help: "Customers can reply none, no, skip or - to leave notes empty." },
   { key: "thank_you", label: "5. Thank-you message", help: "Sent once all four answers are in.", rows: 6 },
   {
@@ -37,6 +33,91 @@ const PLACEHOLDERS = ["{shop_name}", "{order_id}", "{name}", "{charm}", "{colour
 
 function fill(text, values) {
   return Object.entries(values).reduce((t, [k, v]) => t.split(`{${k}}`).join(v), text || "");
+}
+
+const SHOP_NAMES = ["CELED HUB", "Meestuff"];
+const numbers = (text) => (text || "").match(/\d+/g)?.map(Number) || [];
+
+/** The button at the top of the page: tick the charms that are out of stock on the chart. */
+function CharmsOut() {
+  const { settings, setSettings } = useSession();
+  const chart = settings?.charm_chart || [];
+  const saved = numbers(settings?.bot?.charms_out);
+  const [open, setOpen] = useState(false);
+  const [out, setOut] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const toggle = (n) => setOut((list) => (list.includes(n) ? list.filter((x) => x !== n) : [...list, n]));
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      setSettings(await saveSettings("bot", { ...settings.bot, charms_out: out.join(", ") }));
+      toast.success(out.length ? `${out.length} charm${out.length === 1 ? "" : "s"} marked out of stock` : "Every charm is in stock");
+      setOpen(false);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          setOut(saved);
+          setOpen(true);
+        }}
+        className="flex w-full items-center gap-4 rounded-2xl bg-terracotta px-5 py-4 text-left text-white shadow-card transition hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta"
+        data-testid="charms-out-open"
+      >
+        <Prohibit size={30} weight="duotone" className="shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block font-heading text-lg font-bold">Charms out of stock</span>
+          <span className="block text-sm" data-testid="charms-out-now">
+            {saved.length ? `Now: ${saved.map((n) => `${n} (${chart.find((c) => c.id === n)?.name || "?"})`).join(", ")}` : "Every charm is in stock"}
+          </span>
+        </span>
+        <CaretRight size={22} weight="bold" className="shrink-0" />
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>Charms out of stock</DialogTitle>
+            <DialogDescription>Tap each charm that is not available. The bot won't take it and asks the customer for another number.</DialogDescription>
+          </DialogHeader>
+          <div className="grid max-h-[55vh] grid-cols-2 gap-2 overflow-y-auto p-1 sm:grid-cols-4">
+            {chart.map(({ id, name }) => {
+              const off = out.includes(id);
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={off}
+                  onClick={() => toggle(id)}
+                  className={cn(
+                    "flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition",
+                    off ? "border-danger bg-red-50 font-semibold text-danger" : "border-line bg-white text-ink hover:border-forest/40"
+                  )}
+                  data-testid={`charm-out-${id}`}
+                >
+                  <span className="w-6 shrink-0 font-mono">{id}</span>
+                  <span className={cn("min-w-0 break-words", off && "line-through")}>{name}</span>
+                </button>
+              );
+            })}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOut([])} disabled={!out.length || saving}>All in stock</Button>
+            <Button type="button" onClick={save} disabled={saving} data-testid="charms-out-save">
+              {saving ? <Spinner /> : <FloppyDisk size={16} />} Save ({out.length} out of stock)
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
 }
 
 function ShopCard() {
@@ -71,8 +152,26 @@ function ShopCard() {
         }
       >
         <div className="max-w-md space-y-1.5">
-          <Label htmlFor="shop-name">Shop name</Label>
-          <Input id="shop-name" data-testid="shop-name-input" placeholder="e.g. Priya Charms" maxLength={60} value={shopName} onChange={(e) => setShopName(e.target.value)} />
+          <Label id="shop-name-label">Shop name</Label>
+          <div role="radiogroup" aria-labelledby="shop-name-label" className="grid grid-cols-2 gap-3">
+            {SHOP_NAMES.map((name) => (
+              <button
+                key={name}
+                type="button"
+                role="radio"
+                aria-checked={shopName === name}
+                onClick={() => setShopName(name)}
+                className={cn(
+                  "flex items-center justify-between gap-2 rounded-xl border-2 px-4 py-3 text-left font-semibold transition",
+                  shopName === name ? "border-forest bg-forest-50 text-forest" : "border-line bg-white text-ink hover:border-forest/40"
+                )}
+                data-testid={`shop-name-${name}`}
+              >
+                {name} {shopName === name && <CheckCircle size={20} weight="fill" />}
+              </button>
+            ))}
+          </div>
+          {shopName && !SHOP_NAMES.includes(shopName) && <p className="text-xs text-muted">Saved now: {shopName}. Pick one of the two and save.</p>}
         </div>
       </SettingsCard>
     </form>
@@ -84,7 +183,14 @@ function BotCard() {
   const defaults = settings?.defaults?.bot || {};
   const [form, setForm] = useState(settings?.bot || {});
   const [saving, setSaving] = useState(false);
-  useEffect(() => setForm(settings?.bot || {}), [settings?.bot]);
+  // saving the charms above refreshes the settings: wording being typed here is kept
+  const loaded = useRef(settings?.bot || {});
+  useEffect(() => {
+    const next = settings?.bot || {};
+    const before = loaded.current;
+    loaded.current = next;
+    setForm((f) => Object.fromEntries(Object.keys(next).map((k) => [k, (f[k] ?? "") !== (before[k] ?? "") ? f[k] : next[k]])));
+  }, [settings?.bot]);
 
   const dirty = BOT_FIELDS.some(({ key }) => (form[key] || "") !== (settings?.bot?.[key] || ""));
   const preview = useMemo(
@@ -104,7 +210,7 @@ function BotCard() {
 
   const save = async (e) => {
     e.preventDefault();
-    const empty = BOT_FIELDS.find(({ key }) => !["knowledge", "charms_out", "greeting"].includes(key) && !(form[key] || "").trim());
+    const empty = BOT_FIELDS.find(({ key }) => !["knowledge", "greeting"].includes(key) && !(form[key] || "").trim());
     if (empty) return toast.error(`"${empty.label}" can't be empty`);
     setSaving(true);
     try {
@@ -179,6 +285,7 @@ function BotCard() {
 export default function ShopBotTab() {
   return (
     <div className="grid gap-6">
+      <CharmsOut />
       <ShopCard />
       <BotCard />
       <LearningCard />

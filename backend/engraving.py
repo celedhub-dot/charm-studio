@@ -206,8 +206,13 @@ _WHOSE_RX = re.compile(r"^\s*(?:men|man|women|woman|male|female|boy|girl|gents?|
                        r"(?:book|diary|piece|item|set|wallet|purse|passport(?: cover)?|pen)\s*\d*)\s*:\s*", re.I)
 
 
+def one_two_sided(name: str) -> bool:
+    """One piece's two sides ("Front: A | Back: B"), not a list holding such pieces ("Front: A, Back: B | Ravi")."""
+    return bool(front_back(name)) and not any(front_back(x) for x in (name or "").split("|") if "|" in name)
+
+
 def piece_names(order: Dict[str, Any]) -> List[str]:
-    if front_back(order.get("product_name") or ""):
+    if one_two_sided(order.get("product_name") or ""):
         return [order["product_name"].strip()]  # "Front: A | Back: B": one piece
     return [x.strip() for x in re.split(r"[|\n]", order.get("product_name") or "") if x.strip()]
 
@@ -352,7 +357,7 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
                 if len(split) > 1 and n == len(split):  # "Mehtab / Ayesha" on 2 passport covers: one name each
                     names = split
             pair, asked = bool(_PAIR_RX.search(title or "")), n
-            if not combo and len(names) > 1 and cat.has_set(title):
+            if not combo and len(names) > 1 and len(in_title) == 1:
                 # Rule (Master Prompt): the SKU and the label's quantity decide how many names are used, not the number
                 # the customer gave: 10 names on a label for 1 diary is 1 name and 9 extra
                 takes = label_takes(title, qty)
@@ -372,6 +377,9 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
                     out += [(item, o, x, n // len(mine)) for x in mine]  # "Wallet: Asha | Wallet: Ravi" for a set with 2 wallets
                 elif len(mine) == 2 and item in TWO_SIDED and n == 1:
                     out.append((item, o, PieceName(mine[0], back=mine[1]), n))  # Rule: a metal keychain's back side is free
+                elif n == 1 and not given_for and len(own) == 1 and len(pool) > 1:
+                    # this item's own row with a name for each of several sets, on a label for one: the rest are extra
+                    out.append((item, o, extra_piece(item, o, pool[0], pool[1:]), n))
                 elif len(mine) > 1:
                     out.append((item, o, extra_piece(item, o, mine[0], mine[1:]), n))  # Rule: more names than the item takes are extra
                 else:

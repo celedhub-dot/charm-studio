@@ -222,6 +222,23 @@ try:
         check(c.post("/api/pdf/engraving-txt", headers=H(tok), files={"file": ("x.pdf", none.tobytes(), "application/pdf")}).status_code == 400,
               "a PDF without order IDs is refused")
 
+        print("New SKUs on labels (owner, 20 Dec 2026)")
+        src = pymupdf.open()
+        for _ in range(2):
+            src.new_page(width=595, height=842).insert_text((50, 80), "Order ID: 357911112222333344\n1 Brand-New-Sku-7 | Customised thing", fontsize=10)
+        files = {"file": ("labels.pdf", src.tobytes(), "application/pdf")}
+        an = c.post("/api/pdf/analyze", headers=H(tok), files=files).json()
+        check(an["new_skus"] == [{"sku": "Brand-New-Sku-7", "marketplace": "flipkart", "title": "Customised thing", "pages": [1, 2]}],
+              "the upload lists them for the popup", an.get("new_skus"))
+        out = pymupdf.open(stream=c.post("/api/pdf/annotate", headers=H(tok), files=files, data={"engraving_list": "false"}).content, filetype="pdf")
+        check("NEW SKUS FOUND" in out[0].get_text() and "Brand-New-Sku-7" in out[0].get_text().split("NEW SKUS FOUND")[1], "the label says so", out[0].get_text())
+        c.portal.call(server.db().execute, "INSERT INTO catalogue_products (shop, marketplace, product_id, sku, title, items, items_fixed, products_fixed, active, updated_at) "
+                      "VALUES ('S','flipkart','p7','Brand-New-Sku-7','Wallet','wallet','wallet','MK Wallet',true,now())")
+        c.portal.call(server.load_catalogue)
+        check(c.post("/api/pdf/analyze", headers=H(tok), files=files).json()["new_skus"] == [], "once added, no popup")
+        out = pymupdf.open(stream=c.post("/api/pdf/annotate", headers=H(tok), files=files).content, filetype="pdf")
+        check(not any("NEW SKUS FOUND" in p.get_text() for p in out), "and no note on the label")
+
     print(f"\nALL {passed} CHECKS PASSED")
 finally:
     asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))

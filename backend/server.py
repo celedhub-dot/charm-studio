@@ -2149,7 +2149,7 @@ def name_parts(value: str) -> List[str]:
     """The separate names saved in one order ("A | B | C", one per line, or with commas). A combo's
     "Wallet: A | Keychain: B" stays whole: those are items, not pieces of a bulk order."""
     value = (value or "").strip()
-    if engraving.front_back(value):
+    if engraving.one_two_sided(value):
         return [value]  # the two sides of one piece
     for sep in (r"\|", r"\n", ","):
         parts = [p.strip() for p in re.split(sep, value) if p.strip()]
@@ -2336,6 +2336,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
     doc = open_pdf(data)
     orders = await load_all_orders()
     pages, read = [], []
+    new_skus: Dict[Tuple[str, str], Dict[str, Any]] = {}  # SKUs not in Products yet, with the labels they are on
     summary = {"total_pages": doc.page_count, "matched": 0, "not_found": 0, "no_id": 0, "needs_review": 0}
     try:
         for i, page in enumerate(doc):
@@ -2355,7 +2356,10 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
                 except Exception as exc:
                     raise HTTPException(502, f"AI could not read label page {i + 1}. Try again or use standard matching.") from exc
                 detected = detect_ids(answer)
-            title, n = engraving.label_product(text, CATALOGUE)
+            hit, title, n = engraving.label_listing(text, CATALOGUE)
+            fresh = new_label_sku(text, hit, title)
+            if fresh:
+                new_skus.setdefault((fresh["marketplace"], fresh["sku"]), {**fresh, "pages": []})["pages"].append(i + 1)
             read.append((detected, n, title))
             label_date = detect_label_date(text)
             pix = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5))
@@ -2383,7 +2387,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
             match_order_id=matches[0]["order_id"] if matches and shown else "",
         )
     await label_chats(pages)
-    return {"filename": file.filename, "summary": summary, "pages": pages}
+    return {"filename": file.filename, "summary": summary, "pages": pages, "new_skus": list(new_skus.values())}
 
 
 def caption_lines(order: Dict[str, Any]) -> List[str]:
@@ -2480,6 +2484,22 @@ def add_alerts(stamp: tuple, alerts: List[str]) -> tuple:
     lines[at:at] = red
     lines += [a for a in alerts if a.startswith("QUERY:")]
     return (head, lines, colour)
+
+
+NEW_SKU_NOTE = "NEW SKUS FOUND"
+
+
+def new_label_sku(text: str, hit: Optional[Dict[str, Any]], title: str) -> Optional[Dict[str, str]]:
+    """The label's SKU when it isn't in Products yet (or what it holds isn't known), else None."""
+    if hit and cat.items_in(cat.product_text(hit)):
+        return None
+    sku, market, desc = engraving.label_sku(text)
+    return {"sku": sku, "marketplace": market, "title": desc or title} if sku else None
+
+
+def add_new_sku(stamp: Optional[tuple], found: Optional[Dict[str, str]]) -> Optional[tuple]:
+    """Owner (20 Dec 2026): a label whose SKU isn't in Products says NEW SKUS FOUND in red."""
+    return add_alerts(stamp, [f"{NEW_SKU_NOTE}: {truncate(found['sku'], 40)}"]) if stamp and found else stamp
 
 
 LABEL_FONT_SIZE = 8.0  # every label box uses this size
@@ -2587,9 +2607,15 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     for item, _, _, n in pieces:
         totals[item] = totals.get(item, 0) + n
     done: Dict[str, int] = {}
+    in_row: Dict[tuple, int] = {}  # which of the row's names this piece is
     for item, o, name, n in pieces:
         per_set = max(1, totals[item] // max(1, qty))  # pieces of this product in one set
         charm = _piece_value(o, name, "charm")
+        place = in_row.get((id(o), item), 0)
+        in_row[(id(o), item)] = place + 1
+        row_names, row_charms = engraving.piece_names(o), [x.strip() for x in (o.get("charm") or "").split("|")]
+        if len(row_names) == len(row_charms) > 1 and place < len(row_names) and row_names[place] == str(name) and ":" not in (o.get("charm") or ""):
+            charm = row_charms[place]  # two sets with the same name keep their own charms
         if charm and re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", charm):  # "Wallet: 5 | Keychain: 3": this item's own charm
             charm = per_item(charm, [item], False).get(item, "")
         if not one_line(name):
@@ -2783,6 +2809,10 @@ async def pdf_preview(
             share = share if re.fullmatch(r"\d{1,3},\d{1,3},\d{1,3}", share) else ""
             order = label_order(order, detect_ids(text), num("piece"), num("pieces"), qty, share)
             stamp = (None if d.get("check") else product_stamp([order], title, qty, hit)) or order_stamp(order, bool(d.get("check")))
+        if stamp:
+            text = single[0].get_text()
+            hit, title, _ = engraving.label_listing(text, CATALOGUE)
+            stamp = add_new_sku(stamp, new_label_sku(text, hit, title))
         out = fitz.open(stream=build_label_pdf(single, [stamp], position, font_size), filetype="pdf")
         pg = out[0]
         area = fitz.Rect()
@@ -2923,16 +2953,17 @@ async def pdf_annotate(
     seen_customers: List[Dict[str, Any]] = []  # each label's customer, for the customer database
     try:
         labels = []  # (text, order IDs, product, quantity) of each label
+        label_new = []  # each label's SKU when it isn't in Products yet
         listings = []  # the catalogue listing of each label's SKU (None if unknown)
         for page in doc:
             text = page.get_text()
             hit, title, qty = engraving.label_listing(text, CATALOGUE)
             labels.append((text, detect_ids(text), title, qty))
             listings.append(hit)
-            if not hit or not cat.items_in(cat.product_text(hit)):
-                sku, market, desc = engraving.label_sku(text)
-                if sku:
-                    new_skus[(market, sku)] = desc or title
+            fresh = new_label_sku(text, hit, title)
+            label_new.append(fresh)
+            if fresh:
+                new_skus[(fresh["marketplace"], fresh["sku"])] = fresh["title"]
             seen_customers.append(label_customer(text, title, qty, hit))
             await breathe()
         warnings = await record_label_customers(seen_customers, file.filename or "labels.pdf")
@@ -3003,6 +3034,7 @@ async def pdf_annotate(
                 else:
                     detail = f"ID: {truncate(detected[0], 34)}" if detected else "No order ID detected"
                     stamps.append(("ORDER NOT FOUND", [detail, "Check the order in Custom Label", ""], RED))
+        stamps = [add_new_sku(s, label_new[i]) for i, s in enumerate(stamps)]
         # Rule: a suspicious customer's label says so in red bold, with the reason (Customer database)
         for i, warn in enumerate(warnings):
             if warn and i < len(stamps):
@@ -5653,6 +5685,91 @@ def shop_menu(history: List[Dict[str, Any]]) -> List[str]:
     return []
 
 
+def set_charm(value: str) -> Tuple[str, str]:
+    """(the charm to save for one set, what is wrong with it): "12" -> ("12 (Love)", ""); off the chart or out of stock -> ("-", "99")."""
+    out = []
+    for part in split_charms(value):
+        if part in ("0", "-") or part.lower() in ("no", "none", "no charm"):
+            continue
+        got = resolve_charm_text(part)
+        one = got[0] if got and not got[1] else part
+        if off_chart(one) or out_in(one):
+            return "-", value
+        out.append(one)
+    return ", ".join(out) or "-", ""
+
+
+def form_set_rows(text: str, saved: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Owner (20 Dec 2026): a form filled for 2 or more sets, as order rows: one per item, its names and charms "Set 1 |
+    Set 2 | ..." in order (a blank box is Set 1's; a longer name saved before is kept). The label still takes only what
+    its SKU and quantity need. [] for one set."""
+    rows: List[Dict[str, Any]] = []
+    for item in order_form.parse_sets(text):
+        kind = (cat.items_in(item["title"]) or [""])[0]
+        mine = [r for r in saved if not engraving.items_of(r) or any(engraving.same_item(kind, i) for i in engraving.items_of(r))]
+        old = engraving.piece_names(mine[0]) if mine else []
+        given = item["names"]
+        blank = lambda n: n in ("", order_form.SAME)  # noqa: E731
+        names = [old[i] if blank(n) and i < len(old) and len(old[i]) > order_form.NAME_CHARS else n for i, n in enumerate(given)]
+        names = [names[0] if n == order_form.SAME else n for n in names]
+        charm_list = [item["charms"][0] if c == order_form.SAME else c for c in item["charms"]]
+        done = [set_charm(c) for c in charm_list]
+        wrong = [f"Set {i} - {bad}" for i, (_, bad) in enumerate(done, 1) if bad]
+        rows.append({
+            "item": kind, "title": item["title"], "colour": "" if "|" in item["colour"] else item["colour"],
+            # a set without a name is left out with its charm: the label leaves it blank and the bot asks
+            "product_name": " | ".join(capitalize_engraving_name(n.replace("|", "/")) for n in names if n),
+            "charm": " | ".join(c for n, (c, _) in zip(names, done) if n or not any(names)) if any(c != "-" for c, _ in done) else "",
+            "sets": [(capitalize_engraving_name(n.replace("|", "/")), c) for n, (c, _) in zip(names, done)],
+            "check": f"Check charm: {', '.join(wrong)}" if wrong else ""})
+    return rows
+
+
+async def save_form_sets(channel: str, customer: str, order_id: str, text: str) -> Optional[Dict[str, str]]:
+    """Save a form's sets on the order (one row per item when there are several). Returns what to show the customer:
+    {"product_name", "charm", "quantity", "check"}; None when the form is for one set."""
+    qty = order_form.quantity(text)
+    saved = [row_dict(r) for r in await db().fetch(
+        f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 ORDER BY created_at, id",
+        channel, customer, order_id)]
+    rows = form_set_rows(text, saved) if saved else []
+    if not rows:
+        return None
+    left, first = list(saved), saved[0]
+    for row in rows:
+        same = [r for r in left if any(engraving.same_item(row["item"], i) for i in engraving.items_of(r))] if row["item"] else []
+        target = (same or [r for r in left if not engraving.items_of(r)] or (left if len(rows) == 1 else []) or [None])[0]
+        base = target or first
+        # a check from an earlier form is replaced; a combo's rows say which item they are
+        notes = [x for x in (p.strip() for p in (base["notes"] or "").split(";")) if x and not x.startswith("Check charm:")]
+        if len(rows) > 1 and row["item"]:
+            notes = [f"Item: {item_label(row['item'])}"] + [x for x in notes if not x.startswith("Item:")]
+        notes_text = "; ".join(notes + ([row["check"]] if row["check"] else []))
+        if target:
+            left.remove(target)
+            await db().execute(
+                "UPDATE orders SET product_name=CASE WHEN $2 <> '' THEN $2 ELSE product_name END, charm=$3, quantity=$4, notes=$5, "
+                "colour=CASE WHEN $6 <> '' THEN $6 ELSE colour END WHERE id=$1",
+                target["id"], row["product_name"], row["charm"], str(qty), notes_text, row["colour"])
+        else:
+            await insert_order({"order_id": order_id, "product_name": row["product_name"], "charm": row["charm"], "colour": row["colour"],
+                                "quantity": str(qty), "notes": notes_text, "source": "whatsapp", "channel": channel, "customer_phone": customer})
+    one = len(rows) == 1
+    tag = lambda r, v: v if one else f"{r['title']}: {v}"  # noqa: E731
+    cells = lambda k: " | ".join(tag(r, r["sets"][n][k] or "-") for n in range(qty) for r in rows)  # noqa: E731  set by set
+    return {"product_name": cells(0), "charm": cells(1) if any(r["charm"] for r in rows) else "",
+            "quantity": str(qty), "check": "; ".join(f"{r['title']}: {r['check']}" for r in rows if r["check"])}
+
+
+def sets_text(shown: Dict[str, str]) -> str:
+    """The saved sets for the customer: "Set 1: Wallet: Asha, charm 12 (Love)", one line per item of each set."""
+    names, charm_list, qty = shown["product_name"].split(" | "), shown["charm"].split(" | "), int(shown["quantity"])
+    per = max(1, len(names) // qty)
+    return "\n".join(f"Set {i // per + 1}: {n}" + (
+        f", charm {c.split(': ', 1)[-1]}" if len(charm_list) == len(names) and (c := charm_list[i]).split(": ", 1)[-1] != "-" else "")
+        for i, n in enumerate(names))
+
+
 async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
                       history: Optional[List[Dict[str, Any]]] = None, language: str = "", product: str = ""):
     """Return extracted details, reply action and customer-facing text in a single model turn."""
@@ -5667,7 +5784,7 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
     )
     convo = "\n".join(
         json.dumps({"speaker": "customer" if m["direction"] == "in" else m.get("source") or "shop",
-                    "at": str(m.get("created_at", "")), "message": m["body"][:1200]}, ensure_ascii=False) for m in (history or [])
+                    "at": str(m.get("created_at", "")), "message": order_form.first_set(m["body"])[:1200]}, ensure_ascii=False) for m in (history or [])
     ) or "(none)"
     prompt = (
         f"Today: {shop_today().isoformat()}\n"
@@ -5684,7 +5801,7 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
         + f"{catalogue_context}"
         f"Details collected so far: {json.dumps(known, ensure_ascii=False) if known else 'nothing'}\n"
         f"{product}\n"
-        f"NEW customer message(s) to read (may also appear at the end of history):\n{text}"
+        f"NEW customer message(s) to read (may also appear at the end of history):\n{order_form.first_set(text)}"
     )
     try:
         raw = await claude_text(BOT_TURN_SYSTEM, prompt, max_tokens=3000, effort="medium")
@@ -6578,6 +6695,9 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     ids = [i for i in ids if not bad_od_id(i)]  # a correct ID typed in the same messages wins
     if bad_ids and not ids and not fields.get("order_id"):
         fields["_bad_id"] = "yes"
+    if order_form.quantity(cleaned):  # a form for 2 or more sets: its sets are kept until the order is saved
+        fields["_sets"] = cleaned if order_form.quantity(cleaned) > 1 else ""
+        cleaned = order_form.first_set(cleaned)
     # the customer's own words: a screenshot note gives the order ID and product only, never the name or charm
     said = "\n".join(ln for ln in cleaned.splitlines() if not ln.startswith(SCREENSHOT_NOTE) and ln.strip() != "[photo]").strip()
     # Rule: an Order ID your staff typed in this chat counts (they read it from the customer's screenshot)
@@ -6741,6 +6861,9 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             late = fields
         updated = await fill_late_details(biz, customer, late, corrections=(understood or labelled) if ids else ())
         if updated:
+            shown = await save_form_sets(biz, customer, updated["order_id"], fields.get("_sets") or "")
+            if shown:
+                out_note = "\n\n".join(filter(None, (sets_text(shown), shown["check"], out_note)))
             if conv:
                 await db().execute("DELETE FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2",
                                    biz, customer)
@@ -6862,8 +6985,11 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         await db().execute(
             "DELETE FROM wa_conversations WHERE business_number_id = $1 AND customer_phone = $2", biz, customer
         )
+        shown = await save_form_sets(biz, customer, order["order_id"], fields.get("_sets") or "")
+        if shown:  # Owner (20 Dec 2026): a form for 2 or more sets: each set's own name and charm
+            order = {**order, **{k: shown[k] for k in ("product_name", "charm", "quantity")}}
         template = bot_text("thank_you")
-        if fields.get("_no_charm") and not order.get("charm"):
+        if shown or fields.get("_no_charm") and not order.get("charm"):
             template = re.sub(r"\n[^\n]*\{charm\}[^\n]*", "", template)  # no "Charm: -" line: it makes customers ask
         extra = []
         for field, title in (("colour", "Colour"), ("quantity", "Quantity")):
@@ -6875,13 +7001,15 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             {
                 "shop_name": (SETTINGS.get("shop") or {}).get("shop_name", ""),
                 "order_id": order["order_id"],
-                "name": order["product_name"] or "-",
+                "name": "\n" + sets_text(shown) if shown else order["product_name"] or "-",
                 "charm": charms_by_name(order["product_name"], order["charm"]) or "-",
                 "notes": order["notes"] or "-",
                 "colour": order.get("colour") or "-",
                 "quantity": order.get("quantity") or "-",
             },
         )
+        if shown and shown["check"]:
+            summary += "\n" + shown["check"] + ". " + await localize_reply(OFF_CHART_REPLY, language)
         if order.get("caption"):
             summary += "\nCaption: " + order["caption"].replace("\n", " / ")
         if fields.get("_extra_pens") and order.get("id"):
@@ -7064,6 +7192,18 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
     """A message after the order is saved: update it, answer, or stay quiet. Never restart or ask for the ID."""
     said = "\n".join(ln for ln in text.splitlines() if not ln.startswith(SCREENSHOT_NOTE) and ln.strip() != "[photo]").strip()
     current = {k: str(order[k] or "") for k in _FIELD_TITLES}
+    shown = await save_form_sets(order["channel"], customer, order["order_id"], said)
+    if shown:  # Owner (20 Dec 2026): the form again, for 2 or more sets: every set is saved as the form says
+        head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
+        check = shown["check"] and shown["check"] + ". " + await localize_reply(OFF_CHART_REPLY, language)
+        msg = "\n".join(filter(None, (head, sets_text(shown), check)))
+        if len(msg) > 1000 or not await send_order_form(cfg, customer, msg, order["order_id"], shown["product_name"], shown["charm"], edit=True):
+            await send_wa(cfg, customer, msg)
+        return
+    if order_form.quantity(said) == 1 and current["quantity"].strip() not in ("", "0", "1", "01"):
+        await db().execute("UPDATE orders SET quantity='' WHERE channel=$1 AND customer_phone=$2 AND order_id=$3",
+                           order["channel"], customer, order["order_id"])  # back to one set: the label's quantity counts
+        current["quantity"] = ""
     understood: Dict[str, str] = {}
     action, answer = "", ""
     product = await chat_product(order["channel"], customer)
@@ -9604,13 +9744,18 @@ async def publish_order_form():
 async def get_settings():
     if employee_permissions.get() is not None:
         return {key: SETTINGS.get(key, {}) for key in ("shop", "labels", "label_order")}
-    return {**SETTINGS, "defaults": DEFAULT_SETTINGS}
+    return all_settings()
+
+
+def all_settings() -> Dict[str, Any]:
+    """The owner's settings, with the charm chart's numbers and names for the out-of-stock picker."""
+    return {**SETTINGS, "defaults": DEFAULT_SETTINGS, "charm_chart": [{"id": n, "name": c[0]} for n, c in sorted(charms.CHARMS.items())]}
 
 
 async def _save_section(section: str, value: Dict[str, Any]):
     await save_setting(section, value)
     await load_settings()
-    return {**SETTINGS, "defaults": DEFAULT_SETTINGS}
+    return all_settings()
 
 
 @api.put("/settings/shop")

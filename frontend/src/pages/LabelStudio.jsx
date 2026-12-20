@@ -37,6 +37,7 @@ import { Card, CardContent, Badge, Input, Label, Switch, Spinner } from "../comp
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, SimpleSelect, Tabs, TabsList, TabsTrigger, TabsContent, ConfirmDialog } from "../components/ui/overlays";
 import { Button } from "../components/ui/button";
 import { cn } from "../lib/utils";
+import ProductListingDialog from "../components/ProductListingDialog";
 import { useSession } from "../lib/session";
 
 export const POSITIONS = [
@@ -385,6 +386,10 @@ export default function LabelStudio() {
   const [overrides, setOverrides] = useState({}); // page -> order
   const [activePage, setActivePage] = useState(null);
   const [orders, setOrders] = useState([]);
+  const [newSkus, setNewSkus] = useState([]); // SKUs on these labels that aren't in Products yet
+  const [skusOpen, setSkusOpen] = useState(false);
+  const [addSku, setAddSku] = useState(null);
+  const canAddSkus = me?.role !== "employee" || me.permissions.includes("create");
   const inputRef = useRef(null);
   const filledRef = useRef(null);
 
@@ -399,6 +404,8 @@ export default function LabelStudio() {
       const canViewOrders = me?.role !== "employee" || me.permissions.includes("orders");
       const [res, all] = await Promise.all([analyzePdf(f, model, effort), canViewOrders ? getOrders() : []]);
       setAnalysis(res);
+      setNewSkus(res.new_skus || []);
+      setSkusOpen((res.new_skus || []).length > 0);
       setOrders(all);
       toast.success(`Analysed ${res.summary.total_pages} pages`);
     } catch (e) {
@@ -508,6 +515,8 @@ export default function LabelStudio() {
     setFile(null);
     setAnalysis(null);
     setOverrides({});
+    setNewSkus([]);
+    setSkusOpen(false);
   };
 
   return (
@@ -584,6 +593,14 @@ export default function LabelStudio() {
 
       {analysis && (
         <div className="page-enter grid gap-6">
+          {newSkus.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-red-50 px-4 py-3 text-sm" data-testid="new-skus-banner">
+              <span className="font-semibold text-danger">
+                {newSkus.length} new SKU{newSkus.length === 1 ? "" : "s"} found: {newSkus.length === 1 ? "its labels" : "their labels"} will say NEW SKUS FOUND.
+              </span>
+              <Button size="sm" variant="outline" onClick={() => setSkusOpen(true)} data-testid="new-skus-show">See new SKUs</Button>
+            </div>
+          )}
           <Card>
             <CardContent className="grid gap-5 p-5 lg:grid-cols-[1fr_auto] lg:items-end">
               <div className="grid gap-4 sm:grid-cols-3">
@@ -737,6 +754,46 @@ export default function LabelStudio() {
           )}
         </div>
       )}
+
+      <Dialog open={skusOpen && newSkus.length > 0} onOpenChange={setSkusOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>New SKUs found</DialogTitle>
+            <DialogDescription>
+              {canAddSkus
+                ? "These SKUs aren't in Products yet. Add what each one holds before you download, so its labels print the right names."
+                : "These SKUs aren't in Products yet. Ask someone with access to Products & SKUs to add them before you download."}
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-[60vh] divide-y divide-line overflow-y-auto" data-testid="new-skus-popup">
+            {newSkus.map((s) => (
+              <li key={`${s.marketplace}-${s.sku}`} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0 text-sm">
+                  <div className="break-words font-semibold">{s.sku}</div>
+                  <div className="break-words text-xs text-muted">{s.title}</div>
+                  <div className="text-xs text-muted">
+                    {s.marketplace === "flipkart" ? "Flipkart" : "Meesho"} · label {s.pages.slice(0, 8).join(", ")}{s.pages.length > 8 ? ` and ${s.pages.length - 8} more` : ""}
+                  </div>
+                </div>
+                {canAddSkus && (
+                  <Button size="sm" onClick={() => setAddSku(s)} data-testid={`label-sku-add-${s.sku}`}>
+                    <Plus size={14} /> Add
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </DialogContent>
+      </Dialog>
+      <ProductListingDialog
+        open={!!addSku}
+        onOpenChange={(v) => !v && setAddSku(null)}
+        initial={addSku && { sku: addSku.sku, marketplace: addSku.marketplace, title: addSku.title }}
+        onSaved={() => {
+          const done = addSku;
+          if (done) setNewSkus((list) => list.filter((x) => x.sku !== done.sku || x.marketplace !== done.marketplace));
+        }}
+      />
 
       {previewPage && (
         <Dialog open onOpenChange={(v) => !v && setPreviewPage(null)}>
