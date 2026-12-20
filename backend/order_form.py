@@ -206,6 +206,17 @@ def _item_screen(n: int, of: int, categories: List[Dict[str, Any]], chart: str =
     return screen
 
 
+def _next_screens(node: Any) -> List[str]:
+    """Every screen a layout leads to. Meta works the routes out by itself, but misses a Footer inside an If."""
+    if isinstance(node, list):
+        return list(dict.fromkeys(x for v in node for x in _next_screens(v)))
+    if not isinstance(node, dict):
+        return []
+    if node.get("name") == "navigate":
+        return [node["next"]["name"]]
+    return _next_screens(list(node.values()))
+
+
 def flow_json(categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, Any]:
     """chart: the charm chart picture (base64 JPEG), shown above the charm boxes."""
     # few routes out of this screen (Meta's limit): a set of 3 uses the 4-item screens with "No 4th item"
@@ -240,7 +251,7 @@ def flow_json(categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, An
     ]
     for of in (1, 2, 4):
         screens += [_item_screen(n, of, categories, chart) for n in range(2 if of == 4 else 1, of + 1)]
-    return {"version": FLOW_VERSION, "screens": screens}
+    return {"version": FLOW_VERSION, "routing_model": {s["id"]: _next_screens(s["layout"]) for s in screens}, "screens": screens}
 
 
 def flow_text(categories: List[Dict[str, Any]], chart: str = "") -> str:

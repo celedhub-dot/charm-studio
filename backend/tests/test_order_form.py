@@ -187,6 +187,8 @@ for sc in flow["screens"]:
             for v in node:
                 nexts(v)
     nexts(sc)
+check({k: set(v) for k, v in flow["routing_model"].items()} == out_of and flow["routing_model"]["MODE"] == ["ITEM_ONE_OF_ONE", "ITEM_ONE_OF_TWO"],
+      "Meta: every route is listed, also those of a button in an If", flow["routing_model"])
 def routes(sid, seen=()):
     return 1 if not out_of[sid] else sum(routes(n, seen + (sid,)) for n in out_of[sid] if n not in seen)
 check(max(len(v) for v in out_of.values()) <= 4 and routes("ORDER") <= 4,
