@@ -95,10 +95,10 @@ def names_on(screen):
 
 
 def shown(expr, data):
-    """Whether a box shows: "${data.show_x}" or a formula "${`${data.show_x} && (${data.qty} == '2')`}"."""
-    if not expr.startswith("${`"):
+    """Whether a box shows: "${data.show_x}" or a formula "`${data.show_x} && (${data.qty} == '2')`"."""
+    if expr.startswith("${data."):
         return data[expr[7:-1]]
-    py = re.sub(r"\$\{data\.(\w+)\}", lambda m: repr(data[m.group(1)]), expr[3:-2]).replace("&&", "and").replace("||", "or")
+    py = re.sub(r"\$\{data\.(\w+)\}", lambda m: repr(data[m.group(1)]), expr[1:-1]).replace("&&", "and").replace("||", "or")
     return eval(py)
 
 
@@ -147,8 +147,30 @@ check(boxes("Wallet", "3") == ["Name", "Charm number", "Set 2: Name", "Set 2: Ch
       "wallet, quantity 3: a name and charm for each set, no paid extras", boxes("Wallet", "3"))
 check(boxes("Pen", "2") == ["Name", "Set 2: Name"] and boxes("Belt", "5") == [], "quantity boxes follow the item", boxes("Pen", "2"))
 name_boxes = [c for s in flow["screens"] for c in s["layout"]["children"] if c["type"] == "TextInput" and c["name"] != "order_id" and "charm" not in c["name"]]
-check(name_boxes and all(c["max-chars"] == "16" for c in name_boxes), "every name box takes 16 letters at most")
+check(name_boxes and all(c["max-chars"] == 16 for c in name_boxes), "every name box takes 16 letters at most")
 check(max(len(s["layout"]["children"]) for s in flow["screens"]) <= 50, "Meta's limit: 50 components a screen")
+def ifs(node, depth=0):
+    """(depth of each If, whether it holds a Footer)"""
+    if isinstance(node, dict):
+        here = depth + (node.get("type") == "If")
+        got = [(here, any(x.get("type") == "Footer" for x in node["then"] + node["else"]))] if node.get("type") == "If" else []
+        return got + [x for v in node.values() for x in ifs(v, here)]
+    return [x for v in node for x in ifs(v, depth)] if isinstance(node, list) else []
+check(ifs(flow) and all(d == 1 for d, _ in ifs(flow)), "Meta: a button never sits in an If inside another If", ifs(flow))
+seen = [c["visible"] for s in flow["screens"] for c in s["layout"]["children"] if "visible" in c]
+check(all(re.fullmatch(r"\$\{data\.\w+\}|`.*`", v) for v in seen), "Meta: a show/hide rule is ${data.x} or a formula in backticks")
+for choice, path in (("single", ["ITEM_ONE_OF_ONE"]), ("combo2", ["ITEM_ONE_OF_TWO", "ITEM_TWO_OF_TWO"]),
+                     ("combo4", ["ITEM_ONE_OF_TWO", "ITEM_TWO_OF_FOUR", "ITEM_THREE_OF_FOUR", "ITEM_FOUR_OF_FOUR"])):
+    at, went = "MODE", []
+    while not screens[at].get("terminal"):
+        foot = screens[at]["layout"]["children"][-1]
+        if foot["type"] == "If":
+            foot = foot["then" if foot["condition"].endswith(f"== '{choice}'") else "else"][0]
+        at = foot["on-click-action"]["next"]["name"]
+        went.append(at)
+    check(went == path, f"{choice}: its item screens in order", went)
+check("Combo of 2 items" in F.reply_text(json.dumps({"order_id": "123", "mode": "combo2", "a_item": "Pen", "a_name": "Asha",
+      "b_item": "Pen", "b_name": "Ravi"}), CATS), "the combo choice is in the answer")
 check(boxes("Belt") == [], "belt: nothing to fill", boxes("Belt"))
 check(boxes("Passport cover") == ["Name", "2nd name", "3rd name", "Charm number", "2nd charm", "3rd charm", "Caption passport cover?"],
       "passport cover: room for 3 names and charms, with the Caption question", boxes("Passport cover"))

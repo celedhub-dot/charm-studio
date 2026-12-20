@@ -117,17 +117,17 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = F
         out["visible"] = vis(b)
         out["init-value"] = "${data." + k(b) + "}"  # what the customer already typed in the chat, to check or change
         if "name" in b or b == "back":
-            out["max-chars"] = str(NAME_CHARS)
+            out["max-chars"] = NAME_CHARS  # Meta wants a number here
         return out
 
     def only_one(b: str, label: str, helper: str) -> Dict[str, Any]:
         """The paid extras: only for one set (with 2 or more, every set has its own boxes)."""
-        return {**box(b, label, helper), "visible": "${`${data.show_" + b + "} && (${data.qty} == '1')`}"}
+        return {**box(b, label, helper), "visible": "`${data.show_" + b + "} && (${data.qty} == '1')`"}
 
     def set_box(n: int, b: str, label: str) -> Dict[str, Any]:
         out = box(f"s{n}_{b}", f"Set {n}: {label}", f"Blank: {SAME}")
         wanted = " || ".join("(${data.qty} == '" + str(q) + "')" for q in range(n, MAX_SETS + 1))
-        out["visible"] = "${`${data.show_" + b + "} && (" + wanted + ")`}"
+        out["visible"] = "`${data.show_" + b + "} && (" + wanted + ")`"
         return out
 
     options = []
@@ -170,29 +170,38 @@ def item_screen_id(n: int, of: int) -> str:
     return f"ITEM_{WORDS[n - 1]}_OF_{WORDS[of - 1]}"
 
 
+def _if(condition: str, then: Dict[str, Any], other: Dict[str, Any]) -> Dict[str, Any]:
+    """Meta: a Footer may sit in an If, but never in an If inside another one."""
+    return {"type": "If", "condition": condition, "then": [then], "else": [other]}
+
+
 def _item_screen(n: int, of: int, categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, Any]:
     slot = SLOTS[n - 1]
     fields = _item_fields(slot, categories, optional=(n == 4), chart=chart)
     own = {f["name"]: "${form." + f["name"] + "}" for f in fields if "name" in f}
-    if n == of:
+    last = n == of
+    if last:
         # Owner (20 Dec 2026): an optional photo with the details. Meta: one photo box a screen, and photos can't be
         # carried to another screen, so it sits on the last one.
         fields = [*fields, {"type": "PhotoPicker", "name": "photos", "label": "Photo (optional)",
                             "description": "Logo, design or anything to show us", "photo-source": "camera_gallery",
                             "min-uploaded-photos": 0, "max-uploaded-photos": MAX_PHOTOS}]
         action = {"name": "complete", "payload": {**_payload(own), "photos": "${form.photos}"}}
-        label = "Send details"
+        footer = {"type": "Footer", "label": "Send details", "on-click-action": action}
     else:
-        action = {"name": "navigate", "next": {"type": "screen", "name": item_screen_id(n + 1, of)},
-                  "payload": {**_payload(own), **HIDDEN}}
-        label = "Next item"
+        def to(total: int) -> Dict[str, Any]:
+            return {"type": "Footer", "label": "Next item", "on-click-action": {
+                "name": "navigate", "next": {"type": "screen", "name": item_screen_id(n + 1, total)},
+                "payload": {**_payload(own), **HIDDEN}}}
+        # a combo's first item is one screen for 2, 3 or 4 items; the choice made before picks the next one
+        footer = _if("${data.mode} == 'combo2'", to(2), to(4)) if of == 2 else to(of)
     screen = {
         "id": item_screen_id(n, of),
-        "title": "Your item" if of == 1 else f"Item {n} of {of}",
+        "title": "Your item" if of == 1 else f"Item {n}",
         "data": {**_data_decl(ALL_KEYS + TEXTS), **_bool_decl(SHOW), **_list_decl(LISTS)},
-        "layout": {"type": "SingleColumnLayout", "children": [*fields, {"type": "Footer", "label": label, "on-click-action": action}]},
+        "layout": {"type": "SingleColumnLayout", "children": [*fields, footer]},
     }
-    if n == of:
+    if last:
         screen["terminal"] = True
     return screen
 
@@ -206,10 +215,7 @@ def flow_json(categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, An
     def go(of: int) -> Dict[str, Any]:
         return {"type": "Footer", "label": "Continue", "on-click-action": {
             "name": "navigate", "next": {"type": "screen", "name": item_screen_id(1, of)},
-            "payload": {**_payload({"mode": "single" if of == 1 else "combo", "qty": "${form.qty}"}), **HIDDEN}}}
-
-    def when(cid: str, then: Dict[str, Any], other: Dict[str, Any]) -> Dict[str, Any]:
-        return {"type": "If", "condition": "${form.mode_pick} == '" + cid + "'", "then": [then], "else": [other]}
+            "payload": {**_payload({"mode": "${form.mode_pick}", "qty": "${form.qty}"}), **HIDDEN}}}
 
     screens: List[Dict[str, Any]] = [
         {"id": "ORDER", "title": "Order details",
@@ -230,10 +236,10 @@ def flow_json(categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, An
              {"type": "Dropdown", "name": "qty", "label": "Quantity", "required": True, "init-value": "${data.qty}",
               "data-source": [{"id": str(n), "title": str(n)} for n in range(1, MAX_SETS + 1)]},
              {"type": "TextCaption", "text": f"How many pieces or sets you ordered. More than {MAX_SETS}? Please write to us in the chat."},
-             when("single", go(1), when("combo2", go(2), go(4)))]}},
+             _if("${form.mode_pick} == 'single'", go(1), go(2))]}},
     ]
     for of in (1, 2, 4):
-        screens += [_item_screen(n, of, categories, chart) for n in range(1, of + 1)]
+        screens += [_item_screen(n, of, categories, chart) for n in range(2 if of == 4 else 1, of + 1)]
     return {"version": FLOW_VERSION, "screens": screens}
 
 
@@ -353,7 +359,7 @@ def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
             bits = ([f"Name: {g(f's{n}_name') or SAME}"] if sig[0] else []) + ([f"Charm: {g(f's{n}_charm') or SAME}"] if sig[1] else [])
             if bits:
                 more[n].append(f"Set {n}: {title} - {', '.join(bits)}")
-    if get("mode") == "combo" and items > 1:
+    if get("mode").startswith("combo") and items > 1:
         lines.insert(1, f"Combo of {items} items")
     lines += [x for n in more for x in more[n]]
     if len(lines) > 1 and get("qty"):
