@@ -64,6 +64,14 @@ async def fake_post(cfg, path, body):
 
 
 server.wa_post = fake_post
+
+
+async def fake_guide(cfg, customer, caption, note=server.GUIDE_NOTE):
+    sent.append({"type": "image", "guide": "\n\n".join(filter(None, (note, caption)))})
+    return True
+
+
+server.send_order_guide = fake_guide
 SHOP = "Test Shop Meesho"
 CFG = {"logical_id": SHOP, "label": SHOP, "provider": "meta", "phone_id": "1", "token": "x", "active": True}
 
@@ -149,6 +157,11 @@ try:
               and server.FORM_MARK in c.portal.call(server.db().fetchval,
                   "SELECT body FROM wa_messages WHERE customer_phone='919000000555' ORDER BY created_at DESC LIMIT 1"),
               "Share Order ID: the form opens on the Order ID, and Chats shows the form went", p)
+        check(sent[-2].get("guide", "").startswith(server.ID_GUIDE_NOTE) and "screenshot" not in sent[-2]["guide"],
+              "Share Order ID: the Order ID example picture goes first, with no screenshot request", sent[-2])
+        n = len(sent)
+        c.portal.call(server.send_order_form, CFG, "919000000555", "Q", "357900001111222289")
+        check(len(sent) == n + 1 and sent[-1]["type"] == "interactive", "a form with the Order ID filled in gets no example picture", sent[n:])
         server.chat_rule_mode.set(True)
         check("screenshot" not in server.bot_text("ask_order_id").lower(), "the Order ID question asks no screenshot",
               server.bot_text("ask_order_id"))

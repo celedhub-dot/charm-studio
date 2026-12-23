@@ -47,7 +47,7 @@ Owner's decisions with this rule (18 Dec 2026):
 - Meta charges no fee for the form itself; it is a normal bot message (service message: 1,000 free a month per number, then Rs 0.115 each for India, as of Dec 2026).
 Owner's decisions to follow the BOT Rule only (18 Dec 2026, apply on numbers where the form is live):
 - Every new chat (no message for 12 hours) starts with the BOT Rule start message and its options, whatever the first message is. New customers: Share Order ID, Bulk order, Delivery time, Other queries. Customers who ordered before: Previous order, New order, Bulk order, Delivery time, Other queries.
-- The bot asks for the Order ID only: no screenshot request and no example picture. A screenshot the customer sends is still read.
+- The bot asks for the Order ID only: no screenshot request. With every Order ID ask (the question, or the form opening on the Order ID) it sends the example order page picture (Meesho picture for Meesho numbers, Flipkart picture for the others) captioned "Example picture (not your order): your Order ID is shown here" (owner, 23 Dec 2026). A screenshot the customer sends is still read.
 - The form goes after every Order ID (once per order), with the Order ID and any name and charm already typed filled in; the customer checks or changes them in the form. If all details were typed, they are saved first and the form follows to check them.
 - The charm chart picture is inside the form, above the charm boxes.
 - Previous order opens the form with the last order filled in while its label isn't made; after that the customer gets the Query form. New order and Share Order ID open the form on a blank Order ID.

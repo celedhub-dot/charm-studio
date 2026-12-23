@@ -4386,10 +4386,12 @@ async def bot_input(cfg: Dict[str, Any], label: str, customer: str, since: datet
 
 
 GUIDE_NOTE = "\U0001F4CC Example picture (not your order): send a screenshot of this page from your order."
+# Owner (23 Dec 2026): with every Order ID ask (BOT Rule: the Order ID only, never a screenshot request)
+ID_GUIDE_NOTE = "\U0001F4CC Example picture (not your order): your Order ID is shown here, in the app under My Orders."
 
 
-async def send_order_guide(cfg, customer, caption):
-    caption = f"{GUIDE_NOTE}\n\n{caption}"  # so customers don't take the sample product for their own order
+async def send_order_guide(cfg, customer, caption, note=GUIDE_NOTE):
+    caption = "\n\n".join(filter(None, (note, caption)))  # so customers don't take the sample product for their own order
     guide = ORDER_ID_GUIDE_MEESHO if chat_platform.get() == "Meesho" and ORDER_ID_GUIDE_MEESHO.is_file() else ORDER_ID_GUIDE
     if len(caption) > 1024 or not guide.is_file():
         return False
@@ -4571,8 +4573,9 @@ async def prompt_for_details(cfg, customer, fields, step, language="", answer=""
     # the Order ID example picture: only while the Order ID is missing, and at most once per customer
     shown_before = fields.get("_guide_sent") or await db().fetchval(
         "SELECT guide_sent_at IS NOT NULL FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", cfg["logical_id"], customer)
-    if not step_filled(fields, "order_id") and not shown_before and not chat_rule_mode.get() \
-            and await send_order_guide(cfg, customer, question):
+    # Owner (23 Dec 2026): under the BOT Rule the Order ID example goes with every Order ID ask
+    if not step_filled(fields, "order_id") and (chat_rule_mode.get() or not shown_before) \
+            and await send_order_guide(cfg, customer, question, ID_GUIDE_NOTE if chat_rule_mode.get() else GUIDE_NOTE):
         fields["_guide_sent"] = "yes"
         await db().execute(UPSERT_CONV_SQL, cfg["logical_id"], customer, step, fields)
         return
@@ -5093,6 +5096,8 @@ async def send_order_form(cfg: Dict[str, Any], to: str, question: str, order_id:
     flow_id = order_form_id(cfg)
     if not flow_id:
         return False
+    if not order_id and not edit:  # Owner (23 Dec 2026): the form opens on the Order ID: show where to find it
+        await send_order_guide(cfg, to, "", ID_GUIDE_NOTE)
     body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "interactive",
             "interactive": {"type": "flow", "body": {"text": question[:1000]},
                             "action": {"name": "flow", "parameters": {

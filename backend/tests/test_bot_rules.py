@@ -51,8 +51,8 @@ async def fake_send(cfg, to, text, source="bot"):
     await server.record_message(cfg["logical_id"], to, "out", "text", text, None, "sent", source)
 
 
-async def fake_guide(cfg, customer, caption):
-    caption = f"{server.GUIDE_NOTE}\n\n{caption}"
+async def fake_guide(cfg, customer, caption, note=None):
+    caption = "\n\n".join(filter(None, (note or server.GUIDE_NOTE, caption)))
     sent.append((customer, "[guide picture] " + caption))
     await server.record_message(cfg["logical_id"], customer, "out", "image", caption, None, "sent", "bot")
     await server.db().execute("UPDATE wa_contacts SET guide_sent_at = now() WHERE number_label=$1 AND customer_phone=$2",
