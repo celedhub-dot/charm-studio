@@ -3555,8 +3555,8 @@ def merge_extra_pens(saved: str, new: str) -> str:
     return " | ".join(out)[:300]
 
 
-EXTRA_CHARM_NOTE = ("Extra charms are ₹20 each. Please pay with the QR code we're sending and share the payment "
-                    "screenshot here; we'll add the extra charm after checking it.")
+EXTRA_CHARM_NOTE = ("Extra names and charms are ₹20 each. Please pay with the QR code we're sending and share the payment "
+                    "screenshot here; we'll add the extra after checking it.")
 
 
 S_CODE_RE = re.compile(r"\b[sS]\s*-\s*\d{6,}\b")
@@ -5239,10 +5239,8 @@ async def answer_menu(cfg: Dict[str, Any], customer: str, choice: Dict[str, str]
         # Rule: the form with the previous order filled in, to check or change it while its label isn't made
         order = await editable_order(biz, customer)
         if order:
-            row = await db().fetchrow("SELECT product_name, charm FROM orders WHERE channel=$1 AND customer_phone=$2 "
-                                      "AND order_id=$3 ORDER BY created_at DESC LIMIT 1", biz, customer, order["order_id"])
-            if await send_order_form(cfg, customer, reply or "Check your details", order["order_id"],
-                                     (row or {}).get("product_name") or "", (row or {}).get("charm") or ""):
+            name, charm = await form_saved(biz, customer, order["order_id"])
+            if await send_order_form(cfg, customer, reply or "Check your details", order["order_id"], name, charm):
                 return
         elif await db().fetchval("SELECT 1 FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' "
                                  "LIMIT 1", biz, customer):
@@ -5359,18 +5357,19 @@ def _count_extras(text: str) -> int:
 
 
 async def ask_extra_payment(cfg: Dict[str, Any], customer: str, order_id: str, language: str) -> bool:
-    """Owner (19 Dec 2026): extra charms the customer chose are asked for again on their own, with the amount, the
+    """Owner (19 Dec 2026): extra charms (and names, 23 Dec 2026) the customer chose are asked for again on their own, with the amount, the
     payment QR and "share the payment screenshot"; the query waits under Payment in Team Inquiry Chat."""
     biz = cfg["logical_id"]
-    rows = await db().fetch("SELECT extra_charms, extra_pens FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 "
+    rows = await db().fetch("SELECT extra_names, extra_charms, extra_pens FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 "
                             "AND NOT extra_paid", biz, customer, order_id)
     charms = "; ".join(r["extra_charms"] for r in rows if r["extra_charms"])
     pens = sum(len(pen_names(r["extra_pens"])) for r in rows if r["extra_pens"])
     n = _count_extras(charms)
-    if not n and not pens:
+    names = [x.strip() for r in rows for x in (r["extra_names"] or "").split("|") if x.strip()]
+    if not n and not pens and not names:
         return False
-    total = 20 * n + EXTRA_PEN_PRICE * pens
-    lines = ([f"Extra charm: {charms} (₹20 each)"] if n else []) + ([f"Extra pen: {pens} (₹{EXTRA_PEN_PRICE} each)"] if pens else [])
+    total = EXTRA_CHARM_PRICE * n + EXTRA_NAME_PRICE * len(names) + EXTRA_PEN_PRICE * pens
+    lines = ([f"Extra name: {', '.join(names)} (₹{EXTRA_NAME_PRICE} each)"] if names else []) + ([f"Extra charm: {charms} (₹20 each)"] if n else []) + ([f"Extra pen: {pens} (₹{EXTRA_PEN_PRICE} each)"] if pens else [])
     summary = "\n".join(lines) + f"\nTotal: ₹{total}"
     open_row = await db().fetchrow("SELECT inquiry_details FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2 "
                                    "AND inquiry_status IN ('open','in_progress') AND inquiry_topic='payment'", biz, customer)
@@ -5423,8 +5422,7 @@ async def answer_query_form(cfg: Dict[str, Any], customer: str, q: Dict[str, Any
     if topic == "change":
         editable = await editable_order(biz, customer)
         if editable:
-            row = await db().fetchrow("SELECT product_name, charm FROM orders WHERE channel=$1 AND customer_phone=$2 "
-                                      "AND order_id=$3 ORDER BY created_at DESC LIMIT 1", biz, customer, editable["order_id"])
+            name, charm = await form_saved(biz, customer, editable["order_id"])
             ask = "Please change the details in the form and send it."
             if option == "extra":
                 ask = "An extra name or charm is Rs 20 each. " + ask
@@ -5432,7 +5430,7 @@ async def answer_query_form(cfg: Dict[str, Any], customer: str, q: Dict[str, Any
             elif option == "names":
                 ask = "Please choose Combo in the form, fill a name for each item and send it."
             if await send_order_form(cfg, customer, await localize_reply(ask, language), editable["order_id"],
-                                     (row or {}).get("product_name") or "", (row or {}).get("charm") or "", edit=True):
+                                     name, charm, edit=True):
                 return
         elif order_id and await db().fetchval("SELECT 1 FROM orders WHERE channel=$1 AND customer_phone=$2 "
                                              "AND order_id NOT LIKE 'wa-%' LIMIT 1", biz, customer):
@@ -5730,10 +5728,96 @@ def form_set_rows(text: str, saved: List[Dict[str, Any]]) -> List[Dict[str, Any]
     return rows
 
 
-async def save_form_sets(channel: str, customer: str, order_id: str, text: str) -> Optional[Dict[str, str]]:
+def own_names(o: Dict[str, Any]) -> str:
+    """A row's names without the extra ones (Rs 20 each), e.g. to fill the form in again."""
+    parts = [x for x in re.split(r"\s*\|\s*", o.get("product_name") or "") if x.strip()]
+    for x in [e.strip() for e in (o.get("extra_names") or "").split("|") if e.strip()]:
+        if len(parts) > 1 and x in parts[1:]:
+            parts.pop(len(parts) - 1 - parts[::-1].index(x))
+    return " | ".join(parts)
+
+
+async def form_saved(channel: str, customer: str, order_id: str) -> Tuple[str, str]:
+    """The saved order's names and charms to fill the form in again: a combo's items each on their own."""
+    rows = [row_dict(r) for r in await db().fetch(
+        f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 ORDER BY created_at, id",
+        channel, customer, order_id)]
+    if not rows:
+        return "", ""
+    items = [(engraving.items_of(r) or [""])[0] for r in rows]
+    if len(rows) > 1 and all(items) and not any("|" in own_names(r) for r in rows):
+        return (" | ".join(f"{item_label(i)}: {own_names(r) or '-'}" for i, r in zip(items, rows)),
+                " | ".join(f"{item_label(i)}: {r['charm'] or '-'}" for i, r in zip(items, rows)))
+    return own_names(rows[-1]), rows[-1]["charm"] or ""
+
+
+async def save_form_items(channel: str, customer: str, order_id: str, text: str) -> Optional[Dict[str, Any]]:
+    """Owner (23 Dec 2026): a form for one set, saved as it was filled: each item of a combo gets its own name, charm and
+    colour, and an extra name or charm (Rs 20 each) waits on the order for the payment. None when the form is one item
+    without extras (the bot's normal reading saves it; only its colour is set here)."""
+    items = order_form.parse_items(text)
+    saved = [row_dict(r) for r in await db().fetch(
+        f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 ORDER BY created_at, id",
+        channel, customer, order_id)] if items else []
+    if not saved:
+        return None
+    combo = len(items) > 1
+    if not combo and not any(items[0][k] for k in ("xname", "xcharm")) and not any(r["extra_names"] for r in saved):
+        if items[0]["colour"] and len(saved) == 1:
+            await db().execute("UPDATE orders SET colour=$2 WHERE id=$1", saved[0]["id"], items[0]["colour"])
+        return None
+    left, done, extra = list(saved), [], False
+    for it in items:
+        kind = (cat.items_in(it["title"]) or [""])[0]
+        same = [r for r in left if any(engraving.same_item(kind, i) for i in engraving.items_of(r))] if kind else []
+        target = (same or [r for r in left if not engraving.items_of(r)] or ([] if combo else left) or [None])[0]
+        if not target and not (it["name"] or it["charm"] or it["colour"]):
+            continue
+        old = target or {}
+        name = capitalize_engraving_name(it["name"].replace("|", "/")) or own_names(old)
+        charm, bad = set_charm(it["charm"]) if it["charm"] else ("-", "")
+        charm, over = limit_charms("" if charm == "-" else charm, kind, it["caption"] == "yes")
+        if not charm and (bad or not combo):  # not possible (another was asked for) or one item left blank: what is saved stays
+            charm = old.get("charm") or ""
+        x_charm, x_bad = set_charm(it["xcharm"]) if it["xcharm"] else ("-", "")
+        x_charms = ", ".join(x for x in (over, "" if x_charm == "-" else x_charm) if x)
+        x_names = capitalize_engraving_name(it["xname"].replace("|", "/"))
+        # the form doesn't show extras given before: a blank box keeps them (paid ones are already on the order)
+        kept_names, kept_charms = old.get("extra_names") or "", old.get("extra_charms") or ""
+        new = bool(x_names and x_names != kept_names or x_charms and x_charms != kept_charms)
+        x_names, x_charms = x_names or kept_names, x_charms or kept_charms
+        extra = extra or bool(x_names or x_charms)
+        problems = [f"{label} {v}" for label, v in (("charm", "" if old.get("charm") else bad), ("extra charm", x_bad)) if v]
+        notes = [x for x in (p.strip() for p in (old.get("notes") or "").split(";")) if x and not x.startswith("Check charm:")]
+        if combo and kind:
+            notes = [f"Item: {item_label(kind)}"] + [x for x in notes if not x.startswith("Item:")]
+        if problems:
+            notes.append(f"Check charm: {', '.join(problems)}")
+        full = " | ".join(x for x in (name, x_names) if x)
+        if target:
+            left.remove(target)
+            await db().execute(
+                "UPDATE orders SET product_name=$2, charm=$3, notes=$4, colour=CASE WHEN $5 <> '' THEN $5 ELSE colour END, "
+                "extra_names=$6, extra_charms=$7, extra_paid=CASE WHEN $8 THEN false ELSE extra_paid END WHERE id=$1",
+                target["id"], full, charm, "; ".join(notes), it["colour"], x_names, x_charms, new)
+        else:
+            row = await insert_order({"order_id": order_id, "product_name": full, "charm": charm, "colour": it["colour"],
+                                      "notes": "; ".join(notes), "extra_charms": x_charms, "source": "whatsapp",
+                                      "channel": channel, "customer_phone": customer})
+            await db().execute("UPDATE orders SET extra_names=$2 WHERE id=$1", row["id"], x_names)
+        done.append((it["title"], name, charm, it["colour"] or old.get("colour") or "", problems))
+    tag = lambda k: " | ".join(f"{d[0]}: {d[k] or '-'}" if combo else d[k] for d in done)  # noqa: E731
+    return {"product_name": tag(1), "charm": tag(2) if any(d[2] for d in done) else "", "one": True, "extra": extra,
+            "colour": tag(3) if any(d[3] for d in done) else "", "quantity": "",
+            "check": "; ".join(f"Check {', '.join(d[4])}" for d in done if d[4])}
+
+
+async def save_form_sets(channel: str, customer: str, order_id: str, text: str) -> Optional[Dict[str, Any]]:
     """Save a form's sets on the order (one row per item when there are several). Returns what to show the customer:
-    {"product_name", "charm", "quantity", "check"}; None when the form is for one set."""
+    {"product_name", "charm", "quantity", "check"}; None when nothing more than the bot's own reading is needed."""
     qty = order_form.quantity(text)
+    if qty < 2:
+        return await save_form_items(channel, customer, order_id, text)
     saved = [row_dict(r) for r in await db().fetch(
         f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 ORDER BY created_at, id",
         channel, customer, order_id)]
@@ -5766,8 +5850,10 @@ async def save_form_sets(channel: str, customer: str, order_id: str, text: str) 
             "quantity": str(qty), "check": "; ".join(f"{r['title']}: {r['check']}" for r in rows if r["check"])}
 
 
-def sets_text(shown: Dict[str, str]) -> str:
+def sets_text(shown: Dict[str, Any]) -> str:
     """The saved sets for the customer: "Set 1: Wallet: Asha, charm 12 (Love)", one line per item of each set."""
+    if shown.get("one"):
+        return "\n".join(f"{t}: {shown[k]}" for k, t in (("product_name", "Name"), ("charm", "Charm"), ("colour", "Colour")) if shown.get(k))
     names, charm_list, qty = shown["product_name"].split(" | "), shown["charm"].split(" | "), int(shown["quantity"])
     per = max(1, len(names) // qty)
     return "\n".join(f"Set {i // per + 1}: {n}" + (
@@ -6701,7 +6787,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     if bad_ids and not ids and not fields.get("order_id"):
         fields["_bad_id"] = "yes"
     if order_form.quantity(cleaned):  # a form for 2 or more sets: its sets are kept until the order is saved
-        fields["_sets"] = cleaned if order_form.quantity(cleaned) > 1 else ""
+        fields["_sets"] = cleaned
         cleaned = order_form.first_set(cleaned)
     # the customer's own words: a screenshot note gives the order ID and product only, never the name or charm
     said = "\n".join(ln for ln in cleaned.splitlines() if not ln.startswith(SCREENSHOT_NOTE) and ln.strip() != "[photo]").strip()
@@ -6877,6 +6963,8 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             if fields.get("_extra_pens"):
                 out_note = "\n\n".join(filter(None, (out_note, await save_extra_pens(row_dict(updated), fields["_extra_pens"], language))))
             await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, confirmation, out_note))))
+            if shown and shown.get("extra"):
+                await ask_extra_payment(cfg, customer, updated["order_id"], language)
             return
 
     if fields.get("_charm_pick") and not fields.get("charm") and said:
@@ -6991,10 +7079,15 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             "DELETE FROM wa_conversations WHERE business_number_id = $1 AND customer_phone = $2", biz, customer
         )
         shown = await save_form_sets(biz, customer, order["order_id"], fields.get("_sets") or "")
+        one = shown if shown and shown.get("one") else None
         if shown:  # Owner (20 Dec 2026): a form for 2 or more sets: each set's own name and charm
             order = {**order, **{k: shown[k] for k in ("product_name", "charm", "quantity")}}
+        if one:  # Owner (23 Dec 2026): one set as the form was filled, each item with its own colour
+            order["colour"] = one["colour"] or order.get("colour") or ""
+            if one["extra"]:
+                waiting.append("form")
         template = bot_text("thank_you")
-        if shown or fields.get("_no_charm") and not order.get("charm"):
+        if shown and not one or fields.get("_no_charm") and not order.get("charm"):
             template = re.sub(r"\n[^\n]*\{charm\}[^\n]*", "", template)  # no "Charm: -" line: it makes customers ask
         extra = []
         for field, title in (("colour", "Colour"), ("quantity", "Quantity")):
@@ -7006,7 +7099,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             {
                 "shop_name": (SETTINGS.get("shop") or {}).get("shop_name", ""),
                 "order_id": order["order_id"],
-                "name": "\n" + sets_text(shown) if shown else order["product_name"] or "-",
+                "name": "\n" + sets_text(shown) if shown and not one else order["product_name"] or "-",
                 "charm": charms_by_name(order["product_name"], order["charm"]) or "-",
                 "notes": order["notes"] or "-",
                 "colour": order.get("colour") or "-",
@@ -7204,6 +7297,8 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         msg = "\n".join(filter(None, (head, sets_text(shown), check)))
         if len(msg) > 1000 or not await send_order_form(cfg, customer, msg, order["order_id"], shown["product_name"], shown["charm"], edit=True):
             await send_wa(cfg, customer, msg)
+        if shown.get("extra"):
+            await ask_extra_payment(cfg, customer, order["order_id"], language)
         return
     if order_form.quantity(said) == 1 and current["quantity"].strip() not in ("", "0", "1", "01"):
         await db().execute("UPDATE orders SET quantity='' WHERE channel=$1 AND customer_phone=$2 AND order_id=$3",

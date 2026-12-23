@@ -4,6 +4,7 @@ option only while the label isn't made). Made-up numbers and names.
     cd backend
     .venv/Scripts/python.exe tests/test_bot_setting.py
 """
+import json
 import asyncio
 import os
 import secrets
@@ -232,6 +233,57 @@ try:
         got = {("Pen" if "pen" in r["notes"].lower() else "Wallet"): r for r in orders(oid)}
         check(len(orders(oid)) == 2 and got["Wallet"]["product_name"] == "Asha | Ravi" and got["Pen"]["product_name"] == "Dev | Om"
               and got["Wallet"]["charm"].startswith("12") and not got["Pen"]["charm"], "a combo: one row per item, each with its sets", orders(oid))
+
+        print("Extras, colours and combos exactly as the form was filled (owner, 23 Dec 2026)")
+        real_qr, qrs = server.send_gift_qr, []
+
+        async def fake_qr(cfg, customer, caption):
+            qrs.append((customer, caption))
+            return True
+        server.send_gift_qr = fake_qr
+        full = lambda oid: [server.row_dict(r) for r in c.portal.call(server.db().fetch,  # noqa: E731
+                            f"SELECT {server.ORDER_SELECT} FROM orders WHERE order_id=$1 ORDER BY created_at, notes", oid)]
+        fill = lambda phone, oid, **a: c.portal.call(server.handle_bot_message, CFG, phone, server.order_form.reply_text(  # noqa: E731
+            json.dumps({"order_id": oid, "qty": "1", "mode": "single", **a}), server.BOT_RULE["categories"]))
+        box = lambda oid, title: " / ".join(str(x) for x in server.product_stamp(full(oid), title, 1, None)[1])  # noqa: E731
+        oid, who = "357900001111222277", "919000000581"
+        n = len(sent)
+        fill(who, oid, a_item="Wallet", a_name="Asha", a_charm="12", a_xname="Ravi", a_xcharm="5", a_colour="Black")
+        got = full(oid)
+        check(len(got) == 1 and got[0]["product_name"] == "Asha | Ravi" and got[0]["extra_names"] == "Ravi" and got[0]["charm"].startswith("12")
+              and got[0]["extra_charms"].startswith("5") and got[0]["colour"] == "Black", "extra name and charm wait on the order", got)
+        check(len(qrs) == 1 and qrs[0][0] == who and "\u20b940" in qrs[0][1] and "Ravi" in qrs[0][1] and "payment screenshot" in qrs[0][1],
+              "the QR goes once: Rs 40 for both, asking for the payment screenshot", qrs)
+        data = last_flow(n)["action"]["parameters"]["flow_action_payload"]["data"]
+        check(data["qty"] == "1" and data["a_name"] == "Asha", "Edit details still says 1 set (the extra is not a second set)", data)
+        b = box(oid, "Wallet for men")
+        check("Name - Asha, Ravi (extra)" in b and "(extra)" in b.split("Charm - ")[1] and "Colour - Black" in b, "label: extras marked, colour shown", b)
+        fill(who, oid, a_item="Wallet", a_name="Asha", a_charm="12", a_colour="Brown")
+        got = full(oid)
+        check(got[0]["extra_names"] == "Ravi" and got[0]["product_name"] == "Asha | Ravi" and got[0]["colour"] == "Brown" and len(qrs) == 1,
+              "the form again without extras: they stay, no second QR", (got, qrs))
+        r = c.post(f"/api/inbox/staff-inquiries/{SHOP}/{who}/payment", headers=H, json={"confirm": True})
+        b = box(oid, "Wallet for men")
+        check(r.status_code == 200 and "Ravi (paid for extra)" in b and "(extra)" not in b, "Payment received: paid on the label", (r.text, b))
+        oid, who = "357900001111222278", "919000000584"
+        fill(who, oid, a_item="Wallet", a_name="Asha", a_charm="12", a_xname="Ravi")
+        c.post(f"/api/inbox/staff-inquiries/{SHOP}/{who}/payment", headers=H, json={"confirm": False})
+        check(len(qrs) == 2 and "\u20b920" in qrs[1][1] and full(oid)[0]["product_name"] == "Asha", "Not paid: the extra name is dropped", full(oid))
+        oid, who = "357900001111222288", "919000000582"
+        fill(who, oid, mode="combo2", a_item="Wallet", a_name="Asha", a_charm="12", a_colour="Black", b_item="Diary", b_name="Ravi", b_colour="Red")
+        got = {("Diary" if "Diary" in r["notes"] else "Wallet"): r for r in full(oid)}
+        check(len(full(oid)) == 2 and got["Wallet"]["product_name"] == "Asha" and got["Diary"]["product_name"] == "Ravi"
+              and got["Wallet"]["colour"] == "Black" and got["Diary"]["colour"] == "Red" and not got["Diary"]["charm"],
+              "combo: every item keeps its own name, charm and colour", full(oid))
+        b = box(oid, "[set: wallet, diary] Combo")
+        check("Name - Ravi" in b and "Colour - Black" in b and b.count("Colour - ") == 2, "combo label: a colour on each item", b)
+        n = len(sent)
+        fill(who, oid, mode="combo2", a_item="Wallet", a_name="Asha", a_charm="12", a_colour="Black", b_item="Diary", b_name="Meena")
+        got = {("Diary" if "Diary" in r["notes"] else "Wallet"): r for r in full(oid)}
+        check(got["Wallet"]["product_name"] == "Asha" and got["Diary"]["product_name"] == "Meena" and got["Diary"]["colour"] == "Red" and len(full(oid)) == 2,
+              "combo edited in the form: only the item changed changes", full(oid))
+        check(len(qrs) == 2, "no extras filled: no QR", qrs)
+        server.send_gift_qr = real_qr
 
         print("Follow buttons once the order is saved (owner, 18 Dec 2026)")
         n = len(sent)

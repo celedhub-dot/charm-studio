@@ -113,13 +113,14 @@ pick = [c for c in screens["ITEM_ONE_OF_ONE"]["layout"]["children"] if c["type"]
 check([i["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 15,
       "the item dropdown follows the sheet's 15 categories (Heart Box added)")
 mode = screens["MODE"]["layout"]["children"]
-check(mode[1]["name"] == "qty" and [x["id"] for x in mode[1]["data-source"]] == [str(n) for n in range(1, 11)], "quantity 1 to 10 right under the choice")
+check(mode[1]["name"] == "qty" and [x["id"] for x in mode[1]["data-source"]] == [str(n) for n in range(1, 51)], "quantity 1 to 50 right under the choice")
 check([i["title"] for i in mode[0]["data-source"]]
-      == ["Single item", "Combo of 2", "Combo of 3 or 4"]
-      and screens["ITEM_TWO_OF_TWO"].get("terminal") and not screens["ITEM_THREE_OF_FOUR"].get("terminal"),
-      "single or a combo of 2 to 4; the last item sends the details")
+      == ["Single item", "Combo of 2", "Combo of 3", "Combo of 4"]
+      and screens["ITEM_TWO_OF_TWO"].get("terminal") and screens["ITEM_THREE_OF_THREE"].get("terminal")
+      and not screens["ITEM_THREE_OF_FOUR"].get("terminal"),
+      "single, or a combo of 2, 3 or 4 as separate choices; the last item sends the details")
 last = [c for c in screens["ITEM_FOUR_OF_FOUR"]["layout"]["children"] if c["type"] == "Dropdown"][0]["data-source"]
-check(last[-1]["id"] == F.NO_ITEM and not any(i["id"] == F.NO_ITEM for i in pick), "a set of 3 picks 'No 4th item' at the end")
+check(not any(i["id"] == F.NO_ITEM for i in last + pick), "Combo of 3 has its own screens: no 'No 4th item' choice")
 got = F.reply_text(json.dumps({"order_id": "123", "mode": "combo", "a_item": "Pen", "a_name": "Asha", "b_item": "Belt",
                                "c_item": "Pen", "c_name": "Ravi", "d_item": F.NO_ITEM}), CATS)
 check(got == "Order form\nCombo of 3 items\nOrder ID: 123\nPen - Name: Asha\nBelt - no name or charm needed\nPen - Name: Ravi",
@@ -139,7 +140,7 @@ def boxes(title, qty="1"):
     return out
 
 
-check(boxes("Wallet") == ["Name", "Charm number", "Extra name", "Extra charm"], "wallet: name, charm and the paid extras")
+check(boxes("Wallet") == ["Name", "Charm number", "Extra name (Rs 20)", "Extra charm (Rs 20)"], "wallet: name, charm and the paid extras")
 check(boxes("Pen") == ["Name"] and boxes("Leather keychain") == ["Name", "Charm number"],
       "pen: one name; leather keychain: one name and charm, no extras", (boxes("Pen"), boxes("Leather keychain")))
 check(boxes("Metal keychain") == ["Front side name", "Back side name"], "metal keychain: front and back", boxes("Metal keychain"))
@@ -160,6 +161,7 @@ check(ifs(flow) and all(d == 1 for d, _ in ifs(flow)), "Meta: a button never sit
 seen = [c["visible"] for s in flow["screens"] for c in s["layout"]["children"] if "visible" in c]
 check(all(re.fullmatch(r"\$\{data\.\w+\}|`.*`", v) for v in seen), "Meta: a show/hide rule is ${data.x} or a formula in backticks")
 for choice, path in (("single", ["ITEM_ONE_OF_ONE"]), ("combo2", ["ITEM_ONE_OF_TWO", "ITEM_TWO_OF_TWO"]),
+                     ("combo3", ["ITEM_ONE_OF_TWO", "ITEM_TWO_OF_FOUR", "ITEM_THREE_OF_THREE"]),
                      ("combo4", ["ITEM_ONE_OF_TWO", "ITEM_TWO_OF_FOUR", "ITEM_THREE_OF_FOUR", "ITEM_FOUR_OF_FOUR"])):
     at, went = "MODE", []
     while not screens[at].get("terminal"):
@@ -171,8 +173,15 @@ for choice, path in (("single", ["ITEM_ONE_OF_ONE"]), ("combo2", ["ITEM_ONE_OF_T
     check(went == path, f"{choice}: its item screens in order", went)
 check("Combo of 2 items" in F.reply_text(json.dumps({"order_id": "123", "mode": "combo2", "a_item": "Pen", "a_name": "Asha",
       "b_item": "Pen", "b_name": "Ravi"}), CATS), "the combo choice is in the answer")
+big = F.reply_text(json.dumps({"order_id": "123", "mode": "single", "qty": "12", "a_item": "Wallet", "a_name": "Asha", "a_charm": "12",
+                               "a_more": "Ravi, 5\n\nMeena"}), CATS)
+sets = F.parse_sets(big)[0]
+check(len(sets["names"]) == 12 and sets["names"][:4] == ["Asha", "Ravi", F.SAME, "Meena"] and sets["charms"][1:4] == ["5", F.SAME, F.SAME],
+      "more than 10 sets: one line a set, a blank line is Set 1's", sets)
+again = F.prefill("123", " | ".join(["Asha", "Ravi"] + ["Asha"] * 10), " | ".join(["12 (Love)", "5 (King)"] + ["12 (Love)"] * 10))
+check(again["qty"] == "12" and again["a_more"].splitlines()[0].startswith("Ravi, 5"), "and the lines come back when editing", again["a_more"])
 check(boxes("Belt") == [], "belt: nothing to fill", boxes("Belt"))
-check(boxes("Passport cover") == ["Name", "2nd name", "3rd name", "Charm number", "2nd charm", "3rd charm", "Caption passport cover?"],
+check(boxes("Passport cover") == ["Name", "Charm number", "2nd name", "2nd charm", "3rd name", "3rd charm", "Caption passport cover?"],
       "passport cover: room for 3 names and charms, with the Caption question", boxes("Passport cover"))
 out_of = {}
 for sc in flow["screens"]:

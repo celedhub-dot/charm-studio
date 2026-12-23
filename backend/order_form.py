@@ -15,7 +15,9 @@ MAX_PHOTOS = 3
 SLOT_SCREEN = {"a": "ONE", "b": "TWO", "c": "THREE", "d": "FOUR"}
 FIELDS = ["item", "colour", "name", "name_two", "name_three", "back", "charm", "charm_two", "charm_three", "xname", "xcharm", "caption"]
 NAME_CHARS = 16  # Owner (20 Dec 2026): a name in the form is at most 16 letters
-MAX_SETS = 10  # Owner (20 Dec 2026): the quantity (how many sets), each with its own name and charm boxes
+MAX_SETS = 10  # Owner (20 Dec 2026): up to this quantity each set has its own name and charm boxes
+MAX_QTY = 50  # Owner (23 Dec 2026): the quantity goes up to 50; above MAX_SETS the further sets are one line each in a box
+MORE = "more"  # that box (Meta: at most 50 parts a screen, too few for a box pair per set up to 50)
 SET_FIELDS = [f"s{n}_{f}" for n in range(2, MAX_SETS + 1) for f in ("name", "charm")]
 SAME = "same as Set 1"  # a set's box left blank
 
@@ -29,7 +31,7 @@ def _key(slot: str, field: str) -> str:
     return f"{slot}_{field}"
 
 
-ALL_KEYS = ["order_id", "mode", "qty"] + [_key(s, f) for s in SLOTS for f in FIELDS + SET_FIELDS]
+ALL_KEYS = ["order_id", "mode", "qty"] + [_key(s, f) for s in SLOTS for f in FIELDS + SET_FIELDS + [MORE]]
 
 
 def _data_decl(keys: List[str]) -> Dict[str, Any]:
@@ -86,7 +88,8 @@ def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
     show["xname"] = extras == "paid" and names > 0
     show["xcharm"] = extras == "paid" and charms > 0
     show["caption"] = extras == "caption"
-    what = " and ".join(x for x in (f"{names} name" if names else "", f"{charms} charm" if charms else "") if x)
+    what = " and ".join(x for x in (f"{names} name" + "s" * (names > 1) if names else "",
+                                    f"{charms} charm" + "s" * (charms > 1) if charms else "") if x)
     if not names and not charms:
         note = "No name or charm is needed for this item."
     elif extras == "caption":
@@ -143,20 +146,25 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = F
     return [
         {"type": "Dropdown", "name": k("item"), "label": "Item", "required": True, "data-source": options},
         {"type": "TextBody", "text": "${data.note}", "visible": "${data.show_note}"},
-        {"type": "Dropdown", "name": k("colour"), "label": "Colour", "required": False, "visible": vis("colour"),
-         "data-source": "${data.colour_options}"},
+        # Owner (23 Dec 2026): the charm chart and its box near the top, to see both without scrolling much
         box("name", "${data.name_label}"),
-        box("name_two", "2nd name", "Optional"),
-        box("name_three", "3rd name", "Optional"),
         box("back", "Back side name", "Optional, free"),
-        *([{"type": "Image", "src": chart, "width": 455, "height": 512, "scale-type": "contain",
+        *([{"type": "Image", "src": chart, "width": 455, "height": 360, "scale-type": "contain",
             "alt-text": "Charm chart", "visible": vis("charm")}] if chart else []),
         box("charm", "Charm number", "Number from the charm chart"),
+        box("name_two", "2nd name", "Optional"),
         box("charm_two", "2nd charm", "Optional"),
+        box("name_three", "3rd name", "Optional"),
         box("charm_three", "3rd charm", "Optional"),
-        only_one("xname", "Extra name", "Optional, Rs 20"),
-        only_one("xcharm", "Extra charm", "Optional, Rs 20"),
+        only_one("xname", "Extra name (Rs 20)", "Optional. Pay by QR after you send"),
+        only_one("xcharm", "Extra charm (Rs 20)", "Optional. Pay by QR after you send"),
+        {"type": "Dropdown", "name": k("colour"), "label": "Colour", "required": False, "visible": vis("colour"),
+         "data-source": "${data.colour_options}"},
         *[set_box(n, b, label) for n in range(2, MAX_SETS + 1) for b, label in (("name", "Name"), ("charm", "Charm number"))],
+        {"type": "TextArea", "name": k(MORE), "label": "Sets 2 onwards", "required": False, "max-length": 1500,
+         "helper-text": "One line a set: name, charm number. Blank: same as Set 1",
+         "visible": "`(${data.show_name} || ${data.show_charm}) && ("
+                    + " || ".join("(${data.qty} == '" + str(q) + "')" for q in range(MAX_SETS + 1, MAX_QTY + 1)) + ")`"},
         {"type": "RadioButtonsGroup", "name": k("caption"), "label": "Caption passport cover?", "required": False,
          "visible": vis("caption"), "data-source": [{"id": "yes", "title": "Yes"}, {"id": "no", "title": "No"}]},
     ]
@@ -175,9 +183,15 @@ def _if(condition: str, then: Dict[str, Any], other: Dict[str, Any]) -> Dict[str
     return {"type": "If", "condition": condition, "then": [then], "else": [other]}
 
 
+# Owner (23 Dec 2026): Combo of 3 and Combo of 4 are separate choices. Shared screens pick the next one by the choice:
+# (n, of) -> (the choice that goes to the first screen, that screen, else)
+BRANCH = {(1, 2): ("combo2", (2, 2), (2, 4)), (2, 4): ("combo3", (3, 3), (3, 4))}
+ITEM_SCREENS = [(1, 1), (1, 2), (2, 2), (2, 4), (3, 3), (3, 4), (4, 4)]
+
+
 def _item_screen(n: int, of: int, categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, Any]:
     slot = SLOTS[n - 1]
-    fields = _item_fields(slot, categories, optional=(n == 4), chart=chart)
+    fields = _item_fields(slot, categories, chart=chart)
     own = {f["name"]: "${form." + f["name"] + "}" for f in fields if "name" in f}
     last = n == of
     if last:
@@ -189,12 +203,15 @@ def _item_screen(n: int, of: int, categories: List[Dict[str, Any]], chart: str =
         action = {"name": "complete", "payload": {**_payload(own), "photos": "${form.photos}"}}
         footer = {"type": "Footer", "label": "Send details", "on-click-action": action}
     else:
-        def to(total: int) -> Dict[str, Any]:
+        def to(nxt: Tuple[int, int]) -> Dict[str, Any]:
             return {"type": "Footer", "label": "Next item", "on-click-action": {
-                "name": "navigate", "next": {"type": "screen", "name": item_screen_id(n + 1, total)},
+                "name": "navigate", "next": {"type": "screen", "name": item_screen_id(*nxt)},
                 "payload": {**_payload(own), **HIDDEN}}}
-        # a combo's first item is one screen for 2, 3 or 4 items; the choice made before picks the next one
-        footer = _if("${data.mode} == 'combo2'", to(2), to(4)) if of == 2 else to(of)
+        if (n, of) in BRANCH:
+            choice, yes, no = BRANCH[(n, of)]
+            footer = _if("${data.mode} == '" + choice + "'", to(yes), to(no))
+        else:
+            footer = to((n + 1, of))
     screen = {
         "id": item_screen_id(n, of),
         "title": "Your item" if of == 1 else f"Item {n}",
@@ -219,9 +236,8 @@ def _next_screens(node: Any) -> List[str]:
 
 def flow_json(categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, Any]:
     """chart: the charm chart picture (base64 JPEG), shown above the charm boxes."""
-    # few routes out of this screen (Meta's limit): a set of 3 uses the 4-item screens with "No 4th item"
     choices = [("single", "Single item", "One product", 1), ("combo2", "Combo of 2", "2 items in a set", 2),
-               ("combo4", "Combo of 3 or 4", "3 or 4 items in a set", 4)]
+               ("combo3", "Combo of 3", "3 items in a set", 3), ("combo4", "Combo of 4", "4 items in a set", 4)]
 
     def go(of: int) -> Dict[str, Any]:
         return {"type": "Footer", "label": "Continue", "on-click-action": {
@@ -245,12 +261,11 @@ def flow_json(categories: List[Dict[str, Any]], chart: str = "") -> Dict[str, An
               "data-source": [{"id": cid, "title": title, "description": desc} for cid, title, desc, _ in choices]},
              # Owner (20 Dec 2026): the quantity with the choice. Meta can't put a box beside an option, so it is right under
              {"type": "Dropdown", "name": "qty", "label": "Quantity", "required": True, "init-value": "${data.qty}",
-              "data-source": [{"id": str(n), "title": str(n)} for n in range(1, MAX_SETS + 1)]},
-             {"type": "TextCaption", "text": f"How many pieces or sets you ordered. More than {MAX_SETS}? Please write to us in the chat."},
+              "data-source": [{"id": str(n), "title": str(n)} for n in range(1, MAX_QTY + 1)]},
+             {"type": "TextCaption", "text": f"How many pieces or sets you ordered. More than {MAX_QTY}? Please write to us in the chat."},
              _if("${form.mode_pick} == 'single'", go(1), go(2))]}},
     ]
-    for of in (1, 2, 4):
-        screens += [_item_screen(n, of, categories, chart) for n in range(2 if of == 4 else 1, of + 1)]
+    screens += [_item_screen(n, of, categories, chart) for n, of in ITEM_SCREENS]
     return {"version": FLOW_VERSION, "routing_model": {s["id"]: _next_screens(s["layout"]) for s in screens}, "screens": screens}
 
 
@@ -278,17 +293,41 @@ def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str,
     else:
         places = [(SLOTS[i] if i < len(SLOTS) else "", 1) for i in range(len(parts))]
     sets = max([n for _, n in places], default=1)
-    data["qty"] = str(sets if sets <= MAX_SETS else 1)
+    data["qty"] = str(sets if sets <= MAX_QTY else 1)
+    more: Dict[str, Dict[int, List[str]]] = {}  # above MAX_SETS: the further sets go in the slot's lines box
     put = lambda slot, n, f: _key(slot, f if n == 1 else f"s{n}_{f}")  # noqa: E731
     for (slot, n), part, m in zip(places, parts, tagged):
         name = (m.group(2) if m else part).strip()
-        if slot and n <= MAX_SETS and len(name) <= NAME_CHARS:  # a longer saved name is kept unless a new one is typed
+        if slot and sets > MAX_SETS and n > 1:
+            more.setdefault(slot, {}).setdefault(n, ["", ""])[0] = name
+        elif slot and n <= MAX_SETS and len(name) <= NAME_CHARS:  # a longer saved name is kept unless a new one is typed
             data[put(slot, n, "name")] = name
     for i, c in enumerate(charms):
         slot, n = places[i] if i < len(places) and len(charms) == len(parts) else (SLOTS[i] if i < len(SLOTS) and sets == 1 else "", 1)
-        if slot and n <= MAX_SETS and c not in ("", "-"):
+        if slot and sets > MAX_SETS and n > 1 and c not in ("", "-"):
+            more.setdefault(slot, {}).setdefault(n, ["", ""])[1] = c[:20]
+        elif slot and n <= MAX_SETS and c not in ("", "-"):
             data[put(slot, n, "charm")] = c[:20]
+    for slot, got in more.items():
+        data[_key(slot, MORE)] = "\n".join(", ".join(filter(None, got.get(n, ["", ""]))) for n in range(2, sets + 1))
     return data
+
+
+def _more_lines(raw: Any, sets: int, sig: Tuple[int, int, str]) -> Dict[int, Tuple[str, str]]:
+    """The lines box: one line a set from Set 2, "name, charm" -> {2: (name, charm), ...}."""
+    out: Dict[int, Tuple[str, str]] = {}
+    lines = [x.strip() for x in re.split(r"[\n;]", str(raw or "")) if not str(raw or "").startswith("${")]
+    for n, line in zip(range(2, sets + 1), lines):
+        bits = [b.strip() for b in line.split(",") if b.strip()]
+        name = charm = ""
+        if sig[0] and sig[1] and bits and re.fullmatch(r"\d{1,2}", bits[-1]):
+            name, charm = ", ".join(bits[:-1]), bits[-1]
+        elif sig[0]:
+            name = ", ".join(bits)
+        elif sig[1]:
+            charm = ", ".join(bits)
+        out[n] = (" ".join(name.split())[:40], charm[:20])
+    return out
 
 
 def _clean(v: Any) -> str:
@@ -326,7 +365,7 @@ def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
     lines = ["Order form"]
     if get("order_id"):
         lines.append(f"Order ID: {get('order_id')}")
-    sets = int(get("qty")) if get("qty").isdigit() and 1 <= int(get("qty")) <= MAX_SETS else 1
+    sets = int(get("qty")) if get("qty").isdigit() and 1 <= int(get("qty")) <= MAX_QTY else 1
     more: Dict[int, List[str]] = {n: [] for n in range(2, sets + 1)}  # the lines of Set 2, Set 3, ...
     items = 0
     for s in SLOTS:
@@ -366,8 +405,10 @@ def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
         if g("colour") and g("colour") != NOT_REQUIRED:
             parts.append(f"Colour: {g('colour')}")
         lines.append(f"{title} - {', '.join(parts)}")
+        typed = _more_lines(data.get(_key(s, MORE)), sets, sig) if sets > MAX_SETS else {}
         for n in more:
-            bits = ([f"Name: {g(f's{n}_name') or SAME}"] if sig[0] else []) + ([f"Charm: {g(f's{n}_charm') or SAME}"] if sig[1] else [])
+            name, charm = typed.get(n, ("", "")) if sets > MAX_SETS else (g(f"s{n}_name"), g(f"s{n}_charm"))
+            bits = ([f"Name: {name or SAME}"] if sig[0] else []) + ([f"Charm: {charm or SAME}"] if sig[1] else [])
             if bits:
                 more[n].append(f"Set {n}: {title} - {', '.join(bits)}")
     if get("mode").startswith("combo") and items > 1:
@@ -384,6 +425,11 @@ _SET_LINE = re.compile(r"^Set (\d{1,2}): (.+?) - (?:Name: (.*?))?(?:(?:^|, |(?<=
 _ITEM_LINE = re.compile(r"^(?!Set \d|Order ID|Quantity|Photos|Combo of)(.+?) - (.+)$")
 
 
+def _field(rest: str, label: str) -> str:
+    return next(iter(re.findall(
+        rf"(?:^|, ){label}: (.*?)(?=, (?:Name|Front side|Back side|Charm|Colour|Caption passport cover|Extra name|Extra charm): |$)", rest)), "")
+
+
 def quantity(text: str) -> int:
     """The quantity written in a filled form's message (0: none)."""
     m = re.search(r"^Quantity: (\d{1,2})$", text or "", re.M)
@@ -397,6 +443,24 @@ def first_set(text: str) -> str:
     return "\n".join(x for x in text.splitlines() if not re.match(r"Set \d{1,2}: ", x) and x != "Quantity: 1")
 
 
+def parse_items(text: str) -> List[Dict[str, str]]:
+    """Every item line of a form for one set: [{"title", "name", "charm", "colour", "xname", "xcharm", "caption"}]; [] for more sets."""
+    if quantity(text) > 1 or not re.search(r"^Order form$", text or "", re.M):
+        return []
+    out: List[Dict[str, str]] = []
+    for line in text[text.index("Order form"):].splitlines():
+        m = _ITEM_LINE.match(line)
+        if not m:
+            continue
+        got = {k: _field(m.group(2), label) for k, label in (
+            ("name", "Name"), ("charm", "Charm"), ("colour", "Colour"), ("xname", "Extra name"), ("xcharm", "Extra charm"),
+            ("caption", "Caption passport cover"))}
+        front, back = _field(m.group(2), "Front side"), _field(m.group(2), "Back side")
+        name = f"Front: {front}, Back: {back}" if front and back else front or got["name"]
+        out.append({"title": m.group(1), **got, "name": "" if name == "-" else name})
+    return out
+
+
 def parse_sets(text: str) -> List[Dict[str, Any]]:
     """Every item of a form for 2 or more sets: [{"title", "names": [set 1, set 2, ...], "charms": [...], "colour"}];
     [] for one set. SAME stays in names / charms where the customer left a set's box blank."""
@@ -408,8 +472,7 @@ def parse_sets(text: str) -> List[Dict[str, Any]]:
         m = _ITEM_LINE.match(line)
         if m:
             rest = m.group(2)
-            field = lambda k: next(iter(re.findall(  # noqa: E731
-                rf"(?:^|, ){k}: (.*?)(?=, (?:Name|Front side|Back side|Charm|Colour|Caption passport cover|Extra name|Extra charm): |$)", rest)), "")
+            field = lambda k: _field(rest, k)  # noqa: E731
             front, back = field("Front side"), field("Back side")
             name = f"Front: {front}, Back: {back}" if front and back else front or field("Name")
             items.append({"title": m.group(1), "names": ["" if name == "-" else name] + [SAME] * (sets - 1),
