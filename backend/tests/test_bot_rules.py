@@ -461,7 +461,7 @@ try:
             shots.append({"id": f"t3{k + 2}", "from": T3, "timestamp": str(int(time.time())), "type": "image",
                           "image": {"id": f"MT{k}", "mime_type": "image/jpeg"}})
         current_phone[0] = T3  # the three screenshots arrive together (one webhook), as WhatsApp often sends them
-        server.BOT_WAIT_S = 15  # the real wait is 20 s; saving each photo here takes ~2 s over the slow test link
+        server.BOT_WAIT_S = 15  # the real wait is 10 s; saving each photo here takes ~2 s over the slow test link
         assert c.post(hook, json={"object": "whatsapp_business_account", "entry": [{"changes": [{"field": "messages", "value": {
             "contacts": [{"wa_id": T3, "profile": {"name": "Cust"}}], "messages": shots}}]}]}).status_code == 200
         r = wait_n(T3, 2)

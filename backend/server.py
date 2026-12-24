@@ -7497,9 +7497,10 @@ STAFF_ACTIVE_HOURS = 6  # a staff reply this recent means staff are handling the
 STAFF_HOLD_MIN = int(os.environ.get("BOT_STAFF_HOLD_MINUTES", "15"))  # the bot stays quiet this long after a staff reply
 READ_DEBOUNCE_S = float(os.environ.get("READ_DEBOUNCE_SECONDS", "20"))
 # Ask-questions bot: wait this long after the customer's last message, then read everything they sent together
-# (customers often split the details over several quick messages). 0 = reply to each message straight away.
-BOT_WAIT_S = float(os.environ.get("BOT_REPLY_WAIT_SECONDS", "20"))
-READ_POLL_S = min(5.0, max(0.25, min(READ_DEBOUNCE_S, BOT_WAIT_S or READ_DEBOUNCE_S) / 2))  # how often the worker checks
+# (customers often split the details over several quick messages). 10 s: owner, 24 Dec 2026 (was 20). 0 = reply to
+# each message straight away.
+BOT_WAIT_S = float(os.environ.get("BOT_REPLY_WAIT_SECONDS", "10"))
+READ_POLL_S = min(2.0, max(0.25, min(READ_DEBOUNCE_S, BOT_WAIT_S or READ_DEBOUNCE_S) / 2))  # how often the worker checks
 READ_MAX_ATTEMPTS = 3
 READ_RETRY_S = 120
 
