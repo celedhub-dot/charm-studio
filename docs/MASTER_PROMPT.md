@@ -50,7 +50,7 @@ Owner's decisions to follow the BOT Rule only (18 Dec 2026, apply on numbers whe
 - The bot asks for the Order ID only: no screenshot request. With every Order ID ask (the question, or the form opening on the Order ID) it sends the example order page picture (Meesho picture for Meesho numbers, Flipkart picture for the others) captioned "Example picture (not your order): your Order ID is shown here" (owner, 23 Dec 2026). A screenshot the customer sends is still read.
 - The form goes after every Order ID (once per order), with the Order ID and any name and charm already typed filled in; the customer checks or changes them in the form. If all details were typed, they are saved first and the form follows to check them.
 - The charm chart picture is inside the form, above the charm boxes.
-- Previous order opens the form with the last order filled in while its label isn't made; after that the customer gets the Query form. New order and Share Order ID open the form on a blank Order ID.
+- Previous order opens the form with the last order filled in while its label isn't made; after that the customer gets the Query form. New order and Share Order ID open the form on a blank Order ID, also when the customer types other messages around the tap; a name and charm typed with it are filled in (owner, 24 Dec 2026).
 - Other queries opens the Query form (owner, 19 Dec 2026, below). Only while it isn't live: the customer picks the kind from the list, types the query, and it goes to the team (Team Inquiry Chat).
 - Chats shows each form message with "📋 Order form sent (Fill details)" and its Order ID.
 Owner's update of the BOT Rule sheet and Charm List (18 Dec 2026):

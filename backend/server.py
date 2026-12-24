@@ -5213,6 +5213,18 @@ def menu_choice(text: str) -> Optional[Dict[str, str]]:
     return next((r for r in BOT_RULE.get("menu") or [] if r["title"].casefold() == t), None) if t else None
 
 
+def form_tap(text: str) -> Tuple[Optional[Dict[str, str]], str]:
+    """Share Order ID / Previous order / New order tapped between other quick messages (read together): the last such
+    option, and what the customer wrote besides it. A filled order form is never a tap."""
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    if text.lstrip().startswith("Order form"):
+        return None, text
+    taps = [t for t in map(menu_choice, lines) if t and t["id"] in ("order", "new", "previous")]
+    if not taps:
+        return None, text
+    return taps[-1], "\n".join(ln for ln in lines if menu_choice(ln) not in taps)
+
+
 def query_choice(text: str) -> Optional[Dict[str, str]]:
     t = " ".join((text or "").split()).casefold()
     return next((r for r in BOT_RULE.get("queries") or [] if r["title"].casefold() == t), None) if t else None
@@ -5232,7 +5244,35 @@ async def set_conv_flag(biz: str, customer: str, key: str, value: str) -> None:
         await db().execute("DELETE FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2", biz, customer)
 
 
-async def answer_menu(cfg: Dict[str, Any], customer: str, choice: Dict[str, str], language: str) -> None:
+async def answer_form_tap(cfg: Dict[str, Any], customer: str, choice: Dict[str, str], rest: str, conv: Any,
+                          history: List[Dict[str, Any]], language: str) -> None:
+    """Owner (24 Dec 2026): the form opens on a menu tap even when other messages came with it. A query among them goes
+    to staff first; a name and charm among them are kept and filled in on the form."""
+    biz, fields = cfg["logical_id"], dict((conv["fields"] or {}) if conv else {})
+    said = "\n".join(ln for ln in rest.splitlines() if ln.strip() != "[photo]" and not ln.startswith(SCREENSHOT_NOTE)).strip()
+    known = await db().fetchrow(
+        f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' "
+        "AND source NOT IN ('screenshot','pending') ORDER BY created_at DESC LIMIT 1", biz, customer) if said else None
+    if said and not GREETING_RE.fullmatch(said) and not (
+            cfg.get("staff_inquiries") and await route_staff_inquiry(cfg, customer, said, history, known, language)):
+        turn = await ai_bot_turn(said, None, fields, history, language, product_context(fields)) if ai_ready() else None
+        found, action, answer = turn if turn else (None, "", "")
+        found = {k: v for k, v in (found or pattern_details(said)).items() if k in DETAIL_KEYS and k != "order_id" and v}
+        if found.get("product_name"):
+            found["product_name"] = keep_emojis(found["product_name"], said)
+        if found.get("charm") and not_a_charm(found["charm"]):
+            found.pop("charm")
+        if found and choice["id"] != "previous":  # (the previous order's form shows what is saved)
+            fields.update(found)
+            apply_charm(fields)
+            await db().execute(UPSERT_CONV_SQL, biz, customer, next_step(fields), fields)
+        if action == "answer" and answer and not found:
+            await send_wa(cfg, customer, answer)  # a question among the messages is still answered
+    await answer_menu(cfg, customer, choice, language, fields.get("product_name", ""), fields.get("charm", ""))
+
+
+async def answer_menu(cfg: Dict[str, Any], customer: str, choice: Dict[str, str], language: str,
+                      typed_name: str = "", typed_charm: str = "") -> None:
     biz = cfg["logical_id"]
     reply = await localize_reply(rule_text(choice.get("reply") or ""), language)
     if choice["id"] in ("previous", "edit"):
@@ -5253,7 +5293,7 @@ async def answer_menu(cfg: Dict[str, Any], customer: str, choice: Dict[str, str]
             choice = {**choice, "id": "new"}
             reply = await localize_reply(rule_text(BOT_RULE.get("ask_order_id") or ""), language)
     if choice["id"] in ("order", "new"):  # Rule: the form opens on the Order ID
-        if await send_order_form(cfg, customer, reply or "Please enter your Order ID", ""):
+        if await send_order_form(cfg, customer, reply or "Please enter your Order ID", "", typed_name, typed_charm):
             return
     if choice["id"] == "other" and (await send_query_form(cfg, customer, reply or "Please choose your query.",
                                                           await latest_order_id(cfg["logical_id"], customer))
@@ -6652,6 +6692,12 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         if await send_query_form(cfg, customer, ask, await latest_order_id(biz, customer)) \
                 or await send_query_list(cfg, customer, ask):
             return
+    tap, rest = form_tap(cleaned)
+    if tap and detect_ids(rest):
+        cleaned = rest  # the Order ID came with the tap: the form follows with it filled in
+    elif tap:
+        await answer_form_tap(cfg, customer, tap, rest, conv, history, language)
+        return
     if chat_rule_mode.get() and not collecting and not photo_only and not detect_ids(cleaned) \
             and not GREETING_RE.fullmatch(cleaned) and cleaned \
             and (not last_outbound or last_outbound["created_at"] < now_utc() - timedelta(hours=NEW_CHAT_HOURS)):

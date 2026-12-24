@@ -160,6 +160,28 @@ try:
               "Share Order ID: the form opens on the Order ID, and Chats shows the form went", p)
         check(sent[-2].get("guide", "").startswith(server.ID_GUIDE_NOTE) and "screenshot" not in sent[-2]["guide"],
               "Share Order ID: the Order ID example picture goes first, with no screenshot request", sent[-2])
+        print("A menu tap between other quick messages still opens the form")
+        def form_of(m):
+            i = m.get("interactive") or {}
+            return i["action"]["parameters"]["flow_action_payload"]["data"] if i.get("type") == "flow" else None
+        n = len(sent)
+        c.portal.call(server.handle_bot_message, CFG, "919000000561", "name Asha\nShare Order ID\ncharm no 14")
+        got = form_of(sent[-1])
+        check(got and got["order_id"] == "" and got["a_name"] == "Asha" and got["a_charm"].startswith("14") and len(sent) == n + 2,
+              "name, tap and charm read together: the form with the name and charm filled in", sent[n:])
+        kept = c.portal.call(server.db().fetchval, "SELECT fields FROM wa_conversations WHERE customer_phone='919000000561'")
+        check(kept["product_name"] == "Asha" and kept["charm"].startswith("14"), "the typed name and charm are kept", kept)
+        c.portal.call(server.handle_bot_message, CFG, "919000000562", "Hi\nShare Order ID\nMain Road, Sample Nagar, 100001")
+        got = form_of(sent[-1])
+        check(got and got["a_name"] == "" and got["a_charm"] == "", "Hi and an address with the tap: a blank form", sent[-1])
+        c.portal.call(server.handle_bot_message, CFG, "919000000563", "Share Order ID\nShare Order ID")
+        check(form_of(sent[-1]) is not None, "tapped twice: one form", sent[-1])
+        c.portal.call(server.handle_bot_message, CFG, "919000000564", "Share Order ID\n357900001111222233\nname Ravi")
+        got = form_of(sent[-1])
+        check(got and got["order_id"] == "357900001111222233" and got["a_name"] == "Ravi",
+              "the tap with an Order ID typed: the form with that Order ID", sent[-1])
+        check(server.form_tap("Order form\nOrder ID: 1\nNew order")[0] is None and server.form_tap("I want to share order id")[0] is None
+              and server.form_tap("Bulk order\n50 pens")[0] is None, "a filled form, a sentence and other options are not form taps")
         n = len(sent)
         c.portal.call(server.send_order_form, CFG, "919000000555", "Q", "357900001111222289")
         check(len(sent) == n + 1 and sent[-1]["type"] == "interactive", "a form with the Order ID filled in gets no example picture", sent[n:])
