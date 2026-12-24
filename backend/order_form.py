@@ -457,6 +457,10 @@ def parse_items(text: str) -> List[Dict[str, str]]:
             ("caption", "Caption passport cover"))}
         front, back = _field(m.group(2), "Front side"), _field(m.group(2), "Back side")
         name = f"Front: {front}, Back: {back}" if front and back else front or got["name"]
+        if got["caption"] != "yes" and re.search(r"passport", m.group(1), re.I) and " / " in name:
+            # the 2nd and 3rd name boxes are free on a Caption passport cover only: else extra names (Rs 20 each)
+            name, *more = [x.strip() for x in name.split(" / ") if x.strip()] or [""]
+            got["xname"] = " | ".join(more + ([got["xname"]] if got["xname"] else []))
         out.append({"title": m.group(1), **got, "name": "" if name == "-" else name})
     return out
 

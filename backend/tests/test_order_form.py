@@ -288,7 +288,7 @@ lines = server.product_stamp(wal, "[set: wallet, pen] Combo", 3, None)[1]
 w = [x for x in lines if "Charm - " in x]
 check([x.split("Charm - ")[1].split(" ")[0] for x in w] == ["12", "5", "6"], "label for 3 sets: each set has its own charm, also with the same name", lines)
 lines = server.product_stamp(wal, "[set: wallet, pen] Combo", 1, None)[1]
-check(any("Asha, Ravi, Asha (extra)" in x for x in lines), "label for 1 set: the form's other sets are extra (Master Prompt)", lines)
+check(any("Asha, Ravi (extra)" in x for x in lines), "label for 1 set: the form's other names are extra, a repeated name isn't", lines)
 check(E.piece_names(row(product_name="Front: Dev, Back: 98 | Om")) == ["Front: Dev, Back: 98", "Om"]
       and E.piece_names(row(product_name="Front: Dev | Back: 98")) == ["Front: Dev | Back: 98"], "front and back in a list of sets")
 txt = [x for _, ln in E.txt_blocks_for_page(wal, "[set: wallet, pen] Combo", 3, "") for x in ln if x]
@@ -304,7 +304,7 @@ kc = E.label_pieces([row(product_name="Dev | Ravi")], "[set: leather keychain] M
 check(kc[0][2] == "Dev" and not getattr(kc[0][2], "extra", []), "leather keychain: first name only")
 w = E.label_pieces([row(product_name="Dev | Ravi")], "[set: wallet] Wallet", 1)
 check(w[0][2] == "Dev" and w[0][2].extra == ["Ravi"], "wallet: the second name is extra (Rs 20)")
-cap = E.label_pieces([row(product_name="Asha | Ravi | Dev", notes="Caption passport cover")], "[set: passport cover] Passport cover", 1)
+cap = E.label_pieces([row(product_name="Asha | Ravi | Dev", notes="Caption passport cover")], "[set: passport cover] Caption Passport cover", 1)
 check(cap[0][2] == "Asha / Ravi / Dev" and not cap[0][2].extra, "Caption passport cover: 3 names free", cap)
 plain = E.label_pieces([row(product_name="Asha | Ravi | Dev")], "[set: passport cover] Passport cover", 1)
 check(plain[0][2] == "Asha" and plain[0][2].extra == ["Ravi", "Dev"], "plain passport cover: names 2 and 3 are extra")

@@ -1037,7 +1037,7 @@ def build_order(data: Dict[str, Any]) -> Dict[str, Any]:
         "product_name": capitalize_engraving_name(name) if source in ("whatsapp", "pending", "screenshot") else name,
         "charm": piece_charms(name, str(data.get("charm") or "")),
         "notes": str(data.get("notes") or "").strip(),
-        "colour": str(data.get("colour") or "").strip()[:60],
+        "colour": str(data.get("colour") or "").strip()[:300],
         "quantity": str(data.get("quantity") or "").strip()[:20],
         "caption": clean_caption(data.get("caption")),
         "extra_charms": str(data.get("extra_charms") or "").strip()[:200],
@@ -1639,6 +1639,22 @@ class ExtraCharmsIn(BaseModel):
     confirm: bool  # true: payment confirmed, the extra charms go on the label; false: drop them
 
 
+def drop_names(names_value: str, charm_value: str, drop: List[str], all_of_them: bool = False) -> Tuple[str, str]:
+    """(names, charms) without the dropped extra names: the last place of each (every place with all_of_them)."""
+    sep = " | " if "|" in names_value else " / "
+    parts = [x.strip() for x in re.split(r"\s*\|\s*" if sep == " | " else r"\s+/\s+", names_value) if x.strip()]
+    each = [x.strip() for x in charm_value.split("|")]
+    aligned = sep == " | " and len(each) == len(parts) > 1
+    plain = lambda x: re.sub(r"^[^:]{1,20}:\s*", "", x).strip()  # noqa: E731
+    for x in drop:
+        hits = [k for k in range(len(parts) - 1, -1, -1) if x in (parts[k], plain(parts[k]))]
+        for hit in hits if all_of_them else hits[:1]:
+            parts.pop(hit)
+            if aligned:
+                each.pop(hit)
+    return sep.join(parts), " | ".join(each)
+
+
 @api.post("/orders/{oid}/extra-charms")
 async def confirm_extra_charms(oid: str, payload: ExtraCharmsIn):
     """Staff checked the customer's Rs 20-per-charm payment screenshot: add the extra charms (or drop them)."""
@@ -1649,16 +1665,32 @@ async def confirm_extra_charms(oid: str, payload: ExtraCharmsIn):
         raise HTTPException(400, "This order has no extra names, charms or pens waiting for payment.")
     charm, name = row["charm"] or "", row["product_name"] or ""
     if payload.confirm:  # Rule (Master Prompt): the label then says "(paid for extra)"; the .txt lists them plainly
-        if row["extra_charms"]:
-            charm = ", ".join(filter(None, (charm, row["extra_charms"] + " (paid for extra)")))
+        parts, rest = [x.strip() for x in charm.split("|")], []
+        for x in [x.strip() for x in row["extra_charms"].split(";") if x.strip()]:  # "Asha: 4; Ravi: 28": each on its own piece
+            m = re.match(r"([^:]{1,40}):\s*(.+)$", x)
+            spot = charm_spot(dict(row), m.group(1), "") if m else -1
+            if spot >= 0:
+                parts[spot] += f", {m.group(2)}{_PAID}"
+            else:
+                rest.append(x)
+        charm = ", ".join(filter(None, (" | ".join(parts), "; ".join(rest) + _PAID if rest else "")))
     else:  # dropped: the order is made with the included names only
         drop = [x.strip() for x in row["extra_names"].split("|") if x.strip()]
-        parts = [x for x in re.split(r"\s*\|\s*", name) if x.strip()]
-        for x in drop:
-            hit = next((k for k in range(len(parts) - 1, -1, -1) if re.sub(r"^[^:]{1,20}:\s*", "", parts[k]).strip() == x), None)
-            if hit is not None:
-                parts.pop(hit)
-        name = " | ".join(parts)
+        name, charm = drop_names(name, charm, drop)
+        if one_line(row["caption"]) in drop:
+            await db().execute("UPDATE orders SET caption='' WHERE id=$1", oid)
+        # the same item's other rows (an earlier form) can hold the dropped name too
+        tags = engraving.items_of(dict(row))
+        for r in await db().fetch(
+                "SELECT id, product_name, charm, notes, extra_names, extra_paid FROM orders WHERE order_id=$1 AND channel=$2 "
+                "AND customer_phone=$3 AND id<>$4", row["order_id"], row["channel"], row["customer_phone"], oid) if drop else []:
+            if engraving.items_of(dict(r)) != tags or r["extra_paid"]:
+                continue
+            left_name, left_charm = drop_names(r["product_name"] or "", r["charm"] or "", drop, True)
+            if not left_name and r["product_name"]:
+                await db().execute("DELETE FROM orders WHERE id=$1", r["id"])
+            elif left_name != r["product_name"]:
+                await db().execute("UPDATE orders SET product_name=$2, charm=$3 WHERE id=$1", r["id"], left_name, left_charm)
     updated = await db().fetchrow(
         f"UPDATE orders SET charm = $2, product_name = $3, extra_charms = '', extra_names = '', extra_paid = $4, "
         f"extra_pens = CASE WHEN $4 THEN extra_pens ELSE '' END "  # paid pens stay on the label as "(paid for extra)"
@@ -2516,6 +2548,9 @@ def _piece_value(o: Dict[str, Any], name: str, field: str) -> str:
     each = [x.strip() for x in value.split("|")]
     if len(each) < 2 or len(names) < 2:
         return value
+    kinds = [cat.items_in(m.group(1)) if (m := re.match(r"\s*([^:]{1,40}):", x)) else [] for x in each]
+    if all(kinds) and len({k[0] for k in kinds}) > 1:
+        return value  # "Wallet: 16 | Leather keychain: 47": the caller takes its own item's (per_item)
     plain = lambda s: re.sub(r"\W+", "", s.casefold())  # noqa: E731
     tagged = {}
     for part in each:
@@ -2543,6 +2578,7 @@ def listing_products(listing: Optional[Dict[str, Any]]) -> Dict[str, List[str]]:
 
 EXTRA_NOTE = "EXTRA NAME / CHARM (Rs 20) / PEN (Rs 40) ASKED - ADD THE EXTRA ONLY AFTER PAYMENT"
 MISSING_NOTE = "DETAILS MISSING: ASKED THE CUSTOMER - CHECK THE CHAT BEFORE MAKING"
+NOT_CAPTION_NOTE = "CHECK: CUSTOMER CHOSE CAPTION PASSPORT COVER, BUT THIS SKU IS NOT A CAPTION COVER"
 _PAID = " (paid for extra)"
 
 
@@ -2573,6 +2609,23 @@ def piece_extras(item: str, o: Dict[str, Any], name: str, charm: str, n: int) ->
     return names, each[allowed:] if len(each) > allowed else []
 
 
+def own_charms(o: Dict[str, Any]) -> bool:
+    """The row gives each piece its own charms ("1, 32 | 1, 31"): the free ones count for every piece, not for the row."""
+    parts = [x.strip() for x in (o.get("charm") or "").split("|")]
+    return len(parts) > 1 and len(parts) == len(engraving.piece_names(o)) and not all(
+        (m := re.match(r"\s*([^:]{1,40}):", x)) and cat.items_in(m.group(1)) for x in parts)
+
+
+def own_waiting(o: Dict[str, Any], name: str, item: str) -> str:
+    """The unpaid extra charms of one piece: "Asha: 4; Ravi: 28" -> "4" for Asha; without names, the row's."""
+    value = one_line(o.get("extra_charms"))
+    parts = [re.match(r"\s*([^:;]{1,40}):\s*(.+)$", x) for x in value.split(";") if x.strip()]
+    if not parts or not all(parts):
+        return value
+    return ", ".join(m.group(2).strip() for m in parts if engraving._same_name(m.group(1), name)
+                     or any(engraving.same_item(i, item) for i in cat.items_in(m.group(1))))
+
+
 def row_pieces(pieces: List[tuple]) -> Dict[tuple, int]:
     """How many pieces of each item an order row is for on this label (its charms are shared by them)."""
     out: Dict[int, int] = {}
@@ -2587,7 +2640,7 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
          Metal Keychain  Name - Abhishek
     A label for 2+ sets of a combo lists "Set 1", its products, then "Set 2" and so on; 2+ of one product: "Quantity 1",
     "Quantity 2" (Rule: one name given -> the same name on every set; several -> one per set, engraving.share_names). None when it doesn't fit this layout (a big bulk order): the older box is used."""
-    rows = engraving.sku_rows(rows, title)  # Rule (Master Prompt): only the items of the label's SKU
+    rows = engraving.fit_rows(rows, title, qty)  # Rule (Master Prompt): only what the label's SKU and quantity need
     pieces = engraving.label_pieces(rows, title, qty)
     total = sum(n for *_, n in pieces)
     if not pieces or total > 20:
@@ -2608,6 +2661,7 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         totals[item] = totals.get(item, 0) + n
     done: Dict[str, int] = {}
     in_row: Dict[tuple, int] = {}  # which of the row's names this piece is
+    unsure: List[str] = []
     for item, o, name, n in pieces:
         per_set = max(1, totals[item] // max(1, qty))  # pieces of this product in one set
         charm = _piece_value(o, name, "charm")
@@ -2618,6 +2672,10 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
             charm = row_charms[place]  # two sets with the same name keep their own charms
         if charm and re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", charm):  # "Wallet: 5 | Keychain: 3": this item's own charm
             charm = per_item(charm, [item], False).get(item, "")
+        given = (o.get("charm") or "").strip()
+        if one_line(name) and not charm and "|" in given and len(row_names) > 1 and len(row_charms) != len(row_names) \
+                and cat.NEEDS.get(item, (True, True))[1] and f"Check charm: {one_line(given)}" not in unsure:
+            unsure.append(f"Check charm: {one_line(given)}")  # charms that can't be told apart: never left out silently
         if not one_line(name):
             charm = ""  # Rule: an item without its details is printed by its product name only (the bot asks for them)
         # Rule (BOT Rule sheet): the customer's colour (chat or form) is printed when the item comes in it, else
@@ -2631,8 +2689,9 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         # Rule (Master Prompt): names / charms beyond what the item takes are marked "(extra)" until staff confirm
         # the Rs 20 payment, then "(paid for extra)"
         paid = bool(o.get("extra_paid"))
-        x_names, x_charms = piece_extras(item, o, name, charm, row_n[(id(o), item)])
-        if (id(o), item) in charms_seen:
+        each_own = own_charms(o)
+        x_names, x_charms = piece_extras(item, o, name, charm, n if each_own else row_n[(id(o), item)])
+        if (id(o), item) in charms_seen and not each_own:
             x_charms = []  # a row's charms are counted once for all its pieces
         charms_seen.add((id(o), item))
         mark = _PAID if paid else " (extra)"
@@ -2643,8 +2702,9 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         if x_charms:
             kept = [c for c in split_charms(charm) if c != "-"]
             charm = ", ".join(kept[:len(kept) - len(x_charms)]) + f", {', '.join(x_charms)}{mark}"
-        if (o.get("extra_charms") or "").strip() and charm:
-            charm += f", {one_line(o['extra_charms'])} (extra)"
+        waiting = own_waiting(o, one_line(name), item)
+        if waiting and charm:
+            charm += f", {waiting} (extra)"
         # 3 charms for 3 sets: one per set, in the order given
         each_charm = split_charms(charm) if len(totals) > 1 and qty > 1 and per_set == 1 and "extra)" not in charm else []
         if len(each_charm) != n or n < 2:
@@ -2672,6 +2732,9 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         lines.append(Alert(MISSING_NOTE))
     if extra_due:
         lines.append(Alert(EXTRA_NOTE))
+    if any(o.get("_not_caption") for o in rows):
+        lines.append(Alert(NOT_CAPTION_NOTE))
+    lines += [Alert(x) for x in unsure]
     saved_qty = [int(o["quantity"]) for o in rows if str(o.get("quantity") or "").strip().isdigit()]
     if len(rows) == 1 and saved_qty and saved_qty[0] > qty and len(engraving.piece_names(rows[0])) == 1 and total == qty:
         lines.append(f"Check: order saved as Qty {saved_qty[0]}, label is Qty {qty}")
@@ -2697,6 +2760,7 @@ def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     [{"item": "metal keychain", "label": "Metal Keychain", "name": "", "charm": "", "need": ["name"], "row": ..., "mode": "new"}].
     Empty when every item has its details. mode: "row" (its own row), "append" (a row shared by the set), "new" (no row yet),
     "add" (a row whose names are shared out, one per set)."""
+    rows = engraving.fit_rows(rows, title, qty)
     pieces = engraving.label_pieces(rows, title, qty)
     if not pieces or sum(n for *_, n in pieces) > 20:
         return []
@@ -2713,8 +2777,7 @@ def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         at = done.get(item, 0)
         done[item] = at + _n
         shared = len(engraving.piece_names(o)) > 1  # this row's names are for several pieces
-        if any(engraving.same_item(e["item"], item) and e["name"] == one_line(name) for e in out) and (one_line(name) or not shared):
-            continue  # the same item again (a second set): asked once
+        again = any(engraving.same_item(e["item"], item) and e["name"] == one_line(name) for e in out) and (one_line(name) or not shared)
         label = next((v for i, v in by_item.items() if engraving.same_item(i, item)), "") or \
             cat.default_product_name(item, title, table, (listing or {}).get("sku", ""))
         if shared and totals[item] > 1:  # which one it is: "Diary (Set 3)"
@@ -2725,12 +2788,15 @@ def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
             charm = per_item(charm, [item], False).get(item, "")
         need = (["name"] if takes_name and not one_line(name) else []) + \
                (["charm"] if takes_charm and not charm.strip() and not one_line(name) else [])
-        x_names, x_charms = ([], []) if o.get("extra_paid") else piece_extras(item, o, name, charm, row_n[(id(o), item)])
-        if (id(o), item) in charms_seen:
+        each_own = own_charms(o)
+        x_names, x_charms = ([], []) if o.get("extra_paid") else piece_extras(item, o, name, charm, _n if each_own else row_n[(id(o), item)])
+        if (id(o), item) in charms_seen and not each_own:
             x_charms = []
         charms_seen.add((id(o), item))
         asked = [x.strip() for x in (o.get("extra_names") or "").split("|")]
         x_names = [x for x in x_names if one_line(x) not in asked]  # already asked: waiting for the payment
+        if again and not x_names and not x_charms:
+            continue  # the same item again (a second set): asked once
         tags = engraving.items_of(o)
         if o.get("_stray"):
             mode = "new"  # the saved rows are for items this SKU doesn't have: never overwritten
@@ -2746,8 +2812,22 @@ def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
             mode = "new"  # a new row for this item, same order ID
         out.append({"item": item, "label": label, "name": one_line(name), "charm": one_line(charm), "need": need,
                     "row": o.get("id", ""), "mode": mode, "tagged": bool(tags),
-                    "extra_names": [one_line(x) for x in x_names], "extra_charms": x_charms})
+                    "extra_names": [one_line(x) for x in x_names], "extra_charms": x_charms,
+                    "not_caption": bool(o.get("_not_caption")) and item == "passport cover"})
     return out if any(e["need"] or e["extra_names"] or e["extra_charms"] for e in out) else []
+
+
+def charm_spot(row: Dict[str, Any], name: str, item: str) -> int:
+    """Which part of a row's "1, 32 | 1, 31" charms is this piece's (-1: the charms aren't given piece by piece)."""
+    parts = (row.get("charm") or "").split("|")
+    if len(parts) < 2:
+        return -1
+    kinds = [cat.items_in(m.group(1)) if (m := re.match(r"\s*([^:]{1,40}):", x)) else [] for x in parts]
+    names = [clean for x in engraving.piece_names(row) for clean in ([y for _, y in engraving.item_names([x])] or [x])]
+    spots = [i for i, ks in enumerate(kinds) if any(engraving.same_item(k, item) for k in ks)] if item and all(kinds) else \
+        list(range(len(parts))) if len(names) == len(parts) else []
+    same = [i for i in spots if len(names) == len(parts) and engraving._same_name(names[i], name)]
+    return (same or (spots if len(spots) == 1 else []) or [-1])[0]
 
 
 async def save_extras(entries: List[Dict[str, Any]]) -> None:
@@ -2755,19 +2835,28 @@ async def save_extras(entries: List[Dict[str, Any]]) -> None:
     (Orders and Chats show them with Payment confirmed / Drop). Extra charms move to the order's extra charms."""
     for row_id in {e["row"] for e in entries if e["row"]}:
         mine = [e for e in entries if e["row"] == row_id]
-        names = " | ".join(dict.fromkeys(x for e in mine for x in e.get("extra_names", [])))
-        charms_x = [c for e in mine for c in e.get("extra_charms", [])]
-        row = await db().fetchrow("SELECT charm, extra_charms, extra_names, extra_paid FROM orders WHERE id=$1", row_id)
+        row = await db().fetchrow("SELECT product_name, charm, extra_charms, extra_names, extra_paid FROM orders WHERE id=$1", row_id)
         if not row or row["extra_paid"]:
             continue
-        charm, waiting = row["charm"] or "", row["extra_charms"] or ""
-        if charms_x:
-            kept = split_charms(charm)
-            for c in charms_x:
+        before = [x.strip() for x in (row["extra_names"] or "").split("|") if x.strip()]
+        names = " | ".join(dict.fromkeys(before + [x for e in mine for x in e.get("extra_names", [])]))
+        parts, waiting = [x.strip() for x in (row["charm"] or "").split("|")], row["extra_charms"] or ""
+        for e in mine:
+            spot = charm_spot(dict(row), e["name"], e["item"])
+            tag = re.match(r"\s*[^:]{1,40}:\s*", parts[max(spot, 0)]) if spot >= 0 else None
+            tag = tag.group(0) if tag else ""
+            kept, moved = split_charms(parts[max(spot, 0)][len(tag):]), []
+            for c in e.get("extra_charms", []):
                 if c in kept:
                     kept.reverse(); kept.remove(c); kept.reverse()  # the last one given is the extra
-            charm, waiting = ", ".join(kept), ", ".join(x for x in (waiting, ", ".join(charms_x)) if x)
-        if names != (row["extra_names"] or "") or charms_x:
+                    moved.append(c)
+            if moved:
+                parts[max(spot, 0)] = tag + ", ".join(kept)
+                text = ", ".join(moved)
+                waiting = "; ".join(x for x in (waiting, f"{e['name']}: {text}") if x) if spot >= 0 else \
+                    ", ".join(x for x in (waiting, text) if x)
+        charm = " | ".join(parts)
+        if names != (row["extra_names"] or "") or charm != (row["charm"] or ""):
             await db().execute("UPDATE orders SET extra_names=$2, charm=$3, extra_charms=$4 WHERE id=$1",
                                row_id, names, charm, waiting)
 
@@ -2968,6 +3057,10 @@ async def pdf_annotate(
             await breathe()
         warnings = await record_label_customers(seen_customers, file.filename or "labels.pdf")
         plan = await asyncio.to_thread(plan_labels, [(ids, q, t) for _, ids, t, q in labels], orders)
+        times: Dict[str, int] = {}  # labels per order: names of an order on 2+ labels aren't extra ones of one label
+        for _, ids, _, _ in labels:
+            for x in set(ids):
+                times[x] = times.get(x, 0) + 1
         for i, (text, detected, title, qty) in enumerate(labels):
             pno = str(i + 1)
             if override_map.get(pno) == "__none__":
@@ -3006,6 +3099,8 @@ async def pdf_annotate(
                 order = label_order(order, detected, plan[i]["piece"], plan[i]["pieces"], qty, plan[i]["share"])
                 if plan[i]["pieces"] > 1:
                     items = [label_order(o, detected, plan[i]["piece"], plan[i]["pieces"], qty, plan[i]["share"]) for o in items]
+                if plan[i]["pieces"] > 1 or any(times.get(x, 0) > 1 for x in detected):
+                    order, items = {**order, "_shared": True}, [{**o, "_shared": True} for o in items]
                 page_names[i] = (items or [order], title, qty, "")
                 page_rows[i] = items or [order]
                 box = None if check else product_stamp(items or [order], title, qty, listings[i])
@@ -5750,7 +5845,8 @@ def form_set_rows(text: str, saved: List[Dict[str, Any]]) -> List[Dict[str, Any]
     for item in order_form.parse_sets(text):
         kind = (cat.items_in(item["title"]) or [""])[0]
         mine = [r for r in saved if not engraving.items_of(r) or any(engraving.same_item(kind, i) for i in engraving.items_of(r))]
-        old = engraving.piece_names(mine[0]) if mine else []
+        old = [clean for x in (engraving.piece_names(mine[0]) if mine else [])
+               for clean in ([y for _, y in engraving.item_names([x])] or [x])]
         given = item["names"]
         blank = lambda n: n in ("", order_form.SAME)  # noqa: E731
         names = [old[i] if blank(n) and i < len(old) and len(old[i]) > order_form.NAME_CHARS else n for i, n in enumerate(given)]
@@ -5791,6 +5887,76 @@ async def form_saved(channel: str, customer: str, order_id: str) -> Tuple[str, s
     return own_names(rows[-1]), rows[-1]["charm"] or ""
 
 
+def one_row_each(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Owner (24 Dec 2026): two of the same item in a combo (2 passport covers) are pieces of one row, set by set:
+    "Asha | Ravi", each with its own charm and colour; never one more row, which the label would print again."""
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        first = next((x for x in out if r["item"] and engraving.same_item(x["item"], r["item"])), None)
+        if first is None:
+            out.append({**r, "pieces": [list(r["sets"])], "colours": [r["colour"]], "checks": [r["check"]]})
+        else:
+            first["pieces"].append(list(r["sets"])); first["colours"].append(r["colour"]); first["checks"].append(r["check"])
+    for r in out:
+        if len(r["pieces"]) < 2:
+            continue
+        each = [(name, charm, c) for one_set in zip(*r["pieces"]) for (name, charm), c in zip(one_set, r["colours"]) if name]
+        r["product_name"] = " | ".join(n for n, _, _ in each)
+        r["charm"] = " | ".join(c or "-" for _, c, _ in each) if any(c not in ("", "-") for _, c, _ in each) else ""
+        r["colour"] = " | ".join(c or "-" for _, _, c in each) if any(c for _, _, c in each) else ""
+        r["check"] = "; ".join(x for x in r["checks"] if x)
+    return out
+
+
+async def drop_old_rows(left: List[Dict[str, Any]], kinds: List[str]) -> None:
+    """A combo form gives all of its items: rows of the same items left from an earlier form are replaced by it."""
+    for r in left:
+        own = engraving.items_of(r)
+        if own and r["source"] == "whatsapp" and not r["extra_paid"] and all(any(engraving.same_item(i, k) for k in kinds if k) for i in own):
+            await db().execute("DELETE FROM orders WHERE id=$1", r["id"])
+            log.info("Order form: an earlier form's row was replaced (order row %s)", r["id"])
+
+
+async def save_twins(channel: str, customer: str, order_id: str, kind: str, items: List[Dict[str, str]],
+                     target: Optional[Dict[str, Any]], first: Dict[str, Any], tagged: bool) -> Dict[str, Any]:
+    """Save a combo form's items of one kind (2 passport covers) on one order row, a piece each."""
+    done, x_names, x_charms, checks = [], [], [], []
+    for it in items:
+        name = capitalize_engraving_name(it["name"].replace("|", "/"))
+        charm, bad = set_charm(it["charm"]) if it["charm"] else ("-", "")
+        charm, over = limit_charms("" if charm == "-" else charm, kind, it["caption"] == "yes")
+        x_charm, x_bad = set_charm(it["xcharm"]) if it["xcharm"] else ("-", "")
+        problems = [f"{label} {v}" for label, v in (("charm", bad), ("extra charm", x_bad)) if v]
+        if not name:
+            continue  # a box left blank: the label leaves it blank and the bot asks
+        x_names += [capitalize_engraving_name(x) for x in it["xname"].split(" | ") if x]
+        more = ", ".join(x for x in (over, "" if x_charm == "-" else x_charm) if x)
+        x_charms += [f"{name}: {more}"] if more else []
+        checks += problems
+        done.append((it["title"], name, charm, it["colour"], problems))
+    if not done:
+        return {"done": [], "extra": False}
+    base = target or first
+    notes = [x for x in (p.strip() for p in (base["notes"] or "").split(";")) if x and not x.startswith(("Check charm:", "Item:"))]
+    notes = ([f"Item: {item_label(kind)}"] if tagged else []) + notes + ([f"Check charm: {', '.join(checks)}"] if checks else [])
+    joined = lambda k: " | ".join(d[k] or "-" for d in done) if any(d[k] for d in done) else ""  # noqa: E731
+    names, colour = " | ".join([d[1] for d in done] + x_names), joined(3)
+    old = target or {}
+    new_names, new_charms = " | ".join(x_names) or old.get("extra_names") or "", "; ".join(x_charms) or old.get("extra_charms") or ""
+    changed = new_names != (old.get("extra_names") or "") or new_charms != (old.get("extra_charms") or "")
+    if target:
+        await db().execute(
+            "UPDATE orders SET product_name=$2, charm=$3, notes=$4, colour=CASE WHEN $5 <> '' THEN $5 ELSE colour END, "
+            "extra_names=$6, extra_charms=$7, extra_paid=CASE WHEN $8 THEN false ELSE extra_paid END WHERE id=$1",
+            target["id"], names, joined(2), "; ".join(notes), colour, new_names, new_charms, changed)
+    else:
+        row = await insert_order({"order_id": order_id, "product_name": names, "charm": joined(2), "colour": colour,
+                                  "notes": "; ".join(notes), "extra_charms": new_charms, "source": "whatsapp",
+                                  "channel": channel, "customer_phone": customer})
+        await db().execute("UPDATE orders SET extra_names=$2 WHERE id=$1", row["id"], new_names)
+    return {"done": done, "extra": bool(new_names or new_charms)}
+
+
 async def save_form_items(channel: str, customer: str, order_id: str, text: str) -> Optional[Dict[str, Any]]:
     """Owner (23 Dec 2026): a form for one set, saved as it was filled: each item of a combo gets its own name, charm and
     colour, and an extra name or charm (Rs 20 each) waits on the order for the payment. None when the form is one item
@@ -5807,8 +5973,22 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
             await db().execute("UPDATE orders SET colour=$2 WHERE id=$1", saved[0]["id"], items[0]["colour"])
         return None
     left, done, extra = list(saved), [], False
-    for it in items:
-        kind = (cat.items_in(it["title"]) or [""])[0]
+    kinds = [(cat.items_in(it["title"]) or [""])[0] for it in items]
+    alike = lambda k: [it for it, x in zip(items, kinds) if k and engraving.same_item(x, k)]  # noqa: E731
+    for it, kind in zip(items, kinds):
+        twins = alike(kind)
+        if len(twins) > 1:  # two of the same item: one row, "Asha | Ravi", each with its own charm and colour
+            if it is not twins[0]:
+                continue
+            same = [r for r in left if any(engraving.same_item(kind, i) for i in engraving.items_of(r))] or \
+                [r for r in left if not engraving.items_of(r)]
+            got = await save_twins(channel, customer, order_id, kind, twins, same[0] if same else None, saved[0],
+                                   len(twins) < len(items))
+            if same:
+                left.remove(same[0])
+            done += got["done"]
+            extra = extra or got["extra"]
+            continue
         same = [r for r in left if any(engraving.same_item(kind, i) for i in engraving.items_of(r))] if kind else []
         target = (same or [r for r in left if not engraving.items_of(r)] or ([] if combo else left) or [None])[0]
         if not target and not (it["name"] or it["charm"] or it["colour"]):
@@ -5821,7 +6001,7 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
             charm = old.get("charm") or ""
         x_charm, x_bad = set_charm(it["xcharm"]) if it["xcharm"] else ("-", "")
         x_charms = ", ".join(x for x in (over, "" if x_charm == "-" else x_charm) if x)
-        x_names = capitalize_engraving_name(it["xname"].replace("|", "/"))
+        x_names = " | ".join(capitalize_engraving_name(x) for x in it["xname"].split(" | "))
         # the form doesn't show extras given before: a blank box keeps them (paid ones are already on the order)
         kept_names, kept_charms = old.get("extra_names") or "", old.get("extra_charms") or ""
         new = bool(x_names and x_names != kept_names or x_charms and x_charms != kept_charms)
@@ -5846,15 +6026,48 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
                                       "channel": channel, "customer_phone": customer})
             await db().execute("UPDATE orders SET extra_names=$2 WHERE id=$1", row["id"], x_names)
         done.append((it["title"], name, charm, it["colour"] or old.get("colour") or "", problems))
+    if combo:
+        await drop_old_rows(left, kinds)
     tag = lambda k: " | ".join(f"{d[0]}: {d[k] or '-'}" if combo else d[k] for d in done)  # noqa: E731
     return {"product_name": tag(1), "charm": tag(2) if any(d[2] for d in done) else "", "one": True, "extra": extra,
             "colour": tag(3) if any(d[3] for d in done) else "", "quantity": "",
             "check": "; ".join(f"Check {', '.join(d[4])}" for d in done if d[4])}
 
 
+async def drop_unpaid(channel: str, customer: str, order_id: str, text: str) -> None:
+    """Owner (24 Dec 2026): asked at label time to pay for the extras or edit the form, the customer edited the form: the
+    unpaid extras asked for go (the form's own extras are saved after this), and so does the waiting payment, unless a
+    payment screenshot came."""
+    if not re.search(r"^Order form$", text or "", re.M):
+        return
+    c = await db().fetchrow("SELECT details_ask, inquiry_status, inquiry_topic, inquiry_option, inquiry_order_id, inquiry_photos "
+                            "FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", channel, customer)
+    ask = c["details_ask"] if c and isinstance(c["details_ask"], dict) else {}
+    if ask.get("order_id") != order_id or not any(e.get("extra_names") or e.get("extra_charms") for e in ask.get("entries") or []):
+        return
+    waiting = c["inquiry_status"] in ("open", "in_progress") and c["inquiry_topic"] == "payment" and c["inquiry_option"] == "extra" \
+        and c["inquiry_order_id"] == order_id
+    if waiting and c["inquiry_photos"]:
+        return  # paid, waiting for the team's check
+    for r in await db().fetch("SELECT id, product_name, charm, notes, extra_names FROM orders WHERE channel=$1 AND customer_phone=$2 "
+                              "AND order_id=$3 AND NOT extra_paid", channel, customer, order_id):
+        drop = [x.strip() for x in (r["extra_names"] or "").split("|") if x.strip()]
+        name, charm = drop_names(r["product_name"] or "", r["charm"] or "", drop)
+        if not name:  # the extra name is now the only one
+            name, charm = r["product_name"] or "", r["charm"] or ""
+        notes = r["notes"] or ""
+        if "Caption passport cover: yes" not in text:
+            notes = "; ".join(x for x in (t.strip(" ;") for t in engraving._CAPTION_NOTE.sub(";", notes).split(";")) if x)
+        await db().execute("UPDATE orders SET product_name=$2, charm=$3, notes=$4, extra_names='', extra_charms='' WHERE id=$1",
+                           r["id"], name, charm, notes)
+    await db().execute("UPDATE wa_contacts SET details_ask=NULL, inquiry_status=CASE WHEN $3 THEN 'resolved' ELSE inquiry_status END "
+                       "WHERE number_label=$1 AND customer_phone=$2", channel, customer, waiting)
+
+
 async def save_form_sets(channel: str, customer: str, order_id: str, text: str) -> Optional[Dict[str, Any]]:
     """Save a form's sets on the order (one row per item when there are several). Returns what to show the customer:
     {"product_name", "charm", "quantity", "check"}; None when nothing more than the bot's own reading is needed."""
+    await drop_unpaid(channel, customer, order_id, text)
     qty = order_form.quantity(text)
     if qty < 2:
         return await save_form_items(channel, customer, order_id, text)
@@ -5865,14 +6078,15 @@ async def save_form_sets(channel: str, customer: str, order_id: str, text: str) 
     if not rows:
         return None
     left, first = list(saved), saved[0]
-    for row in rows:
+    merged = one_row_each(rows)
+    for row in merged:
         same = [r for r in left if any(engraving.same_item(row["item"], i) for i in engraving.items_of(r))] if row["item"] else []
-        target = (same or [r for r in left if not engraving.items_of(r)] or (left if len(rows) == 1 else []) or [None])[0]
+        target = (same or [r for r in left if not engraving.items_of(r)] or (left if len(merged) == 1 else []) or [None])[0]
         base = target or first
         # a check from an earlier form is replaced; a combo's rows say which item they are
         notes = [x for x in (p.strip() for p in (base["notes"] or "").split(";")) if x and not x.startswith("Check charm:")]
         if len(rows) > 1 and row["item"]:
-            notes = [f"Item: {item_label(row['item'])}"] + [x for x in notes if not x.startswith("Item:")]
+            notes = [f"Item: {item_label(row['item'])}"] * (len(merged) > 1) + [x for x in notes if not x.startswith("Item:")]
         notes_text = "; ".join(notes + ([row["check"]] if row["check"] else []))
         if target:
             left.remove(target)
@@ -5883,6 +6097,8 @@ async def save_form_sets(channel: str, customer: str, order_id: str, text: str) 
         else:
             await insert_order({"order_id": order_id, "product_name": row["product_name"], "charm": row["charm"], "colour": row["colour"],
                                 "quantity": str(qty), "notes": notes_text, "source": "whatsapp", "channel": channel, "customer_phone": customer})
+    if len(rows) > 1:
+        await drop_old_rows(left, [r["item"] for r in merged])
     one = len(rows) == 1
     tag = lambda r, v: v if one else f"{r['title']}: {v}"  # noqa: E731
     cells = lambda k: " | ".join(tag(r, r["sets"][n][k] or "-") for n in range(qty) for r in rows)  # noqa: E731  set by set
@@ -5944,7 +6160,7 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
         data = data[0] if data else {}
     if not isinstance(data, dict):
         return None
-    limits = {"order_id": 40, "product_name": 300, "colour": 30, "charm": 200, "quantity": 10, "notes": 200, "caption": 300}
+    limits = {"order_id": 40, "product_name": 300, "colour": 300, "charm": 200, "quantity": 10, "notes": 200, "caption": 300}
     out = {k: str(data.get(k) or "").strip()[: limits[k]] for k in DETAIL_KEYS}
     out = {k: v for k, v in out.items() if v}
     d = parse_order_date(data.get("order_date"))
@@ -6372,8 +6588,11 @@ def details_ask_text(order_id: str, entries: List[Dict[str, Any]]) -> str:
         lines.append("")
         lines.append("You sent more than your set includes:")
         lines += [f"- {label}: extra {what}" for label, what in extra]
-        lines.append(f"Each extra name or charm is ₹20 (total ₹{20 * len(extra)}). Our team will share the payment details "
-                     "here. After the payment, they are added to your order; without it, your order is made with the included ones.")
+        if any(e.get("not_caption") for e in entries):
+            lines.append("Your product is not a Caption passport cover: each cover includes 1 name and 2 charms.")
+        lines.append(f"Each extra name or charm is ₹20 (total ₹{20 * len(extra)}). To add them, please pay with the QR code we "
+                     "send next and share the payment screenshot here. To change your details instead, please edit the form. "
+                     "Without the payment, your order is made with the included ones.")
     return "\n".join(lines)
 
 
@@ -6398,8 +6617,15 @@ async def send_detail_asks(asks: List[Dict[str, Any]]) -> int:
             await db().execute("UPDATE wa_contacts SET details_ask=$3, details_ask_at=now() WHERE number_label=$1 AND customer_phone=$2",
                                a["channel"], a["phone"], {"order_id": a["order_id"], "entries": a["entries"]})
             language = await chat_language(a["channel"], a["phone"], "")
-            await send_wa(cfg, a["phone"], await localize_reply(details_ask_text(a["order_id"], a["entries"]), language))
+            text = await localize_reply(details_ask_text(a["order_id"], a["entries"]), language)
+            extras = any(e.get("extra_names") or e.get("extra_charms") for e in a["entries"])
+            # Owner (24 Dec 2026): more than the SKU takes: pay for the extras (QR) or edit the form
+            if not (extras and len(text) <= 1000 and await send_order_form(
+                    cfg, a["phone"], text, a["order_id"], *await form_saved(a["channel"], a["phone"], a["order_id"]), edit=True)):
+                await send_wa(cfg, a["phone"], text)
             sent += 1
+            if extras:
+                await ask_extra_payment(cfg, a["phone"], a["order_id"], language)
         except Exception:  # noqa: BLE001
             log.exception("Asking for missing details failed for order %s", a.get("order_id"))
     return sent

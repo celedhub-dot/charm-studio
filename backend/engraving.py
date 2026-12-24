@@ -41,7 +41,7 @@ def label_listing(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[Optio
                 qty = max(1, min(int(vals[2]), 50))
             hit = cat.sku_match(sku, products, "meesho")
             if hit:
-                title = cat.product_text(hit)
+                title = listing_title(hit)
     except ValueError:
         pass
     # Meesho invoice: the product description sits under the Description...Total headers, until the HSN code
@@ -70,8 +70,17 @@ def label_listing(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[Optio
             # Rule (Master Prompt): the label's quantity is the number of sets: every row of this SKU counts
             qty = max(1, min(sum(q for s, _, q in rows if s.casefold() == sku.casefold()), 50))
             hit = cat.sku_match(sku, products, "flipkart")
-            title = cat.product_text(hit) if hit else printed
+            title = listing_title(hit) if hit else printed
     return hit, title[:300], qty
+
+
+def listing_title(hit: Dict[str, str]) -> str:
+    """The listing's title with its checked contents; a Caption passport cover is named, as many titles leave it out."""
+    title = cat.product_text(hit)
+    if re.search(r"caption", f"{hit.get('products_fixed') or ''} {hit.get('sku') or ''}", re.I) and not re.search(r"caption", title, re.I):
+        m = re.match(r"\[set:[^\]]*\]", title)
+        title = f"{m.group(0)} Caption{title[m.end():]}" if m else f"Caption {title}"
+    return title
 
 
 _FK_ROW = re.compile(r"^\d{1,2}\s+(.+?)\s*\|\s*(.+)$")
@@ -161,7 +170,10 @@ TWO_SIDED = ("metal keychain", "keychain")
 
 
 def caption_cover(order: Dict[str, Any]) -> bool:
-    """A Caption passport cover: caption lines saved, or the customer confirmed it (form or chat)."""
+    """A Caption passport cover: the label's SKU is one (fit_rows); without a known SKU, caption lines saved or the
+    customer's word (form or chat)."""
+    if "_caption" in order:
+        return order["_caption"]
     return bool((order.get("caption") or "").strip()) or bool(re.search(r"caption\s+passport", order.get("notes") or "", re.I))
 
 
@@ -315,13 +327,168 @@ def share_names(names: List[str], n: int) -> List[Tuple[str, int]]:
     return [(x, 1) for x in names] + [("", 1)] * (n - len(names))
 
 
+_CAPTION_NOTE = re.compile(r"\s*[^;.]*\bcaption\s+passport[^;.]*[;.]?", re.I)
+
+
+def _key(name: str) -> str:
+    both = front_back(name)
+    return " ".join(re.findall(r"[^\W_]+", (both[0] if both else name).casefold())) or name.strip()
+
+
+def _same_name(a: str, b: str) -> bool:
+    """"Asha", "asha" and "Asha Rao" saved in different rows are one person's name, written again."""
+    x, y = _key(a).split(), _key(b).split()
+    return bool(x and y) and (x == y or set(x) <= set(y) or set(y) <= set(x))
+
+
+def _own_part(value: str, names: List[str], k: int, item: str) -> str:
+    """The charm / colour of a row's k-th name: "1 | 2", "Asha: 1 | Ravi: 2" or "Wallet: 1 | Diary: 2"."""
+    parts = [x.strip() for x in (value or "").split("|")]
+    tags = [re.match(r"\s*([^:]{1,40}):\s*(.*)$", x) for x in parts]
+    kinds = [cat.items_in(m.group(1)) if m else [] for m in tags]
+    if all(kinds):
+        mine = [m.group(2).strip() for m, ks in zip(tags, kinds) if any(same_item(i, item) for i in ks)]
+        return mine[k] if k < len(mine) else mine[0] if len(mine) == 1 else ""
+    if len(parts) == len(names):
+        return tags[k].group(2).strip() if tags[k] else parts[k]
+    named = next((m.group(2).strip() for m in tags if m and _same_name(m.group(1), names[k])), None)
+    return named if named is not None else parts[0] if len(parts) == 1 and not tags[0] else ""
+
+
+def _row_pieces(o: Dict[str, Any], item: str, cap: int, single: bool) -> List[Dict[str, Any]]:
+    """The pieces an order row holds for one item: [{name, charm, colour, back, row, at}]."""
+    names = piece_names(o)
+    given = item_names(names)
+    if names and len(given) == len(names):
+        names = [x for kinds, x in given if any(same_item(i, item) for i in kinds)]
+    elif items_of(o) and not any(same_item(i, item) for i in items_of(o)):
+        return []
+    split = [x.strip() for x in re.split(r"\s+/\s+", names[0]) if x.strip()] if len(names) == 1 and not front_back(names[0]) else []
+    if len(split) == cap > 1:
+        names = split
+    back = ""
+    if item in TWO_SIDED and cap == 1 and len(names) == 2 and not any(front_back(x) for x in names):
+        names, back = names[:1], names[1]  # Rule: a metal keychain's back side is free
+    return [{"name": _WHOSE_RX.sub("", x) or x, "charm": _own_part(o.get("charm") or "", names, k, item), "back": back,
+             "colour": _own_part(o.get("colour") or "", names, k, item), "row": o, "at": k}
+            for k, x in enumerate(names) if _key(x) not in ("", "-")]
+
+
+def fit_rows(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Dict[str, Any]]:
+    """Owner (24 Dec 2026): the label holds only what its SKU and quantity need. The rows to print from:
+    - sku_rows: only the SKU's items;
+    - several rows (or a bigger quantity) saved for one item, more than the label takes: a form sent again or two of the
+      same item in a combo. Each different name is used once with its latest charm and colour, the names beyond are extra;
+    - Caption passport cover only when the SKU is one: else 1 name and 2 charms per cover, the rest (also caption
+      lines) is extra, and the label says so (_not_caption)."""
+    orders = sku_rows(orders, title)
+    if not orders or not cat.has_set(title) or any("_caption" in o for o in orders):
+        return orders
+    sku, counts = cat.items_in(title), cat.set_counts(title)
+    caption, combo = bool(re.search(r"caption", title, re.I)), len(sku) > 1
+    rows = []
+    for o in orders:
+        asked = caption_cover(o)
+        o = {**o, "_caption": caption}
+        if "passport cover" in sku and asked and not caption:
+            lines = " ".join((o.get("caption") or "").split())
+            o.update(_not_caption=True, _caption_text=lines, caption="",
+                     notes="; ".join(x for x in (t.strip(" ;.") for t in _CAPTION_NOTE.sub(";", o.get("notes") or "").split(";")) if x))
+            names = piece_names(o)
+            if len(names) == 1 and not front_back(names[0]) and (not combo or items_of(o) == ["passport cover"]):
+                split = [x.strip() for x in re.split(r"\s+/\s+", names[0]) if x.strip()]
+                takes = label_takes(title, qty) if not combo else qty * counts.get("passport cover", 1)
+                if len(split) > max(1, takes):  # the form's 2nd and 3rd name boxes are for a Caption cover
+                    o["product_name"] = " | ".join(split)
+        rows.append(o)
+    if any(o.get("_stray") or o.get("_shared") for o in rows):
+        return rows  # several labels under one order: which name is whose isn't known here
+    pieces = _pieces(rows, title, qty)
+    age = {id(o): (str(o.get("created_at") or ""), k) for k, o in enumerate(rows)}
+    fixed: List[Dict[str, Any]] = []
+    done: List[str] = []
+    for item in sku:
+        cap = qty * next((c for i, c in counts.items() if same_item(i, item)), 1) if combo else label_takes(title, qty)
+        own = [o for o in rows if _row_pieces(o, item, cap, not combo)]
+        if combo and any(not items_of(o) and len(item_names(piece_names(o))) < len(piece_names(o)) for o in own):
+            continue  # one name for the whole set
+        # a row of another item that also names this one: every item's details were saved together, later
+        moved = [o for o in own if items_of(o) and not any(same_item(i, item) for i in items_of(o))]
+        total = sum(n for i, _, _, n in pieces if same_item(i, item))
+        if not own or not (total > cap or (moved and len(own) > 1)):
+            continue
+        done.append(item)
+        by_age = sorted(own, key=lambda o: age[id(o)], reverse=True)  # the latest first
+        found = [_row_pieces(o, item, cap, not combo) for o in by_age]
+        latest = found[0]
+        if any(by_age[0] is o for o in moved) and len(latest) >= cap:
+            found = [latest]  # every item was given again, later: that is what counts
+        if len(latest) >= cap and all(any(_same_name(x["name"], y["name"]) for y in latest) for f in found[1:] for x in f):
+            picks = latest
+        else:
+            picks = []
+            if all(len(f) == 1 for f in found):
+                found = found[::-1]  # a name per row: in the order they were given
+            # a row's first name goes with its own charm and colour; a copy of another row's name doesn't
+            flat = [x for f in found for x in f]
+            for x in sorted(flat, key=lambda x: x["at"] > 0 and any(y["at"] == 0 and _same_name(x["name"], y["name"]) for y in flat)):
+                old = next((y for y in picks if _same_name(x["name"], y["name"])), None)
+                if old is None:
+                    picks.append(x)
+                elif len(found) > 1 and x["at"] == old["at"] and age[id(x["row"])] > age[id(old["row"])]:
+                    picks[picks.index(old)] = x
+            if len(picks) <= cap:
+                picks.sort(key=lambda x: (age[id(x["row"])], x["at"]))
+        keep, rest = picks[:cap], picks[cap:]
+        rest = [x for k, x in enumerate(rest) if not any(_key(x["name"]) == _key(y["name"]) for y in keep + rest[:k])]
+        if len(keep) < cap and cap % len(keep) == 0:
+            keep = keep * (cap // len(keep))
+        last = len(keep) - 1
+        for k, x in enumerate(keep):
+            over = [y["name"] for y in rest] if k == last and item not in cat.NO_EXTRA else []
+            o = x["row"]
+            fixed.append({**o, "product_name": x["name"], "charm": x["charm"], "colour": x["colour"], "quantity": str(qty),
+                          "notes": "; ".join(t for t in (
+                              f"Item: {item.capitalize()}", _without_tags(o),
+                              f"Check charm: {o['charm']}" if o.get("charm") and not x["charm"] and cat.NEEDS[item][1] else "") if t),
+                          "_piece": PieceName(x["name"], over, x["back"]),
+                          "_caption_text": o.get("_caption_text", "") if not any(y["row"] is o for y in keep[:k]) else ""})
+    if not fixed:
+        return rows
+    is_done = lambda i: any(same_item(i, d) for d in done)  # noqa: E731
+    left = []
+    for o in rows:
+        names = item_names(piece_names(o))
+        kinds = items_of(o) or [i for ks, _ in names for i in ks] or list(sku)
+        if not all(is_done(i) for i in kinds):
+            left.append(o)
+    return left + fixed
+
+
 def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
+    """Everything to engrave for one label, as its SKU and quantity need: (item, its order row, name, how many)."""
+    out = []
+    told: set = set()
+    for item, o, name, n in _pieces(fit_rows(orders, title, qty), title, qty):
+        extra = list(getattr(name, "extra", []))
+        if extra:  # a name written again isn't one more name
+            kept = {_key(str(x)) for i, r, x, _ in out if r is o and i == item} | {_key(str(name))}
+            extra = [x for k, x in enumerate(extra) if _key(x) not in kept | {_key(y) for y in extra[:k]}]
+        if o.get("_caption_text") and same_item(item, "passport cover") and id(o) not in told:
+            told.add(id(o))
+            extra.append(o["_caption_text"])  # a caption on a cover whose SKU has none
+        if extra != list(getattr(name, "extra", [])):
+            name = PieceName(str(name), extra, getattr(name, "back", ""))
+        out.append((item, o, name, n))
+    return out
+
+
+def _pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
     """Everything to engrave for one label: (item, its order row, name, how many). Rules:
     - a combo has each of its items once per set: "4 items" for a 4-in-1 counts the items, it isn't 4 sets;
     - an item the listing names but the order's item rows don't is printed without a name (the bot asks for it);
     - a couple set's or bulk order's names are separate pieces;
     - a set holding 2 of an item ('[set: 2 passport cover]', from the shop's checked contents) has 2 pieces of it per set."""
-    orders = sku_rows(orders, title)
     in_title = cat.items_in(title) if title else []
     counts = cat.set_counts(title)
     tagged = [items_of(o) for o in orders]
@@ -334,6 +501,9 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
     checked = len(in_title) > 1 and cat.has_set(title)
     out: List[Tuple[str, Dict[str, Any], str, int]] = []
     for o, own in zip(orders, tagged):
+        if "_piece" in o:
+            out.append((own[0], o, o["_piece"], 1))  # fitted to the SKU already (fit_rows)
+            continue
         names = piece_names(o)
         try:
             n = max(1, min(int(str(o.get("quantity") or "").strip() or qty), 50))
@@ -547,7 +717,7 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
     A passport cover's caption lines follow its name."""
     if not orders:
         return [("missing", [detected or "no order ID"])]
-    given, orders = orders, sku_rows(orders, title)
+    given, orders = orders, fit_rows(orders, title, qty)
     out: List[Tuple[str, List[str]]] = []
     has_combo = len(cat.items_in(title)) > 1 or len({i for o in orders for i in items_of(o)}) > 1
     for item, o, name, n in label_pieces(orders, title, qty):

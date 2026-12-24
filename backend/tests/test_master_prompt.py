@@ -81,9 +81,9 @@ try:
     check("extra charm 7" in msg and "₹20" in msg and "total ₹20" in msg, "the message names the extra and the charge", msg)
     box = server.product_stamp([row(product_name="Asha", charm="5, 7", quantity="2")], WALLET, 2, W)[1]
     check(server.EXTRA_NOTE not in box, "two wallets with two charms: nothing extra", box)
-    box = server.product_stamp([row(product_name="Riya", charm="1, 2, 3", caption="Happy journey")], "[set: passport cover] Cover",
-                               1, {"products_fixed": "MK Passport Cover"})[1]
-    check(server.EXTRA_NOTE not in box, "a passport cover with a caption takes 3 charms", box)
+    box = server.product_stamp([row(product_name="Riya", charm="1, 2, 3", caption="Happy journey")], "[set: passport cover] Caption Cover",
+                               1, {"products_fixed": "Caption Passport Cover"})[1]
+    check(server.EXTRA_NOTE not in box, "a Caption passport cover takes 3 charms", box)
 
     print("Missing details")
     box = server.product_stamp([row(product_name="")], WALLET, 1, W)[1]
