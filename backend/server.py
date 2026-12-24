@@ -235,11 +235,26 @@ BOT_RULE: Dict[str, Any] = {}
 RULE_CHARMS: Dict[str, int] = {}  # charms included per item type, from the BOT Rule's categories
 
 
+PRODUCT_EXTRA: List[Tuple[str, str]] = []  # product names staff added (name, item type)
+
+
+def know_names() -> None:
+    """Items and main categories the team added are understood by their name (a form's "Fridge magnet"): a category
+    is the item type of the first item listed in it."""
+    cat.KNOWN_NAMES.clear()
+    cat.KNOWN_NAMES.update({n.lower(): i for n, i in PRODUCT_EXTRA if i in cat.NEEDS})
+    for c in BOT_RULE.get("categories") or []:
+        kinds = [k for n in (c.get("items") or "").split(",") for k in cat.items_in(n.strip())]
+        if kinds and not cat.items_in(c["title"]):
+            cat.KNOWN_NAMES[c["title"].lower()] = kinds[0]
+
+
 def apply_bot_rule(rule: Dict[str, Any]) -> None:
     """Rule (BOT Rule sheet, Settings > Bot setting): which items take no extra name/charm and how many charms each
     includes; the form and the menu read BOT_RULE directly."""
     BOT_RULE.clear()
     BOT_RULE.update(bot_rule.clean(rule))
+    know_names()
     no_extra, included = bot_rule.item_rules(BOT_RULE, cat.items_in)
     cat.NO_EXTRA.clear()
     cat.NO_EXTRA.update(no_extra)
@@ -2683,6 +2698,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         colour = one_line(_piece_value(o, name, "colour"))
         if colour and re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", colour):
             colour = per_item(colour, [item], False).get(item, "")
+        elif not colour and "|" in (o.get("colour") or "") and ":" not in o["colour"]:
+            colour = one_line(o["colour"])  # colours that can't be told apart: Check Colour, never left out silently
         caption = caption_lines(o) if item == "passport cover" else []
         takes_name = not item or cat.NEEDS.get(item, (True, True))[0]
         missing = missing or (takes_name and not one_line(name))
@@ -2721,6 +2738,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
                 if charm and charm != "-" and (not item or cat.NEEDS.get(item, (True, True))[1] or "logo" in charm.lower()):
                     line += f"  Charm - {one_line(charm)}"
             shown_colour = bot_rule.label_colour(BOT_RULE, pname, item, colour, cat.items_in) if colour else ""
+            if shown_colour == bot_rule.CHECK_COLOUR:
+                shown_colour += f" ({truncate(colour, 40)})"  # what the customer asked for
             if shown_colour:
                 line += f"  Colour - {shown_colour}"
             sets[min(k, len(sets) - 1)] += [Big(line)] + caption
@@ -10218,8 +10237,6 @@ async def save_template_settings(payload: TemplateSettingsIn):
 
 CATALOGUE: List[Dict[str, str]] = []
 
-
-PRODUCT_EXTRA: List[Tuple[str, str]] = []  # product names staff added (name, item type)
 CUSTOM_CHARMS: Dict[str, int] = {}  # items added with "+ New Item": charms included
 ENGRAVING_KINDS = {"leather": "Leather Strip", "direct": "Direct on Product", "none": "Not Required"}
 
@@ -10258,6 +10275,8 @@ async def load_catalogue() -> None:
     for r in await db().fetch("SELECT item, name_req, charms, engraving FROM custom_items"):
         register_custom_item(r["item"], r["name_req"], r["charms"], r["engraving"])
     PRODUCT_EXTRA[:] = [(r["name"], r["item"]) for r in await db().fetch("SELECT name, item FROM product_names ORDER BY name")]
+    if BOT_RULE:
+        apply_bot_rule(dict(BOT_RULE))  # the categories' rules again, now that the added items are known
 
 
 def product_table() -> Dict[str, Tuple[str, str]]:
@@ -10278,6 +10297,8 @@ class NewItemIn(BaseModel):
     name_required: bool = True
     charms: int = Field(0, ge=0, le=5)
     engraving: str = "leather"  # leather | direct | none
+    category: str = Field("", max_length=30)  # its main category; "" = the one of its kind
+    colours: Optional[List[str]] = Field(None, max_length=40)  # None: not set; [] = colour not required
 
 
 @api.post("/catalogue/items")
@@ -10292,6 +10313,11 @@ async def add_item(body: NewItemIn):
     if name.lower() in product_table():
         raise HTTPException(409, f"{name} is already in the list.")
     charms = body.charms if body.name_required else 0
+    if body.category:
+        try:
+            bot_rule.set_item(BOT_RULE, [name], body.category, body.colours or [])  # checked before anything is saved
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
     same = [i for i in cat.items_in(name) if cat.NEEDS[i] == (body.name_required, charms > 0)
             and free_charms(i, False) == charms and engraving_kind(i) == kind and i not in CUSTOM_CHARMS]
     if same:
@@ -10308,6 +10334,8 @@ async def add_item(body: NewItemIn):
             item, body.name_required, charms, kind, current_user.get())
     await db().execute("INSERT INTO product_names (name, item, created_by) VALUES ($1,$2,$3)", name, item, current_user.get())
     await load_catalogue()
+    if body.category:
+        await store_bot_rule(bot_rule.set_item(BOT_RULE, [name], body.category, body.colours or []))
     return {"name": name, "item": item, "name_required": cat.NEEDS[item][0], "charms": free_charms(item, False),
             "engraving": ENGRAVING_KINDS[engraving_kind(item)]}
 
@@ -10328,6 +10356,97 @@ async def add_product_name(body: ProductNameIn):
     await db().execute("INSERT INTO product_names (name, item, created_by) VALUES ($1,$2,$3)", name, body.item, current_user.get())
     await load_catalogue()
     return {"name": name, "item": body.item}
+
+
+FORM_SYNC: Dict[str, Any] = {"task": None}
+
+
+async def store_bot_rule(rule: Dict[str, Any]) -> None:
+    """Save the BOT Rule changed on Products & SKUs. The order form's draft in Meta follows a minute after the last
+    change (many items are filled in one go); customers get it only after Publish."""
+    rule = bot_rule.clean(rule)
+    if rule == BOT_RULE:
+        return
+    await save_setting("bot_rule", rule)
+    apply_bot_rule(rule)
+
+    async def later() -> None:
+        await asyncio.sleep(60)
+        await sync_order_forms_safe()
+    if FORM_SYNC["task"]:
+        FORM_SYNC["task"].cancel()
+    FORM_SYNC["task"] = asyncio.create_task(later())
+
+
+def item_colour_list() -> Dict[str, Any]:
+    """Every item with its main category and colours. Other names of an item on the sheet (Premium Wallet = Imported
+    Wallet) are shown with it."""
+    table = product_table()
+    rows: Dict[str, Dict[str, Any]] = {n: {"name": n, "item": i, "also": []} for n, i in table.values()}
+    for c in BOT_RULE["categories"]:
+        for n in dict.fromkeys(bot_rule._names(c) + [x for items, _ in bot_rule.colour_lines(c) for x in items]):
+            if n.lower() in table:
+                continue
+            found, unknown = cat.parse_products(n, table)
+            if len(found) == 1 and not unknown:
+                rows[found[0][0]]["also"].append(n)
+            else:
+                rows.setdefault(n, {"name": n, "item": (cat.items_in(n) or [""])[0], "also": []})
+    for r in rows.values():
+        allowed, own = bot_rule.allowed_colours(BOT_RULE, r["name"], r["item"], cat.items_in)
+        r.update(category=bot_rule.category_of(BOT_RULE, r["name"], r["item"], cat.items_in), colours=allowed or [], own=own,
+                 state="list" if allowed else "none" if allowed is not None else "unset")
+    order = {c["title"]: k for k, c in enumerate(BOT_RULE["categories"])}
+    palette: Dict[str, str] = {}
+    for r in rows.values():
+        for col in r["colours"]:
+            palette.setdefault(bot_rule._plain(col), col)
+    return {"items": sorted(rows.values(), key=lambda r: (order.get(r["category"], 99), r["name"].lower())),
+            "categories": [{k: c[k] for k in ("title", "names", "charms", "extras", "colour")} for c in BOT_RULE["categories"]],
+            "colours": sorted(palette.values(), key=str.lower), "extras": bot_rule.EXTRAS,
+            "form_waiting": bool(ORDER_FORMS) and not all(form_is_current(f) for f in ORDER_FORMS.values())}
+
+
+@api.get("/catalogue/item-colours")
+async def item_colours():
+    return item_colour_list()
+
+
+class ItemColoursIn(BaseModel):
+    name: str = Field(..., min_length=2, max_length=60)
+    category: str = Field(..., min_length=1, max_length=30)
+    colours: List[str] = Field(default_factory=list, max_length=40)  # [] = colour not required
+
+
+@api.put("/catalogue/item-colours")
+async def save_item_colours(body: ItemColoursIn):
+    """Owner (24 Dec 2026): the team fills which colours an item comes in, and its main category."""
+    row = next((r for r in item_colour_list()["items"] if r["name"].lower() == body.name.strip().lower()), None)
+    if not row:
+        raise HTTPException(404, "This item isn't in the list.")
+    try:
+        await store_bot_rule(bot_rule.set_item(BOT_RULE, [row["name"], *row["also"]], body.category, body.colours))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return item_colour_list()
+
+
+class MainCategoryIn(BaseModel):
+    title: str = Field(..., min_length=2, max_length=30)
+    names: int = Field(1, ge=0, le=3)
+    charms: int = Field(0, ge=0, le=3)
+    extras: Literal["none", "paid", "sides"] = "none"
+    colour: bool = True  # ask the colour in the order form
+
+
+@api.post("/catalogue/categories")
+async def add_main_category(body: MainCategoryIn):
+    """Owner (24 Dec 2026): a new main category for items (Wallet, Keychain, Passport cover...)."""
+    try:
+        await store_bot_rule(bot_rule.add_category(BOT_RULE, body.title, body.names, body.charms, body.extras, body.colour))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return item_colour_list()
 
 
 async def note_new_skus(found: Dict[Tuple[str, str], str]) -> None:

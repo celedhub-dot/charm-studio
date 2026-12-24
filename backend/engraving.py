@@ -447,7 +447,9 @@ def fit_rows(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Dict[st
         for k, x in enumerate(keep):
             over = [y["name"] for y in rest] if k == last and item not in cat.NO_EXTRA else []
             o = x["row"]
-            fixed.append({**o, "product_name": x["name"], "charm": x["charm"], "colour": x["colour"], "quantity": str(qty),
+            fixed.append({**o, "product_name": x["name"], "charm": x["charm"], "quantity": str(qty),
+                          # colours that can't be told apart go to the label as given: it prints Check Colour
+                          "colour": x["colour"] or ("" if "|" not in (o.get("colour") or "") or ":" in o["colour"] else o["colour"]),
                           "notes": "; ".join(t for t in (
                               f"Item: {item.capitalize()}", _without_tags(o),
                               f"Check charm: {o['charm']}" if o.get("charm") and not x["charm"] and cat.NEEDS[item][1] else "") if t),

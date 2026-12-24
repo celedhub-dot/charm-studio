@@ -234,6 +234,8 @@ def item_rules(rule: Dict[str, Any], items_in) -> Tuple[set, Dict[str, int]]:
     """(items with no extra option, charms included per item) from the categories. items_in reads item types from a
     name, e.g. 'MK Keychain' -> [leather keychain]."""
     no_extra, charms = set(), {}
+    # an item type belongs to the category named after it: an item moved to another category changes nothing for the rest
+    owner = {k: c["title"] for c in reversed(rule.get("categories") or []) for k in items_in(c["title"])}
     for c in rule.get("categories") or []:
         kinds: List[str] = []
         for name in [c["title"]] + [x for x in re.split(r"[,/]", c.get("items") or "") if x.strip()]:
@@ -243,6 +245,8 @@ def item_rules(rule: Dict[str, Any], items_in) -> Tuple[set, Dict[str, int]]:
         if any(k.endswith("pen") for k in kinds):
             kinds += [k for k in ("pen", "glitter pen", "metal pen") if k not in kinds]
         for k in kinds:
+            if owner.get(k, c["title"]) != c["title"]:
+                continue
             charms.setdefault(k, c["charms"])
             if c["extras"] == "none":
                 no_extra.add(k)
@@ -295,31 +299,114 @@ def _fits(colour: str, allowed: List[str]) -> str:
     return ""
 
 
+def _item_key(v: str) -> str:
+    """An item's name for comparing: "3 Fold Clutch" and "2 Fold Clutch" are two items."""
+    return re.sub(r"[^a-z0-9]", "", (v or "").casefold())
+
+
+def _names(c: Dict[str, Any]) -> List[str]:
+    return [x.strip() for x in re.split(r"[,/]", c.get("items") or "") if x.strip()]
+
+
+def allowed_colours(rule: Dict[str, Any], product: str, kind: str, items_in) -> Tuple[Any, bool]:
+    """(the colours this product comes in, whether it has its own list). [] = colour not required; without its own list,
+    its category's colours; None = an item no category covers."""
+    name = _item_key(product)
+    best, cat_list = None, None
+    for c in rule.get("categories") or []:
+        lines = colour_lines(c)
+        for items, colours in lines:
+            for it in items:
+                p = _item_key(it)
+                if p and (p == name or (len(p) > 3 and p in name)) and (best is None or len(p) > best[0]):
+                    best = (len(p), colours)
+        if cat_list is None and kind and kind in {k for n in [c["title"]] + _names(c) for k in items_in(n)}:
+            cat_list = list(dict.fromkeys(col for _i, cols in lines for col in cols))
+    return (best[1], True) if best is not None else (cat_list, False)
+
+
 def label_colour(rule: Dict[str, Any], product: str, kind: str, colour: str, items_in) -> str:
     """What the label prints for the customer's colour on this product (e.g. 'MK Wallet', item type 'wallet'):
     the colour when the item comes in it, CHECK_COLOUR when not, nothing for an item whose colour is "Not required"
     (owner, 18 Dec 2026), and the colour as given for an item the sheet doesn't list."""
     colour = " ".join((colour or "").split())
-    if not colour or _plain(colour) == "notrequired":
+    if not re.search(r"\w", colour) or _plain(colour) == "notrequired":
         return ""
-    name = _plain(product)
-    best, cat_lists = None, None
-    for c in rule.get("categories") or []:
-        lines = colour_lines(c)
-        for items, colours in lines:
-            for it in items:
-                p = _plain(it)
-                if p and (p == name or (len(p) > 3 and p in name)) and (best is None or len(p) > best[0]):
-                    best = (len(p), colours)
-        kinds = {k for n in [c["title"]] + [x for x in re.split(r"[,/]", c.get("items") or "") if x.strip()] for k in items_in(n.strip())}
-        if kind and kind in kinds and cat_lists is None:
-            cat_lists = (c, lines)
-    if best is not None:
-        allowed = best[1]
-    elif cat_lists is not None:
-        allowed = [col for _i, cols in cat_lists[1] for col in cols]
-    else:
+    allowed, _own = allowed_colours(rule, product, kind, items_in)
+    if allowed is None:
         return colour  # an item the sheet doesn't cover: printed as the customer gave it
     if not allowed:
         return ""  # colour "Not required" for this item: no colour on the label
     return _fits(colour, allowed) or CHECK_COLOUR
+
+
+# Owner (24 Dec 2026): Products & SKUs shows every item with its main category and colours, and the team fills them there.
+# They are the same lists as Settings > Bot setting (this rule's categories), so the form and the label use them too.
+def category_of(rule: Dict[str, Any], name: str, kind: str, items_in) -> str:
+    """The main category an item is listed in, else the one of its kind (a Bottle Green Wallet: Wallet), else ''."""
+    key, cats = _item_key(name), rule.get("categories") or []
+    for c in cats:
+        if key in {_item_key(x) for x in _names(c) + [n for items, _ in colour_lines(c) for n in items]}:
+            return c["title"]
+    for part in (lambda c: [c["title"]], _names):
+        for c in cats:
+            if kind and any(kind in items_in(n) for n in part(c)):
+                return c["title"]
+    return ""
+
+
+def set_item(rule: Dict[str, Any], names: List[str], category: str, colours: List[str]) -> Dict[str, Any]:
+    """The rule with an item (and its other names) in this main category, with these colours ([] = not required).
+    Raises ValueError with a message staff can act on."""
+    out = copy.deepcopy(rule)
+    to = next((c for c in out["categories"] if c["title"].casefold() == category.strip().casefold()), None)
+    if to is None:
+        raise ValueError("Choose a main category.")
+    names = [" ".join(n.split()) for n in names]
+    if any(re.search(r"[,/:]", n) or not _item_key(n) for n in names):
+        raise ValueError("An item's name can't have a comma, / or : in it.")
+    picked: List[str] = []
+    for col in (" ".join(str(c).split()) for c in colours):
+        if re.search(r"[,:|]", col) or len(col) > 40:
+            raise ValueError(f"'{col[:40]}' isn't one colour. Add colours one by one.")
+        if _plain(col) and _plain(col) not in {_plain(x) for x in picked} | {"notrequired"}:
+            picked.append(col)
+    keys = {_item_key(n) for n in names}
+    line = f"{' / '.join(names)}: {', '.join(picked) or NOT_REQUIRED}"
+    for c in out["categories"]:
+        had = _names(c)
+        kept = had if c is to else [n for n in had if _item_key(n) not in keys]
+        if c is to:
+            kept = had + [n for n in names if _item_key(n) not in {_item_key(x) for x in had}]
+        if kept != had:
+            c["items"] = ", ".join(kept)
+        lines, placed = [], False
+        for text in (c.get("colours") or "").splitlines():
+            left, sep, right = text.partition(":")
+            each = [x.strip() for x in left.split("/") if x.strip()]
+            others = [x for x in each if _item_key(x) not in keys]
+            if not sep or len(others) == len(each):
+                lines.append(text)
+                continue
+            if others:
+                lines.append(f"{' / '.join(others)}: {right.strip()}")
+            if c is to and not placed:
+                lines.append(line)
+                placed = True
+        if c is to and not placed:
+            lines.append(line)
+        c["colours"] = "\n".join(lines)
+        if len(c["items"]) > 600 or len(c["colours"]) > 3000 or any(len(x) > 300 for x in lines):
+            raise ValueError(f"The '{c['title']}' list is full. Use fewer items or colours.")
+    return out
+
+
+def add_category(rule: Dict[str, Any], title: str, names: int, charms: int, extras: str, colour: bool) -> Dict[str, Any]:
+    """The rule with one more main category (it is also a choice in the order form once that is published)."""
+    title = " ".join((title or "").split())
+    if len(_item_key(title)) < 2 or len(title) > 30 or re.search(r"[,/:|]", title) or re.match(r"(?:set \d|order id|quantity|photos|combo of)", title, re.I):
+        raise ValueError("Give the category a name of up to 30 letters, without a comma, / or :")
+    out = copy.deepcopy(rule)
+    out["categories"].append({"title": title, "description": "", "items": "", "names": names, "charms": charms,
+                              "extras": extras if extras in EXTRAS else "none", "colour": bool(colour), "colours": "", "remarks": ""})
+    return clean(out)

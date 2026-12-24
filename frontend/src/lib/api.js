@@ -293,6 +293,9 @@ export const waTestSend = (data) => api.post("/wa/test-send", data).then((r) => 
 // Product names (MK Wallet, Imported Wallet, 3 Fold Clutch...) and what each listing holds
 export const getProductNames = () => api.get("/catalogue/product-names").then((r) => r.data);
 export const addProductName = (name, item) => api.post("/catalogue/product-names", { name, item }).then((r) => r.data);
+export const getItemColours = () => api.get("/catalogue/item-colours").then((r) => r.data);
+export const saveItemColours = (item) => api.put("/catalogue/item-colours", item).then((r) => r.data);
+export const addMainCategory = (category) => api.post("/catalogue/categories", category).then((r) => r.data);
 export const addItem = (item) => api.post("/catalogue/items", item).then((r) => r.data);
 export const getListings = (q = "", limit = 50, offset = 0, filters = {}) =>
   api.get("/catalogue/listings", { params: { q, limit, offset, ...filters } }).then((r) => r.data);

@@ -190,6 +190,9 @@ def set_counts(title: str) -> Dict[str, int]:
     return counts
 
 
+KNOWN_NAMES: Dict[str, str] = {}  # names no pattern above reads: items and main categories the team added -> item type
+
+
 def items_in(title: str) -> List[str]:
     """Item types a product title names, e.g. 'Wallet, Keychain & Pen Combo' -> [wallet, metal keychain, pen]."""
     fixed = _SET.match(title or "")
@@ -222,6 +225,8 @@ def items_in(title: str) -> List[str]:
         if item == "card holder" and "wallet" in found:
             continue  # "wallet & card holder" is a wallet feature, not a separate item
         found.append(item)
+    if not found and t.strip() in KNOWN_NAMES:
+        return [KNOWN_NAMES[t.strip()]]
     if "keychain" in found and ("wallet" in found or "purse" in found):
         found[found.index("keychain")] = "metal keychain"  # combo keychains are metal unless the title says leather
     return found

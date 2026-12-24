@@ -90,7 +90,7 @@ try:
     two = row(product_name="Ravi | Asha", charm="20 (Eiffel tower) | 9 (Doctor)", colour="Blue | Lavender", quantity="2")
     box = server.product_stamp([two], "[set: passport cover] Passport cover", 2, {"products_fixed": "Croco Passport Cover"})[1]
     check(any("Name - Ravi  Charm - 20 (Eiffel tower)  Colour - Blue" in x for x in box)
-          and any("Name - Asha  Charm - 9 (Doctor)  Colour - Check Colour" in x for x in box),
+          and any("Name - Asha  Charm - 9 (Doctor)  Colour - Check Colour (Lavender" in x for x in box),
           "each cover with its own details (a Croco cover doesn't come in Lavender: Check Colour)", box)
 
     print("Meesho: the first 8+ digits of the Order ID find the order; Flipkart needs the whole ID")

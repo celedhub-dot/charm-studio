@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { FloppyDisk } from "@phosphor-icons/react";
-import { getProductNames, getListings, saveListing, errorMessage } from "../lib/api";
+import { FloppyDisk, PencilSimple } from "@phosphor-icons/react";
+import { getItemColours, getProductNames, getListings, saveListing, errorMessage } from "../lib/api";
 import { NewItemFields } from "./NewItemForm";
+import { ColourList, ItemColourDialog } from "./ItemColours";
 import { Input, Label, Spinner } from "./ui/primitives";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, SimpleSelect } from "./ui/overlays";
 import { Button } from "./ui/button";
@@ -21,7 +22,7 @@ const EMPTY = { sku: "", marketplace: "meesho", shop: "", title: "", product_id:
 // Add a new SKU, or change what an existing SKU holds, by the shop's product names (MK Wallet, 3 Fold Clutch...).
 // The label box prints these names with each product's own name and charm.
 // `initial` ({sku, marketplace, title}) opens it filled in, e.g. for an SKU found on a label; `onSaved` runs after a save.
-export default function ProductListingDialog({ open, onOpenChange, initial = null, onSaved }) {
+export default function ProductListingDialog({ open, onOpenChange, initial = null, onSaved, colours: given = null, onColours }) {
   const [names, setNames] = useState([]);
   const [shops, setShops] = useState([]);
   const [form, setForm] = useState(EMPTY);
@@ -29,6 +30,14 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
   const [picks, setPicks] = useState([""]);
   const [found, setFound] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [editItem, setEditItem] = useState(null);
+  const [loaded, setLoaded] = useState(null); // items with their colours, when the page doesn't have them already
+  const colours = loaded || given;
+  const setColours = (d) => {
+    setLoaded(d);
+    onColours?.(d);
+  };
+  const itemOf = (name) => colours?.items.find((i) => i.name === name);
 
   const loadNames = () =>
     getProductNames()
@@ -43,6 +52,8 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
     setPicks([""]);
     setFound(null);
     loadNames();
+    setLoaded(null);
+    if (!given) getItemColours().then(setLoaded).catch((e) => toast.error(errorMessage(e)));
     if (start.sku) lookUp(start.sku, start.marketplace, start.title);
     getListings("")
       .then((d) => setShops(d.shops || []))
@@ -91,6 +102,7 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
 
   const addedItem = async (d) => {
     await loadNames();
+    getItemColours().then(setColours).catch(() => {});
     setKind("1");
     setPicks([d.name]);
   };
@@ -158,11 +170,12 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
             <SimpleSelect value={kind} onValueChange={setCount} options={KINDS} testId="listing-kind" />
           </div>
           {kind === "new" ? (
-            <NewItemFields compact onAdded={addedItem} />
+            <NewItemFields compact onAdded={addedItem} colours={colours} onColours={setColours} />
           ) : (
             <div className="grid gap-2">
               {picks.map((p, i) => (
-                <div key={i} className="flex items-center gap-2">
+                <div key={i} className="space-y-1">
+                <div className="flex items-center gap-2">
                   <span className="w-14 shrink-0 text-xs text-muted">Item {i + 1}</span>
                   <SimpleSelect
                     value={p}
@@ -171,6 +184,18 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
                     placeholder="Choose product"
                     testId={`listing-item-${i}`}
                   />
+                </div>
+                {itemOf(p) && (
+                  <div className="flex items-start gap-2 pl-16 text-xs" data-testid={`listing-colours-${i}`}>
+                    <span className="flex-1">
+                      {itemOf(p).category && <span className="font-medium">{itemOf(p).category} · </span>}
+                      Colours: <ColourList item={itemOf(p)} />
+                    </span>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setEditItem(itemOf(p))} data-testid={`listing-colours-edit-${i}`}>
+                      <PencilSimple size={12} /> Colours
+                    </Button>
+                  </div>
+                )}
                 </div>
               ))}
             </div>
@@ -184,6 +209,7 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
             {busy ? <Spinner /> : <FloppyDisk size={16} />} Save SKU
           </Button>
         </DialogFooter>
+        <ItemColourDialog item={editItem} data={colours} onClose={() => setEditItem(null)} onData={setColours} />
       </DialogContent>
     </Dialog>
   );

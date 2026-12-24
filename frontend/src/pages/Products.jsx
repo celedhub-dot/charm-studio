@@ -5,7 +5,8 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Spinner, Table, THead, TBody, TR, TH, TD } from "../components/ui/primitives";
 import ProductListingDialog from "../components/ProductListingDialog";
 import NewItemDialog from "../components/NewItemForm";
-import { dismissNewSku, errorMessage, getListings, getNewSkus } from "../lib/api";
+import ItemColours from "../components/ItemColours";
+import { dismissNewSku, errorMessage, getItemColours, getListings, getNewSkus } from "../lib/api";
 import { formatDate } from "../lib/utils";
 
 const PAGE = 100;
@@ -44,6 +45,11 @@ export default function Products() {
   const [dialog, setDialog] = useState({ open: false, initial: null });
   const [itemOpen, setItemOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [colours, setColours] = useState(null); // every item with its main category and colours
+  const loadColours = useCallback(() => getItemColours().then(setColours).catch((e) => toast.error(errorMessage(e))), []);
+  useEffect(() => {
+    loadColours();
+  }, [loadColours]);
 
   const loadFresh = useCallback(
     () => getNewSkus(search, filters.marketplace).then(setFresh).catch((e) => toast.error(errorMessage(e))),
@@ -81,6 +87,7 @@ export default function Products() {
 
   const open = (initial) => setDialog({ open: true, initial });
   const saved = () => {
+    loadColours();
     loadFresh();
     loadListings(0);
   };
@@ -101,7 +108,7 @@ export default function Products() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl text-ink">Products & SKUs</h1>
-          <p className="text-sm text-muted">Say what each SKU holds, so labels print every product with its own name and charm.</p>
+          <p className="text-sm text-muted">Say what each SKU holds, so labels print every product with its own name, charm and colour.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => setItemOpen(true)} data-testid="products-new-item">
@@ -112,6 +119,8 @@ export default function Products() {
           </Button>
         </div>
       </div>
+
+      <ItemColours data={colours} onData={setColours} />
 
       <div className="space-y-2 rounded-xl border border-line bg-white p-4" data-testid="products-search-bar">
         <div className="flex flex-wrap items-center gap-2">
@@ -286,8 +295,8 @@ export default function Products() {
         </CardContent>
       </Card>
 
-      <ProductListingDialog open={dialog.open} initial={dialog.initial} onOpenChange={(v) => setDialog((d) => ({ ...d, open: v }))} onSaved={saved} />
-      <NewItemDialog open={itemOpen} onOpenChange={setItemOpen} />
+      <ProductListingDialog colours={colours} onColours={setColours} open={dialog.open} initial={dialog.initial} onOpenChange={(v) => setDialog((d) => ({ ...d, open: v }))} onSaved={saved} />
+      <NewItemDialog open={itemOpen} onOpenChange={setItemOpen} colours={colours} onColours={setColours} onAdded={loadColours} />
     </div>
   );
 }

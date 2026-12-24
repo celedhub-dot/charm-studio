@@ -130,6 +130,15 @@ def box_html(text: str, size: float) -> str:
     return re.sub(_EMOJI_RUN, lambda m: f'<span style="font-weight:normal">{m[0]}</span>' if m[0].strip("\u200d\ufe0e\ufe0f") else m[0], out)
 
 
+def line_html(line: str, size: float) -> str:
+    """A box line as HTML. Owner (24 Dec 2026): a colour the item doesn't come in is printed as a red "Check Colour"
+    within the item's line."""
+    head, sep, check = line.rpartition("Colour - Check Colour") if isinstance(line, Big) else ("", "", "")
+    if not sep:
+        return box_html(line, size)
+    return f'{box_html(head + "Colour - ", size)}<span style="color:#C0392B">{box_html("Check Colour" + check, size)}</span>'
+
+
 class Boxes:
     """Draws customisation boxes, then places them. Text wraps and the box grows with it; nothing is cut off.
     Emojis and Indian scripts print too. All the text goes into one scratch PDF, so each font is added once:
@@ -145,7 +154,7 @@ class Boxes:
         pad, header_h = max(3.0, fs * 0.6), fs + 6
         body = "".join(
             f'<p style="font-size:{size}pt;{"font-weight:bold;" if isinstance(ln, (Big, Alert)) else ""}'
-            f'{"color:#C0392B;" if isinstance(ln, Alert) else ""}">{box_html(ln, size)}</p>'
+            f'{"color:#C0392B;" if isinstance(ln, Alert) else ""}">{line_html(ln, size)}</p>'
             for ln in lines if ln.strip() for size in [fs * 1.8 if isinstance(ln, Big) else fs])
         area = fitz.Rect(pad, header_h + pad * 0.6, width - pad, 2990)
         if "<img" in body and self._archive is None:
