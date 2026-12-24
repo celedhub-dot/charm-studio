@@ -256,6 +256,15 @@ EXCEPTION WHEN OTHERS THEN
     RAISE NOTICE 'search indexes skipped: %', SQLERRM;
 END $$;
 
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_opclass WHERE opcname = 'gin_trgm_ops') THEN  -- the bot's notes: few messages have one
+        EXECUTE 'CREATE INDEX IF NOT EXISTS wa_messages_note_trgm ON wa_messages USING gin (ai_note gin_trgm_ops) WHERE ai_note <> ';
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'search index skipped: %', SQLERRM;
+END $$;
+
 -- Team chat inside group chats: posts stay in Custom Label (never sent on WhatsApp)
 ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS team_user text NOT NULL DEFAULT '';
 -- Arrival order: several messages often share the same second (screenshots sent together)

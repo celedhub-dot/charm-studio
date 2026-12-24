@@ -8455,13 +8455,11 @@ async def inbox_conversations(
         query = q.strip()
         args.append("%" + re.sub(r"([\\%_])", r"\\\1", query) + "%")
         i = len(args)
-        cond = (
-            f"(c.name ILIKE ${i} OR c.last_preview ILIKE ${i} OR c.customer_phone ILIKE ${i}"
-            f" OR EXISTS (SELECT 1 FROM orders o WHERE o.customer_phone = c.customer_phone AND c.customer_phone <> ''"
-            f"   AND (o.order_id ILIKE ${i} OR o.product_name ILIKE ${i} OR o.charm ILIKE ${i} OR o.buyer_name ILIKE ${i}))"
-            f" OR EXISTS (SELECT 1 FROM wa_messages m WHERE m.number_label = c.number_label"
-            f"   AND m.customer_phone = c.customer_phone AND (m.body ILIKE ${i} OR m.ai_note ILIKE ${i}))"
-        )
+        # Orders and messages are each looked through once and the chats picked from the hits, never chat by chat (that
+        # reads every chat's messages). ai_note <> '' lets the small index on the bot's notes be used.
+        orders_with = [f"o.order_id ILIKE ${i} OR o.product_name ILIKE ${i} OR o.charm ILIKE ${i} OR o.buyer_name ILIKE ${i}"]
+        body_with, note_with = [f"m.body ILIKE ${i}"], [f"m.ai_note ILIKE ${i}"]
+        cond = f"(c.name ILIKE ${i} OR c.last_preview ILIKE ${i} OR c.customer_phone ILIKE ${i}"
         digits = re.sub(r"\D", "", query)
         if len(digits) >= 4:
             args.append(f"%{digits}%")
@@ -8469,24 +8467,24 @@ async def inbox_conversations(
         wanted = norm_id(query)
         if len(wanted) >= 6 and re.search(r"\d{6}", wanted):
             args.append(f"%{wanted}%")
-            cond += (f" OR EXISTS (SELECT 1 FROM orders o WHERE o.customer_phone = c.customer_phone AND c.customer_phone <> ''"
-                     f" AND regexp_replace(upper(o.order_id), '[^A-Z0-9]', '', 'g') LIKE ${len(args)})")
+            orders_with.append(f"regexp_replace(upper(o.order_id), '[^A-Z0-9]', '', 'g') LIKE ${len(args)}")
         if id_prefix(query):  # Rule: the first 8 digits of an order ID find it in orders and in the chat's messages
             args.append(id_prefix(query) + "%")
-            cond += (f" OR EXISTS (SELECT 1 FROM orders o WHERE o.customer_phone = c.customer_phone AND c.customer_phone <> ''"
-                     f" AND regexp_replace(o.order_id, '[^0-9]', '', 'g') LIKE ${len(args)})")
+            orders_with.append(f"regexp_replace(o.order_id, '[^0-9]', '', 'g') LIKE ${len(args)}")
             args.append(id_text_regex(id_prefix(query)))
-            cond += (f" OR EXISTS (SELECT 1 FROM wa_messages m WHERE m.number_label = c.number_label"
-                     f" AND m.customer_phone = c.customer_phone AND (m.body ~ ${len(args)} OR m.ai_note ~ ${len(args)}))")
+            body_with.append(f"m.body ~ ${len(args)}")
+            note_with.append(f"m.ai_note ~ ${len(args)}")
         if fuzzy_text(query):  # Rule: a name with a typo finds the chat (profile name, or the name / buyer on its orders)
             args.append(fuzzy_text(query))
             f = f"${len(args)}"
             fuzzy_order = f"{fuzzy_score(f, ['c.name'])}"
-            cond += (f" OR {fuzzy_score(f, ['c.name'])} >= {FUZZY_MIN}"
-                     f" OR EXISTS (SELECT 1 FROM orders o WHERE o.customer_phone = c.customer_phone AND c.customer_phone <> ''"
-                     f" AND {fuzzy_score(f, ['o.product_name', 'o.buyer_name'])} >= {FUZZY_MIN})")
+            cond += f" OR {fuzzy_score(f, ['c.name'])} >= {FUZZY_MIN}"
+            orders_with.append(f"{fuzzy_score(f, ['o.product_name', 'o.buyer_name'])} >= {FUZZY_MIN}")
             ranking = (f"(c.name ILIKE ${i} OR c.last_preview ILIKE ${i} OR c.customer_phone ILIKE ${i}) DESC, "
                        f"round({fuzzy_order}::numeric, 1) DESC, ")
+        cond += f" OR c.customer_phone IN (SELECT o.customer_phone FROM orders o WHERE o.customer_phone <> '' AND ({' OR '.join(orders_with)}))"
+        for found in (" OR ".join(body_with), f"m.ai_note <> '' AND ({' OR '.join(note_with)})"):
+            cond += f" OR (c.number_label, c.customer_phone) IN (SELECT m.number_label, m.customer_phone FROM wa_messages m WHERE {found})"
         conds.append(cond + ")")
     args.append(current_user.get())
     me = len(args)
@@ -8514,24 +8512,23 @@ TEAM_UNREAD_SQL = """(CASE WHEN c.chat_kind = 'group' THEN (SELECT count(*) FROM
 @api.get("/inbox/unread")
 async def inbox_unread(number: str = "", archived: bool = False, important: bool = False):
     """Unread counts. shown: the messages behind the list's Unread filter (this number; archived or not, or the Important page)."""
-    shown = await db().fetchval(
-        f"SELECT COALESCE(sum(c.unread + {TEAM_UNREAD_SQL.format(me=1)}), 0) FROM wa_contacts c "
-        "WHERE (c.unread > 0 OR c.chat_kind = 'group') AND (CASE WHEN $4 THEN c.important_at IS NOT NULL ELSE c.archived = $2 END) AND ($3 = '' OR c.number_label = $3)",
-        current_user.get(), archived, number, important)
-    extra = await db().fetchrow(
-        "SELECT COALESCE(sum(t.team) FILTER (WHERE t.chat_kind = 'group'), 0) AS team, "
+    # all in one query: each trip to the database takes longer than the counting
+    row = await db().fetchrow(
+        f"SELECT (SELECT COALESCE(sum(c.unread + {TEAM_UNREAD_SQL.format(me=1)}), 0) FROM wa_contacts c "
+        "WHERE (c.unread > 0 OR c.chat_kind = 'group') AND (CASE WHEN $4 THEN c.important_at IS NOT NULL ELSE c.archived = $2 END) "
+        "AND ($3 = '' OR c.number_label = $3)) AS shown, extra.*, totals.* FROM "
+        "(SELECT COALESCE(sum(t.team) FILTER (WHERE t.chat_kind = 'group'), 0) AS team, "
         "COALESCE(sum(t.unread + t.team) FILTER (WHERE t.important_at IS NOT NULL), 0) AS important "
         f"FROM (SELECT c.chat_kind, c.unread, c.important_at, {TEAM_UNREAD_SQL.format(me=1)} AS team FROM wa_contacts c "
-        "WHERE (c.chat_kind = 'group' OR c.important_at IS NOT NULL) AND NOT c.muted) t", current_user.get())
-    row = await db().fetchrow(
-        "SELECT COALESCE(sum(unread) FILTER (WHERE NOT muted), 0) AS unread, "  # muted chats don't add to the count
+        "WHERE (c.chat_kind = 'group' OR c.important_at IS NOT NULL) AND NOT c.muted) t) extra, "
+        "(SELECT COALESCE(sum(unread) FILTER (WHERE NOT muted), 0) AS unread, "  # muted chats don't add to the count
         "count(*) FILTER (WHERE archived) AS archived, "
         "COALESCE(sum(unread) FILTER (WHERE NOT muted AND inquiry_status IN ('open','in_progress')), 0) AS staff_unread, "
-        "COALESCE(sum(unread) FILTER (WHERE archived AND NOT muted), 0) AS archived_unread FROM wa_contacts"
-    )
+        "COALESCE(sum(unread) FILTER (WHERE archived AND NOT muted), 0) AS archived_unread FROM wa_contacts) totals",
+        current_user.get(), archived, number, important)
     return {"unread": int(row["unread"]), "archived": int(row["archived"]), "archived_unread": int(row["archived_unread"]),
-            "shown": int(shown or 0), "team_unread": int(extra["team"]), "staff_unread": int(row["staff_unread"]),
-            "important_unread": int(extra["important"])}
+            "shown": int(row["shown"]), "team_unread": int(row["team"]), "staff_unread": int(row["staff_unread"]),
+            "important_unread": int(row["important"])}
 
 
 @api.get("/inbox/alerts")

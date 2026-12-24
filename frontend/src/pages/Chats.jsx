@@ -112,6 +112,17 @@ function hoursLeft(iso) {
 const CHATS_STEP = 60; // chats loaded at a time
 const CHATS_MAX = 1000; // the server's limit
 
+/** Chats already on screen that match what is being typed, shown until the server's full search answers. */
+function quickMatches(chats, typed) {
+  const text = typed.toLowerCase();
+  const digits = typed.replace(/\D/g, "");
+  return chats.filter(
+    (c) =>
+      `${c.name || ""}\n${c.last_preview || ""}\n${c.customer_phone}`.toLowerCase().includes(text) ||
+      (digits.length >= 4 && c.customer_phone.includes(digits))
+  );
+}
+
 /** The tick circle shown on chats and messages while choosing several to delete. */
 function Tick({ on }) {
   return (
@@ -168,7 +179,7 @@ function LoadMore({ onMore }) {
 function ConversationList({
   items, loading, selected, onSelect, query, setQuery, numbers, number, setNumber,
   archivedView, setArchivedView, archivedInfo, onChatChanged, onChatDeleted, limit, onMore, onTop, loadingMore, unreadOnly, setUnreadOnly,
-  picked, onPick, important,
+  picked, onPick, important, searching,
 }) {
   const [noteFor, setNoteFor] = useState(null); // the Important chat whose note is being written
   return (
@@ -183,6 +194,11 @@ function ConversationList({
             onChange={(e) => setQuery(e.target.value)}
             className="pl-9"
           />
+          {searching && query.trim() && (
+            <span className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-1 bg-white pl-1 text-xs text-muted" role="status" data-testid="chats-searching">
+              <Spinner className="h-3 w-3" /> Searching…
+            </span>
+          )}
         </div>
         {numbers.length > 1 && (
           <SimpleSelect
@@ -241,7 +257,7 @@ function ConversationList({
             </button>
           )
         )}
-        {loading && items.length === 0 ? (
+        {(loading || searching) && items.length === 0 ? (
           <div className="flex justify-center py-10 text-muted">
             <Spinner />
           </div>
@@ -345,7 +361,7 @@ function ConversationList({
         {noteFor && (
           <ImportantNoteDialog chat={noteFor} who={noteFor.name || fmtPhone(noteFor.customer_phone)} onClose={() => setNoteFor(null)} onSaved={onChatChanged} />
         )}
-        {items.length >= limit && limit < CHATS_MAX && <LoadMore key={limit} onMore={onMore} />}
+        {!searching && items.length >= limit && limit < CHATS_MAX && <LoadMore key={limit} onMore={onMore} />}
         {items.length > 0 && items.length < limit && loadingMore && (
           <div className="flex justify-center py-4 text-muted" data-testid="chats-loading-more">
             <Spinner />
@@ -1398,10 +1414,23 @@ function Thread({ sel, onBack, onSent, onDeleted }) {
 /** The Chats page, and with `important` the "Important Chat/Order" page: only the chats the team marked. */
 export default function Chats({ important = false }) {
   const [params, setParams] = useSearchParams();
-  const [items, setItems] = useState([]);
+  const [loaded, setItems] = useState([]); // what the server last sent
+  const [loadedFor, setLoadedFor] = useState(""); // the search it was for
+  const [unsearched, setUnsearched] = useState([]); // the list as it was before searching
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [number, setNumber] = useState("");
+  const typed = query.trim();
+  const searching = typed !== loadedFor;
+  const items = useMemo(() => {
+    if (!searching) return loaded;
+    const here = unsearched.filter((c) => !number || c.number_label === number);
+    return typed ? quickMatches(here, typed) : here;
+  }, [searching, loaded, unsearched, typed, number]);
+  const changeLists = (change) => {
+    setItems(change);
+    setUnsearched(change);
+  };
   const [numbers, setNumbers] = useState([]);
   const [archivedView, setArchivedView] = useState(false);
   const [archivedInfo, setArchivedInfo] = useState({ archived: 0, archived_unread: 0 });
@@ -1413,35 +1442,69 @@ export default function Chats({ important = false }) {
 
   const openChat = useRef(null);
   openChat.current = sel;
-  const latest = useRef(0); // only the newest search may update the list (slow older replies are dropped)
+  const running = useRef(null); // the request on its way: only the newest may update the list, older ones are dropped
   const load = useCallback(async () => {
-    const ticket = ++latest.current;
+    running.current?.abort();
+    const request = (running.current = new AbortController());
     try {
-      const [list, counts] = await Promise.all([getConversations(query.trim(), number, archivedView, limit, unreadOnly, important), getUnread(number, archivedView, important)]);
-      if (ticket !== latest.current) return;
+      const list = await getConversations(typed, number, archivedView, limit, unreadOnly, important, request.signal);
+      if (request.signal.aborted) return;
+      setLoadedFor(typed);
+      if (!typed) setUnsearched(list);
       setItems((old) => {
         // Unread filter: the chat you're reading stays in the list until you open another one
         const open = (x) => openChat.current && x.number_label === openChat.current.label && x.customer_phone === openChat.current.phone;
         const at = unreadOnly && !list.some(open) ? old.findIndex(open) : -1;
         return at < 0 ? list : [...list.slice(0, at), { ...old[at], unread: 0, team_unread: 0 }, ...list.slice(at)];
       });
-      setArchivedInfo(counts);
       setLoadingMore(false);
     } catch (e) {
       /* keep the last list while polling */
     } finally {
-      setLoading(false);
+      if (!request.signal.aborted) {
+        running.current = null;
+        setLoading(false);
+      }
     }
-  }, [query, number, archivedView, limit, unreadOnly, important]);
+  }, [typed, number, archivedView, limit, unreadOnly, important]);
+
+  // The unread counts load on their own: the list never waits for them
+  const countsFor = useRef(""); // the filters now chosen: a late answer for other ones is dropped
+  const counting = useRef(0);
+  const loadCounts = useCallback(async () => {
+    const filters = (countsFor.current = `${number}|${archivedView}|${important}`);
+    counting.current++;
+    try {
+      const counts = await getUnread(number, archivedView, important);
+      if (filters === countsFor.current) setArchivedInfo(counts);
+    } catch (e) {
+      /* keep the last counts while polling */
+    } finally {
+      counting.current--;
+    }
+  }, [number, archivedView, important]);
+  const refresh = () => {
+    load();
+    loadCounts();
+  };
 
   useEffect(() => {
     const t = setTimeout(load, 250);
-    const i = setInterval(load, limit > 300 ? 15000 : 5000); // a long list is heavy to fetch: refresh it less often
+    // a long list or a search is heavier to fetch: refresh it less often; never cut off one still on its way
+    const i = setInterval(() => running.current || load(), typed || limit > 300 ? 15000 : 5000);
     return () => {
       clearTimeout(t);
       clearInterval(i);
+      running.current?.abort();
+      running.current = null;
     };
-  }, [load, limit]);
+  }, [load, limit, typed]);
+
+  useEffect(() => {
+    loadCounts();
+    const i = setInterval(() => counting.current || loadCounts(), 5000);
+    return () => clearInterval(i);
+  }, [loadCounts]);
 
   useEffect(() => {
     chatNumbers()
@@ -1455,18 +1518,18 @@ export default function Chats({ important = false }) {
     // show the change straight away (a chat archived/unarchived leaves this list), then refresh from the server
     const pinned = (x) => (!important && x.pinned_at && !x.archived ? 1 : 0);
     const pinOrder = (a, b) => (important ? 0 : (b.pinned_at || "").localeCompare(a.pinned_at || ""));
-    setItems((list) =>
+    changeLists((list) =>
       list
         .map((x) => (sameChat(x, updated) ? { ...x, ...updated } : x))
         .filter((x) => (important ? !!x.important_at : query.trim() || !!x.archived === archivedView))
         .sort((a, b) => pinned(b) - pinned(a) || pinOrder(a, b) || b.last_message_at.localeCompare(a.last_message_at))
     );
-    load();
+    refresh();
   };
   const chatDeleted = (c) => {
-    setItems((list) => list.filter((x) => !sameChat(x, c)));
+    changeLists((list) => list.filter((x) => !sameChat(x, c)));
     if (sel && sel.label === c.number_label && sel.phone === c.customer_phone) select(null);
-    load();
+    refresh();
   };
 
   // Owner only: choose several chats and delete them together
@@ -1485,10 +1548,10 @@ export default function Chats({ important = false }) {
     try {
       const r = await deleteChats(chats);
       toast.success(`${r.deleted} chat${r.deleted === 1 ? "" : "s"} deleted (${r.messages} message${r.messages === 1 ? "" : "s"}). Orders were kept.`);
-      setItems((list) => list.filter((c) => !picked.has(keyOf(c))));
+      changeLists((list) => list.filter((c) => !picked.has(keyOf(c))));
       if (sel && picked.has(`${sel.label}|${sel.phone}`)) select(null);
       setPicked(null);
-      load();
+      refresh();
     } catch (err) {
       toast.error(errorMessage(err, "Couldn't delete these chats"));
     }
@@ -1537,6 +1600,7 @@ export default function Chats({ important = false }) {
           <div className={picked ? "h-[calc(100%-101px)]" : "h-[calc(100%-53px)]"}>
             <ConversationList
               items={items}
+              searching={searching}
               loading={loading}
               selected={sel}
               onSelect={select}
@@ -1548,7 +1612,7 @@ export default function Chats({ important = false }) {
               archivedView={archivedView}
               setArchivedView={(v) => {
                 setLoading(true);
-                setItems([]);
+                changeLists([]);
                 setArchivedView(v);
               }}
               archivedInfo={archivedInfo}
@@ -1557,7 +1621,7 @@ export default function Chats({ important = false }) {
               unreadOnly={unreadOnly}
               setUnreadOnly={(v) => {
                 setLoading(true);
-                setItems([]);
+                changeLists([]);
                 setUnreadOnly(v);
               }}
               limit={limit}
@@ -1575,9 +1639,9 @@ export default function Chats({ important = false }) {
         </div>
         <div className={cn("min-w-0 flex-1", sel ? "block" : "hidden lg:block")}>
           {sel ? (
-            <Thread key={`${sel.label}|${sel.phone}`} sel={sel} onBack={() => select(null)} onSent={load} onDeleted={() => {
+            <Thread key={`${sel.label}|${sel.phone}`} sel={sel} onBack={() => select(null)} onSent={refresh} onDeleted={() => {
                 select(null);
-                load();
+                refresh();
               }} />
           ) : (
             <div className="grid h-full place-items-center p-6">

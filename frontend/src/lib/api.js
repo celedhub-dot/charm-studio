@@ -197,9 +197,9 @@ export const waConversations = () => api.get("/wa/conversations").then((r) => r.
 
 // Chats (team inbox)
 const threadPath = (label, phone) => `/inbox/conversations/${encodeURIComponent(label)}/${encodeURIComponent(phone)}`;
-export const getConversations = (q, number, archived = false, limit = undefined, unread = false, important = false) =>
+export const getConversations = (q, number, archived = false, limit = undefined, unread = false, important = false, signal = undefined) =>
   api
-    .get("/inbox/conversations", { params: { q: q || undefined, number: number || undefined, archived: archived || undefined, limit, unread: unread || undefined, important: important || undefined } })
+    .get("/inbox/conversations", { signal, params: { q: q || undefined, number: number || undefined, archived: archived || undefined, limit, unread: unread || undefined, important: important || undefined } })
     .then((r) => r.data);
 export const getThread = (label, phone) => api.get(threadPath(label, phone)).then((r) => r.data);
 export const deleteChat = (label, phone) => api.delete(threadPath(label, phone)).then((r) => r.data);
