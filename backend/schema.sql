@@ -259,7 +259,7 @@ END $$;
 DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_opclass WHERE opcname = 'gin_trgm_ops') THEN  -- the bot's notes: few messages have one
-        EXECUTE 'CREATE INDEX IF NOT EXISTS wa_messages_note_trgm ON wa_messages USING gin (ai_note gin_trgm_ops) WHERE ai_note <> ';
+        EXECUTE 'CREATE INDEX IF NOT EXISTS wa_messages_note_trgm ON wa_messages USING gin (ai_note gin_trgm_ops) WHERE ai_note <> ''''';
     END IF;
 EXCEPTION WHEN OTHERS THEN
     RAISE NOTICE 'search index skipped: %', SQLERRM;
