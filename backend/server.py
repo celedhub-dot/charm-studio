@@ -10789,7 +10789,21 @@ async def record_label_customers(rows: List[Dict[str, Any]], filename: str) -> L
         return [""] * len(rows)
 
 
+CUSTOMER_LIST_S = 120  # the page may show a list this old; label downloads and the Excel file always build a new one
+_customers: Dict[str, Any] = {"at": 0.0, "people": None}
+_customers_lock = asyncio.Lock()
+
+
+async def shown_customers() -> List[Dict[str, Any]]:
+    """For the Customer Database page: every order and label is read once per 2 minutes, not once per typed letter."""
+    async with _customers_lock:
+        if _customers["people"] is None or time.monotonic() - _customers["at"] > CUSTOMER_LIST_S:
+            await customer_list()
+        return _customers["people"]
+
+
 async def customer_list() -> List[Dict[str, Any]]:
+    started = time.monotonic()
     labels, returns, orders, contacts = await asyncio.gather(  # at the same time: the database is far away
         db().fetch("SELECT * FROM label_customers"), db().fetch("SELECT order_id, kind FROM customer_returns"), load_all_orders(),
         db().fetch("SELECT DISTINCT ON (customer_phone) customer_phone, name FROM wa_contacts WHERE name <> '' "
@@ -10800,7 +10814,9 @@ async def customer_list() -> List[Dict[str, Any]]:
     for o in orders:  # a WhatsApp-only customer's name: the label name they gave, else their WhatsApp name
         if not o.get("buyer_name") and o.get("customer_phone"):
             o["buyer_name"] = names.get(o["customer_phone"], "")
-    return await asyncio.to_thread(customers.build, labels, orders, returns)
+    people = await asyncio.to_thread(customers.build, labels, orders, returns)
+    _customers.update(at=started, people=people)
+    return people
 
 
 def pick_customers(people: List[Dict[str, Any]], q: str = "", category: str = "", suspicious: str = "", region: str = "",
@@ -10825,7 +10841,7 @@ def pick_customers(people: List[Dict[str, Any]], q: str = "", category: str = ""
 @api.get("/customers")
 async def customer_database(q: str = "", category: str = "", suspicious: str = "", region: str = "", state: str = "",
                             limit: int = 100, offset: int = 0):
-    people = await customer_list()
+    people = await shown_customers()
     picked = pick_customers(people, q, category, suspicious, region, state)
     regions: Dict[str, int] = {}
     for p in people:
@@ -10910,6 +10926,7 @@ async def upload_customer_returns(file: UploadFile = File(...)):
             "INSERT INTO customer_returns (order_id, kind, reason, returned, source) VALUES ($1,$2,$3,$4,$5) "
             "ON CONFLICT (order_id) DO UPDATE SET kind=EXCLUDED.kind, reason=EXCLUDED.reason, returned=EXCLUDED.returned",
             [(r["order_id"], r["kind"], r["reason"], r["date"], (file.filename or "")[:120]) for r in found])
+    _customers["people"] = None  # the page shows the new returns straight away
     keys = {customers.base_order(r["order_id"]) for r in found}
     on_labels = sum(1 for r in await db().fetch("SELECT order_id FROM label_customers") if customers.base_order(r["order_id"]) in keys)
     return {"saved": len(found), "rto": sum(r["kind"] == "rto" for r in found), "returns": sum(r["kind"] == "return" for r in found),
