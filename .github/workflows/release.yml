@@ -67,11 +67,19 @@ jobs:
         run: |
           echo "old=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
           git merge-base --is-ancestor origin/main HEAD || { echo "main has changes that next lacks: bring them into next first."; exit 1; }
+          # Render restarts only when something in backend/ changed; otherwise the version stays the old one
+          git diff --quiet origin/main HEAD -- backend || echo "version=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           git push origin HEAD:main
       - name: Is the live server working with it?
-        run: python3 backend/scripts/check_live.py "$LIVE" "$GITHUB_SHA"
+        run: |
+          python3 backend/scripts/check_live.py "$LIVE" $VERSION
+          page=$(curl -sf --retry 5 --retry-all-errors "$SITE")
+          curl -sf --retry 5 --retry-all-errors -o /dev/null "$SITE$(grep -o '/static/js/main\.[a-z0-9]*\.js' <<< "$page" | head -1)"
+          echo "The website opens."
         env:
           LIVE: https://charm-studio-api-as17.onrender.com
+          SITE: https://charm-studio-silk.vercel.app
+          VERSION: ${{ steps.move.outputs.version }}
       - name: It isn't, so take the update back
         if: failure() && steps.move.outcome == 'success'
         run: |
