@@ -10,7 +10,7 @@ concurrency:
   group: release-${{ github.ref }}
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04 # has the server's Python version
     timeout-minutes: 20
     services:
       postgres:
