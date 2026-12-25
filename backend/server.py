@@ -111,6 +111,19 @@ def row_dict(row: Optional[asyncpg.Record]) -> Optional[Dict[str, Any]]:
 async def _init_conn(conn: asyncpg.Connection):
     for typ in ("json", "jsonb"):
         await conn.set_type_codec(typ, encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+    # Remembered questions are still planned for the words actually searched, so searches keep using their indexes.
+    await conn.execute("SET plan_cache_mode = force_custom_plan")
+
+
+async def _keep_conn(conn: asyncpg.Connection):
+    """After each use of a connection. The library rolls back anything unfinished itself; its extra clean-up question
+    (locks, cursors, LISTEN: none used here) cost a whole trip to the database, which is in another country."""
+
+
+def db_remembers(url: str) -> bool:
+    """Whether the database can remember prepared questions (one trip each instead of two). Supabase's session pooler
+    and a direct connection (port 5432) can; its transaction pooler (6543) can't."""
+    return bool(re.search(r":5432(?:/|$)", url)) and "pgbouncer=true" not in url
 
 
 def db() -> asyncpg.Pool:
@@ -369,13 +382,15 @@ async def lifespan(_: FastAPI):
         conn = await asyncpg.connect(DATABASE_URL, statement_cache_size=0)
         await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
         await conn.close()
-    # statement_cache_size=0 keeps asyncpg compatible with Supabase's transaction pooler (pgbouncer).
+    # Every trip to the database takes about 0.1 s (it is far from the server), so a question should take one, not three.
     pool = await asyncpg.create_pool(
         DATABASE_URL,
-        min_size=1,
+        min_size=2,
         max_size=int(os.environ.get("DB_POOL_SIZE", "5")),
-        statement_cache_size=0,
+        max_inactive_connection_lifetime=1800,  # opening a new connection takes over a second
+        statement_cache_size=200 if db_remembers(DATABASE_URL) else 0,
         init=_init_conn,
+        reset=_keep_conn,
         command_timeout=60,
         server_settings={"search_path": schema} if schema else None,
     )
@@ -10774,11 +10789,13 @@ async def record_label_customers(rows: List[Dict[str, Any]], filename: str) -> L
 
 
 async def customer_list() -> List[Dict[str, Any]]:
-    labels = [dict(r) for r in await db().fetch("SELECT * FROM label_customers")]
-    returns = [{"order_id": r["order_id"], "kind": r["kind"]} for r in await db().fetch("SELECT order_id, kind FROM customer_returns")]
-    orders = await load_all_orders()
-    names = {r["customer_phone"]: r["name"] for r in await db().fetch(
-        "SELECT DISTINCT ON (customer_phone) customer_phone, name FROM wa_contacts WHERE name <> '' ORDER BY customer_phone, last_message_at DESC")}
+    labels, returns, orders, contacts = await asyncio.gather(  # at the same time: the database is far away
+        db().fetch("SELECT * FROM label_customers"), db().fetch("SELECT order_id, kind FROM customer_returns"), load_all_orders(),
+        db().fetch("SELECT DISTINCT ON (customer_phone) customer_phone, name FROM wa_contacts WHERE name <> '' "
+                   "ORDER BY customer_phone, last_message_at DESC"))
+    labels = [dict(r) for r in labels]
+    returns = [{"order_id": r["order_id"], "kind": r["kind"]} for r in returns]
+    names = {r["customer_phone"]: r["name"] for r in contacts}
     for o in orders:  # a WhatsApp-only customer's name: the label name they gave, else their WhatsApp name
         if not o.get("buyer_name") and o.get("customer_phone"):
             o["buyer_name"] = names.get(o["customer_phone"], "")
@@ -11080,4 +11097,5 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["X-Matched-Pages", "X-Not-Found-Pages", "X-Order-Dates-Saved", "X-Detail-Asks", "Content-Disposition", "X-Rows", "X-Total"],
+    max_age=7200,  # the browser asks "may I?" again only every 2 hours (each ask is one more trip)
 )
