@@ -311,25 +311,43 @@ try:
         n = len(sent)
         got = c.portal.call(server.send_follow_buttons, CFG, "919000000556", "357900001111222277", "")
         cta = [x["interactive"] for x in sent[n:]]
-        check(got == 1 and [x["type"] for x in cta] == ["cta_url"]
-              and [x["action"]["parameters"]["url"] for x in cta] == ["https://www.facebook.com/celedhub"]
-              and [x["action"]["parameters"]["display_text"] for x in cta] == ["Follow on Facebook"],
-              "a Meesho number: the Follow on Facebook button", cta)
+        both = ["https://www.instagram.com/celedhub/", "https://www.facebook.com/celedhub"]
+        links = lambda msgs: [x["interactive"]["action"]["parameters"].get("url") for x in msgs if (x.get("interactive") or {}).get("type") == "cta_url"]  # noqa: E731
+        check(got == 2 and links(sent[n:]) == both
+              and [x["action"]["parameters"]["display_text"] for x in cta] == ["Follow on Instagram", "Follow on Facebook"],
+              "a Meesho number: both Follow buttons (owner, 25 Dec 2026)", cta)
         n = len(sent)
         flip = {**CFG, "logical_id": "Test Shop Flipkart", "label": "Test Shop Flipkart"}
-        check(c.portal.call(server.send_follow_buttons, flip, "919000000558", "357900001111222255", "") == 1
-              and sent[-1]["interactive"]["action"]["parameters"]["url"] == "https://www.instagram.com/celedhub/",
-              "a Flipkart number: the Follow on Instagram button", sent[n:])
+        check(c.portal.call(server.send_follow_buttons, flip, "919000000558", "357900001111222255", "") == 2 and links(sent[n:]) == both,
+              "a Flipkart number: both Follow buttons", sent[n:])
+        server.BOT_RULE["follow_meesho"] = "facebook"
+        check(c.portal.call(server.send_follow_buttons, CFG, "919000000561", "357900001111222244", "") == 1
+              and links(sent[-1:]) == both[1:], "one page chosen in Bot setting: only that one", sent[-1:])
+        server.BOT_RULE["follow_meesho"] = "both"
         check(c.portal.call(server.send_follow_buttons, CFG, "919000000556", "357900001111222299", "") == 0,
               "once per customer: not again for their next order")
+        blank = lambda who, oid, **more: c.portal.call(server.insert_order, {  # noqa: E731
+            "order_id": oid, "channel": SHOP, "customer_phone": who, "source": "whatsapp", **more})
+        blank("919000000592", "357900001111222237")  # already in the list, no name yet
         n = len(sent)
-        saved = [{"order_id": "357900001111222266", "product_name": "Asha", "charm": ""}]
-        c.portal.call(server.tell_saved, CFG, "919000000559", saved, "", "Our team will reply here.")
-        check([x.get("type") for x in sent[n:]][-1] == "interactive" and "facebook.com" in str(sent[-1]),
-              "details saved while handing the chat to the team: the button too", sent[n:])
+        fill("919000000592", "357900001111222237", a_item="Wallet", a_name="Asha", a_charm="12", a_colour="Black")
+        check(full("357900001111222237")[0]["product_name"] == "Asha" and links(sent[n:]) == both,
+              "the form completes an order already in the list: both buttons", sent[n:])
         n = len(sent)
-        c.portal.call(server.tell_saved, CFG, "919000000560", [], "", "Our team will reply here.")
-        check("facebook.com" not in str(sent[n:]), "nothing saved: no button", sent[n:])
+        fill("919000000592", "357900001111222237", a_item="Wallet", a_name="Meena", a_charm="12", a_colour="Black")
+        check(len(sent) > n and not links(sent[n:]), "the form again: changed, but no second pair of buttons", sent[n:])
+        # any way of saving, also one added later: the details are saved and the buttons follow
+        real_turn = server._handle_bot_message
+        for who, oid, name, want in (("919000000593", "357900001111222234", "Ravi", both), ("919000000594", "357900001111222235", "", [])):
+            blank(who, oid)
+
+            async def some_way(cfg, customer, text, name=name, oid=oid):
+                await server.db().execute("UPDATE orders SET product_name=$1 WHERE order_id=$2", name, oid)
+            server._handle_bot_message = some_way
+            n = len(sent)
+            c.portal.call(server.handle_bot_message, CFG, who, "hello")
+            check(links(sent[n:]) == want, "saved in any way: both buttons" if want else "nothing saved: no button", sent[n:])
+        server._handle_bot_message = real_turn
         server.BOT_RULE["follow_on"] = False
         check(c.portal.call(server.send_follow_buttons, CFG, "919000000557", "357900001111222277", "") == 0, "off in Bot setting: none")
         server.BOT_RULE["follow_on"] = True

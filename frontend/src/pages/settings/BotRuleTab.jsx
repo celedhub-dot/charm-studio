@@ -339,7 +339,7 @@ export default function BotRuleTab() {
         </div>
       </SettingsCard>
 
-      <SettingsCard title="Follow buttons" description="Once an order's details are saved, the bot sends a Follow button (once per customer): Meesho numbers show the Facebook page, Flipkart numbers Instagram, as chosen below." testId="bot-rule-follow" footer={saveBar}>
+      <SettingsCard title="Follow buttons" description="Once an order's details are saved, the bot sends the Follow buttons (once per customer), one message for each page, as chosen below." testId="bot-rule-follow" footer={saveBar}>
         <div className="space-y-4">
           <label className="flex items-center gap-3 text-sm">
             <Switch checked={rule.follow_on !== false} onCheckedChange={(v) => set({ follow_on: v })} aria-label="Send the follow buttons" /> Send the follow buttons after an order is saved

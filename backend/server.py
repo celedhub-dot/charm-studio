@@ -5323,7 +5323,7 @@ async def send_follow_buttons(cfg: Dict[str, Any], customer: str, order_id: str,
     for Facebook (WhatsApp allows one link button per message). Once per customer. Returns how many were sent."""
     if not BOT_RULE.get("follow_on") or cfg.get("provider", "meta") != "meta":
         return 0
-    # Owner: Meesho numbers show the Facebook page, Flipkart numbers Instagram (Settings > Bot setting); others both
+    # Owner (25 Dec 2026): both pages on every number; Settings > Bot setting can pick one per marketplace
     platform = platform_of(cfg.get("logical_id", ""))
     pick = BOT_RULE.get(f"follow_{platform.lower()}", "both") if platform else "both"
     links = [(t, BOT_RULE.get(k)) for t, k in (("Instagram", "instagram_url"), ("Facebook", "facebook_url"))
@@ -6521,8 +6521,6 @@ async def tell_saved(cfg: Dict[str, Any], customer: str, orders: List[Dict[str, 
         parts.append(await localize_reply(then, language))
     if parts:
         await send_wa(cfg, customer, "\n\n".join(parts)[:3900])
-    if any(o.get("product_name") for o in orders):  # Owner's rule: every saved order gets the follow button, once per customer
-        await send_follow_buttons(cfg, customer, orders[0]["order_id"], language)
 
 
 # ---------------------------------------------------------------------------
@@ -7008,7 +7006,34 @@ async def ask_colour_out(cfg: Dict[str, Any], customer: str, before: Dict[Any, s
     await send_wa(cfg, customer, await localize_reply(colour_out_note(gaps), await chat_language(biz, customer, "")))
 
 
+async def _named_orders(biz: str, customer: str) -> Dict[Any, Tuple[str, ...]]:
+    """The finished orders with a name (not one the bot is still asking about)."""
+    rows = await db().fetch("SELECT id, order_id, product_name, charm, colour, quantity FROM orders WHERE channel=$1 "
+                            "AND customer_phone=$2 AND product_name<>'' AND order_id NOT LIKE 'wa-%' "
+                            "AND source NOT IN ('screenshot','pending') ORDER BY created_at", biz, customer)
+    return {r["id"]: tuple(str(v or "") for v in list(r)[1:]) for r in rows}
+
+
 async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
+    """Every message the bot answers comes through here. Owner's rule (25 Dec 2026): however the bot saved an order's
+    details, the customer gets the Follow buttons (once). Checked here, in one place, so no way of saving can miss it."""
+    biz = cfg["logical_id"]
+    before = await _named_orders(biz, customer) if BOT_RULE.get("follow_on") else None
+    await _handle_with_colours(cfg, customer, text)
+    if before is None:
+        return
+    try:
+        saved = [now[0] for i, now in (await _named_orders(biz, customer)).items() if before.get(i) != now]
+        ask = await db().fetchval("SELECT details_ask FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", biz, customer) if saved else None
+        if isinstance(ask, dict) and any(e.get("need") for e in ask.get("entries") or []):
+            return  # an item's details are still asked: the buttons follow the last answer, never hide the question
+        if saved:
+            await send_follow_buttons(cfg, customer, saved[-1], await chat_language(biz, customer, ""))
+    except Exception:  # noqa: BLE001  (the order is saved and confirmed already)
+        log.exception("Could not send the follow buttons")
+
+
+async def _handle_with_colours(cfg: Dict[str, Any], customer: str, text: str):
     if not COLOURS_OUT:
         return await _handle_bot_message(cfg, customer, text)
     since = await db().fetchval("SELECT now()")
@@ -7432,7 +7457,6 @@ async def _handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, confirmation, out_note))))
             if shown and shown.get("extra"):
                 await ask_extra_payment(cfg, customer, updated["order_id"], language)
-            await send_follow_buttons(cfg, customer, updated["order_id"], language)  # once per customer
             return
 
     if fields.get("_charm_pick") and not fields.get("charm") and said:
@@ -7601,7 +7625,6 @@ async def _handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
                                   order["product_name"] or "", order["charm"] or "")
         if waiting or order.get("extra_pens"):  # Owner (19 Dec 2026): the extras on their own, with the payment QR
             await ask_extra_payment(cfg, customer, order["order_id"], language)
-        await send_follow_buttons(cfg, customer, order["order_id"], language)  # Owner: follow us, once the order is saved
         return
 
     if s_code and not fields.get("order_id"):

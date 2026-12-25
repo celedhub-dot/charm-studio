@@ -47,6 +47,8 @@ class FakeDB:
         if "make_interval(hours" in q:  # orders still waiting for details, newer than the last finished one
             return [{"created_at": None, **{k: "" for k in ("product_name", "charm", "colour", "quantity")}, **o} for o in saved
                     if o["channel"] == a[0] and o["customer_phone"] == a[1] and o.get("source") in ("screenshot", "pending")]
+        if "product_name<>''" in q:  # finished orders with a name, for the Follow buttons: not part of these tests
+            return []
         if "FROM orders" in q:
             partial = "NOT IN ('screenshot','pending')" in q  # like the real query: early saves aren't finished orders
             return [o for o in saved if o["channel"] == a[0] and o["customer_phone"] == a[1]

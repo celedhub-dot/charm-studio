@@ -67,9 +67,9 @@ DEFAULT: Dict[str, Any] = {
     "follow_text": "Follow us for new designs and offers 😊",
     "instagram_url": "https://www.instagram.com/celedhub/",
     "facebook_url": "https://www.facebook.com/celedhub",
-    # which page each marketplace's numbers show (owner: Meesho numbers Facebook, Flipkart numbers Instagram)
-    "follow_meesho": "facebook",
-    "follow_flipkart": "instagram",
+    # which page each marketplace's numbers show (owner, 25 Dec 2026: every customer gets both)
+    "follow_meesho": "both",
+    "follow_flipkart": "both",
     "form_text": "Thank you! Please tap Fill details to choose a single item or a combo and fill the name and charm.",
     "form_saved_text": "Your details are saved. Tap Fill details to check them or make a change.",
     "saved_text": "Your customisation details are saved. They will be checked with your order and the name will be printed on your product.",

@@ -119,7 +119,8 @@ try:
                   read=[{"order_id": oid, "product_name": names, "charm": crm, "colour": "Brown", "quantity": "20"}])
         o = orders(p)[oid]
         check(o["product_name"].count("|") == 19 and o["colour"] == "Brown" and o["source"] == "whatsapp", "a 20-name order is saved at the handover", o)
-        check("details are saved" in out and "Name20" in out and "shared this with our team" in out and len(SENT) == 1, "one reply: what was saved, and that staff will answer", out)
+        check("details are saved" in out and "Name20" in out and "shared this with our team" in out and [x["type"] for x in SENT] == ["text", "interactive", "interactive"],
+              "one reply: what was saved, and that staff will answer; then the two Follow buttons", SENT)
         out = say(p, "and quantity 21", reason="custom_order", read=[{"order_id": oid, "product_name": names}])
         check(out == "", "nothing new after the handover: no repeated message", out)
         p2, oid2 = "919000000702", "360000000000000702"

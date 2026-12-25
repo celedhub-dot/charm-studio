@@ -121,7 +121,10 @@ try:
         run(server.handle_bot_message, cfg, P1, "[photo]")
         got = asyncio.run(sql("SELECT product_name, notes FROM orders WHERE order_id=$1 ORDER BY notes", o["order_id"]))
         check(any("Photo / logo" in r["product_name"] and r["notes"] == "Item: Pen" for r in got), "a photo for the one item left goes on it", got)
-        check("are saved" in last_text() and "ST Pen - Photo / logo" in last_text(), "all done: thanks with the summary", last_text())
+        check([x.get("type") for x in SENT[-3:]] == ["text", "interactive", "interactive"] and "facebook.com" in str(SENT[-1]),
+              "the last answer: both Follow buttons, after the thanks", SENT[-3:])
+        thanks = SENT[-3]["text"]["body"]
+        check("are saved" in thanks and "ST Pen - Photo / logo" in thanks, "all done: thanks with the summary", thanks)
         ask = asyncio.run(sql("SELECT details_ask FROM wa_contacts WHERE customer_phone=$1", P1))[0]["details_ask"]
         check(ask is None, "the request is closed")
         rows = [dict(r) for r in asyncio.run(sql(f"SELECT {server.ORDER_SELECT} FROM orders WHERE order_id=$1", o["order_id"]))]
