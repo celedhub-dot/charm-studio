@@ -301,6 +301,11 @@ function ConversationList({
                         Saved
                       </span>
                     )}
+                    {c.bulk && (
+                      <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800" title={c.bulk} aria-label={`Bulk: ${c.bulk}`} data-testid={`bulk-${c.customer_phone}`}>
+                        Bulk
+                      </span>
+                    )}
                     {c.muted && <BellSlash size={15} className="shrink-0 text-[#8696A0]" aria-label="Muted" />}
                     {!important && c.important_at && (
                       <Star size={15} weight="fill" className="shrink-0 text-[#E0A100]" aria-label={c.important_note ? `Important: ${c.important_note}` : "Important"} data-testid="important-star" />

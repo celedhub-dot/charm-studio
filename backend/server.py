@@ -1375,8 +1375,9 @@ async def list_orders(
     if limit is not None:
         args += [max(1, min(limit, 500)), max(0, offset)]
         page = f" LIMIT ${len(args) - 1} OFFSET ${len(args)}"
-    rows = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders{where} ORDER BY {order}, id{page}", *args)
-    return [row_dict(r) for r in rows]
+    rows, bulk = await asyncio.gather(
+        db().fetch(f"SELECT {ORDER_SELECT} FROM orders{where} ORDER BY {order}, id{page}", *args), bulk_chats())
+    return [{**row_dict(r), "bulk": bulk.get((r["channel"], r["customer_phone"]), "")} for r in rows]
 
 
 @api.get("/orders/export.csv")
@@ -9011,7 +9012,8 @@ async def inbox_conversations(
             ORDER BY {ranking}{pins}c.last_message_at DESC LIMIT ${len(args)}""",
         *args,
     )
-    return [conversation_public(r) for r in rows]
+    bulk = await bulk_chats()
+    return [{**conversation_public(r), "bulk": bulk.get((r["number_label"], r["customer_phone"]), "")} for r in rows]
 
 
 TEAM_UNREAD_SQL = """(CASE WHEN c.chat_kind = 'group' THEN (SELECT count(*) FROM wa_messages tm
@@ -10828,9 +10830,45 @@ async def shown_customers() -> List[Dict[str, Any]]:
         return _customers["people"]
 
 
+_bulk: Dict[str, Any] = {"at": 0.0, "chats": {}, "said": set(), "since": None}
+_bulk_lock = asyncio.Lock()
+
+
+async def bulk_chats() -> Dict[Tuple[str, str], str]:
+    """Owner's rule (25 Dec 2026): the chats that count as bulk and why, by (number, customer): 5 pieces or more over all
+    the chat's orders, on any days, or the customer writes about a bulk order. Read once per 2 minutes; the messages
+    already looked through are not read again."""
+    async with _bulk_lock:
+        if _bulk["at"] and time.monotonic() - _bulk["at"] < CUSTOMER_LIST_S:
+            return _bulk["chats"]
+        try:
+            since, now = _bulk["since"], now_utc()
+            orders, messages = await asyncio.gather(
+                db().fetch(
+                    "SELECT channel, customer_phone, sum(n)::int AS pieces FROM (SELECT channel, customer_phone, order_id, max(greatest("
+                    "coalesce(substring(quantity from '[0-9]{1,3}')::int, 1), "  # no quantity: one, or one per name of a bulk order
+                    "CASE WHEN product_name LIKE '%:%' THEN 1 ELSE length(product_name) - length(replace(product_name, '|', '')) + 1 END "
+                    "* (length(product_name) - length(replace(product_name, '|', '')) + 1 >= $1)::int)) AS n FROM orders "
+                    "WHERE customer_phone <> '' AND source NOT IN ('screenshot','pending') AND order_id NOT LIKE 'wa-%' "
+                    "GROUP BY 1, 2, 3) o GROUP BY 1, 2 HAVING sum(n) >= $1", customers.BULK_FROM),
+                db().fetch(
+                    "SELECT m.number_label, m.customer_phone, m.body FROM wa_messages m WHERE m.direction='in' "
+                    "AND ($1::timestamptz IS NULL OR m.created_at > $1) AND m.customer_phone NOT LIKE 'g-%' "
+                    "AND m.body ~* '(bulk|wholesale|corporate|thok|थोक|बल्क|[0-9] *(pc|piece|unit|nos))' "
+                    "AND NOT EXISTS (SELECT 1 FROM saved_contacts s WHERE s.phone = m.customer_phone)", since))
+            _bulk["said"] |= {(m["number_label"], m["customer_phone"]) for m in messages if customers.said_bulk(m["body"])}
+            chats = {k: "The customer wrote about a bulk order" for k in _bulk["said"]}
+            chats.update({(o["channel"], o["customer_phone"]): f"{o['pieces']} pieces ordered in this chat" for o in orders})
+            _bulk.update(at=time.monotonic(), chats=chats, since=now - timedelta(hours=1))
+        except Exception:  # noqa: BLE001  (chats and orders still open, with the marks of the last time)
+            log.exception("Could not work out the bulk chats")
+            _bulk["at"] = time.monotonic()
+        return _bulk["chats"]
+
+
 async def customer_list() -> List[Dict[str, Any]]:
     started = time.monotonic()
-    labels, returns, orders, contacts = await asyncio.gather(  # at the same time: the database is far away
+    bulk, labels, returns, orders, contacts = await asyncio.gather(bulk_chats(),   # at the same time: the database is far away
         db().fetch("SELECT * FROM label_customers"), db().fetch("SELECT order_id, kind FROM customer_returns"), load_all_orders(),
         db().fetch("SELECT DISTINCT ON (customer_phone) customer_phone, name FROM wa_contacts WHERE name <> '' "
                    "ORDER BY customer_phone, last_message_at DESC"))
@@ -10840,7 +10878,7 @@ async def customer_list() -> List[Dict[str, Any]]:
     for o in orders:  # a WhatsApp-only customer's name: the label name they gave, else their WhatsApp name
         if not o.get("buyer_name") and o.get("customer_phone"):
             o["buyer_name"] = names.get(o["customer_phone"], "")
-    people = await asyncio.to_thread(customers.build, labels, orders, returns)
+    people = await asyncio.to_thread(customers.build, labels, orders, returns, [phone for _, phone in bulk])
     _customers.update(at=started, people=people)
     return people
 
@@ -10890,8 +10928,8 @@ async def export_customer_database(q: str = "", category: str = "", suspicious: 
     people = await customer_list()
     cols = customers.columns()
     sheets = [("Customers", pick_customers(people, q, category, suspicious, region, state)),
-              ("Normal (1-5)", [p for p in people if p["category"] == "normal"]),
-              ("Bulk (6+)", [p for p in people if p["category"] == "bulk"]),
+              ("Normal (1-4)", [p for p in people if p["category"] == "normal"]),
+              ("Bulk (5+)", [p for p in people if p["category"] == "bulk"]),
               ("Suspicious", [p for p in people if p["suspicious"]])]
     sheets += [(f"Region - {r}", sorted([p for p in people if (p["region"] or "Unknown") == r], key=lambda p: (p["state"], p["city"])))
                for r in customers.REGIONS + ["Unknown"]]

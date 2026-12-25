@@ -187,6 +187,32 @@ try:
         one = c.get("/api/orders", headers=H(tok), params={"phone": "9111222333", "limit": 1})
         check(one.headers["x-total"] == str(len(got)) and len(one.json()) == 1, "a filtered page counts only its matches")
 
+        print("Bulk (owner, 25 Dec 2026): 5 pieces in one chat, on any days, or the customer writes about a bulk order")
+        def order(phone, oid, name="Asha", **more):
+            c.portal.call(server.insert_order, {"order_id": oid, "product_name": name, "source": "whatsapp", "channel": "Shop", "customer_phone": phone, **more})
+        order("919000000101", "360000000000000101", quantity="5")
+        order("919000000102", "360000000000000102", quantity="4")
+        for i in range(5):
+            order("919000000103", f"36000000000000020{i}")
+        c.portal.call(server.db().execute, "UPDATE orders SET created_at = now() - interval '9 days' WHERE order_id IN ('360000000000000200','360000000000000201')")
+        order("919000000104", "360000000000000104", name="Asha | Ravi | Meena | Kiran | Sonu | Tara")
+        order("919000000105", "360000000000000105")
+        order("919000000105", "360000000000000105", notes="Item: Pen")  # a combo's second item: still one set
+        for n, (phone, said) in enumerate((("919000000105", "I am a reseller, quantity 03 pcs"), ("919000000106", "Mujhe bulk me chahiye"), ("919000000102", "ok"))):
+            c.portal.call(server.record_message, "Shop", phone, "in", "text", said, f"b{n}", "received", "customer")
+        server._bulk["at"] = 0.0
+        marks = {o["customer_phone"]: o["bulk"] for o in c.get("/api/orders", headers=H(tok)).json()}
+        check(marks["919000000101"].startswith("5 pieces"), "an order of 5", marks)
+        check(marks["919000000103"].startswith("5 pieces"), "5 orders of 1 on different days", marks)
+        check(marks["919000000104"].startswith("6 pieces"), "6 names in one order", marks)
+        check(not marks["919000000102"] and not marks["919000000105"], "4 pieces, or a combo and a reseller question: not bulk", marks)
+        chats = {x["customer_phone"]: x["bulk"] for x in c.get("/api/inbox/conversations", headers=H(tok)).json()}
+        check("wrote" in chats["919000000106"] and not chats["919000000102"], "the chat of a customer who writes about bulk is marked", chats)
+        c.portal.call(server.record_message, "Shop", "919000000102", "in", "text", "I need 20 pieces", "b9", "received", "customer")
+        server._bulk["at"] = 0.0
+        chats = {x["customer_phone"]: x["bulk"] for x in c.get("/api/inbox/conversations", headers=H(tok)).json()}
+        check("wrote" in chats["919000000102"] and "wrote" in chats["919000000106"], "a new message is noticed; the earlier ones are kept", chats)
+
     print(f"\nALL {passed} CHECKS PASSED")
 finally:
     asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))

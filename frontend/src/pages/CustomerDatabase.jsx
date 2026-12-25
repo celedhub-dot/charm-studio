@@ -8,7 +8,7 @@ import { useSession } from "../lib/session";
 import { PageHeader } from "../components/common";
 
 const PAGE = 100;
-const TABS = [["", "All", "all"], ["normal", "Normal (1–5)", "normal"], ["bulk", "Bulk (6+)", "bulk"], ["suspicious", "Suspicious", "suspicious"]];
+const TABS = [["", "All", "all"], ["normal", "Normal (1–4)", "normal"], ["bulk", "Bulk (5+)", "bulk"], ["suspicious", "Suspicious", "suspicious"]];
 const REGIONS = ["North", "South", "East", "West", "Central", "North East", "Unknown"];
 
 export default function CustomerDatabase() {

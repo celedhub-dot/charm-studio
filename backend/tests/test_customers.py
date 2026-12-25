@@ -42,12 +42,20 @@ def lab(oid, name="Test Kumar", addr="12 Sample Road, Kolkata - 700001, IN-WB", 
 print("Normal and Bulk")
 people = c.build([lab("OD1001", qty=2)], [], [])
 check(people[0]["category"] == "normal" and people[0]["region"] == "East", "an order of 2 is Normal")
-people = c.build([lab("OD1001", qty=6)], [], [])
-check(people[0]["category"] == "bulk", "an order of 6 is Bulk")
+check(c.build([lab("OD1001", qty=4)], [], [])[0]["category"] == "normal", "an order of 4 is Normal")
+people = c.build([lab("OD1001", qty=5)], [], [])
+check(people[0]["category"] == "bulk", "an order of 5 is Bulk (owner, 25 Dec 2026)")
 people = c.build([lab("OD1001", qty=3, batch="x"), lab("OD1002", qty=3, batch="x")], [], [])
 check(people[0]["category"] == "bulk", "two order IDs of 3 in the same label upload are Bulk")
 people = c.build([lab("OD1001", qty=3, batch="x"), lab("OD1002", qty=3, batch="y")], [], [])
-check(people[0]["category"] == "normal", "3 + 3 on different days stay Normal")
+check(people[0]["category"] == "bulk", "3 + 3 on different days are Bulk too (owner, 25 Dec 2026)")
+asked = [{"order_id": "1009", "product_name": "Asha", "charm": "", "customer_phone": "910000000009"}]
+check(c.build([], asked, [])[0]["category"] == "normal" and c.build([], asked, [], ["910000000009"])[0]["category"] == "bulk",
+      "one piece, but the chat is bulk: Bulk")
+check(all(c.said_bulk(x) for x in ("I want bulk order", "Mujhe bulk me chiye", "Bulk order", "50 piece", "need 5 pcs", "wholesale rate?", "थोक में चाहिए")),
+      "writing about a bulk order")
+check(not any(c.said_bulk(x) for x in ("I am a reseller", "Quantity -03 pcs", "2 pieces", "charm no 35", "Name - Asha", "", None)),
+      "a reseller, 3 pieces or a charm number are not a bulk order")
 people = c.build([lab("1111111111_1", qty=3), lab("1111111111_2", qty=3)], [], [])
 check(people[0]["orders"] == 1 and people[0]["category"] == "bulk", "Meesho sub-orders are one order")
 

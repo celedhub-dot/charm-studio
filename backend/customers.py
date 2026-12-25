@@ -2,8 +2,8 @@
 live (state and region), Normal or Bulk, and the suspicious-customer rules. No database access here.
 
 Rules (owner, 16 Dec 2026):
-- Normal: every order of 1 to 5 pieces. Bulk: an order of 6 or more, or several order IDs of one customer in the
-  same label upload that add up to 6 or more.
+- Bulk (owner, 25 Dec 2026): a customer whose orders add up to 5 pieces or more, in one order or over several orders
+  and days, or who writes about a bulk order in the chat (said_bulk). Everyone else is Normal.
 - Suspicious, matched by name and address only (both must be on the labels):
   1. no customisation details found on orders in 3 or more separate label uploads (several orders in one upload
      count once), counting only products that need a name or a charm (a product without engraving needs no details);
@@ -13,7 +13,9 @@ Rules (owner, 16 Dec 2026):
 import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-BULK_FROM = 6
+BULK_FROM = 5
+_BULK_SAID = re.compile(r"\bbulk\b|\bwholesale\b|\bcorporate\b|\bthok\b|थोक|बल्क", re.I)
+_PIECES_SAID = re.compile(r"\b(\d{1,5})\s*(?:pcs?|pieces?|piece|units?|nos)\b", re.I)
 SUSPICIOUS_AFTER = 3
 
 STATES = {
@@ -152,9 +154,16 @@ def parse_returns(rows: List[List[str]]) -> List[Dict[str, str]]:
     return out
 
 
-def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], returns: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def said_bulk(text: str) -> bool:
+    """The customer writes about a bulk order: "bulk", "wholesale", "corporate", "thok", or 5 pieces and more ("50 pcs").
+    A reseller asking to join, or "03 pcs", is not a bulk order."""
+    return bool(_BULK_SAID.search(text or "")) or any(int(n) >= BULK_FROM for n in _PIECES_SAID.findall(text or ""))
+
+
+def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], returns: Iterable[Dict[str, Any]],
+          bulk_phones: Iterable[str] = ()) -> List[Dict[str, Any]]:
     """The customer list. labels: label_customers rows; orders: saved orders (WhatsApp details); returns:
-    customer_returns rows. Each customer: name, phone, address, city, state, region, category, orders, pieces,
+    customer_returns rows; bulk_phones: phones of the chats that count as bulk. Each customer: name, phone, address, city, state, region, category, orders, pieces,
     suspicious (bool) and reasons."""
     orders = list(orders)
     details: Dict[str, Dict[str, Any]] = {}  # base order -> the saved order with its details
@@ -171,7 +180,7 @@ def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], re
         key = customer_key(lab.get("buyer_name"), lab.get("address")) or f"order|{base_order(lab.get('order_id'))}"
         p = people.setdefault(key, {"key": key, "name": lab.get("buyer_name") or "", "phone": "", "address": lab.get("address") or "",
                                     "city": lab.get("city") or "", "state": lab.get("state") or "", "pincode": lab.get("pincode") or "",
-                                    "marketplaces": set(), "orders": {}, "batches": {}, "last": None, "source": "label"})
+                                    "marketplaces": set(), "orders": {}, "last": None, "source": "label"})
         b = base_order(lab.get("order_id"))
         o = p["orders"].setdefault(b, {"order_id": lab.get("order_id") or b, "pieces": 0, "needs": False, "products": set()})
         o["pieces"] += int(lab.get("qty") or 1)
@@ -179,8 +188,6 @@ def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], re
         if lab.get("product"):
             o["products"].add(lab["product"])
         o.setdefault("uploads", set()).add(lab.get("batch") or b)
-        p["batches"].setdefault(lab.get("batch") or b, {}).setdefault(b, 0)
-        p["batches"][lab.get("batch") or b][b] += int(lab.get("qty") or 1)
         p["marketplaces"].add(lab.get("marketplace") or "")
         seen = lab.get("last_seen")
         p["last"] = seen if p["last"] is None or (seen and seen > p["last"]) else p["last"]
@@ -197,24 +204,22 @@ def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], re
         if not phone or b in on_labels:
             continue
         p = by_phone.setdefault(phone, {"key": f"phone|{phone}", "name": o.get("buyer_name") or "", "phone": phone, "address": "",
-                                        "city": "", "state": "", "pincode": "", "marketplaces": set(), "orders": {}, "batches": {},
+                                        "city": "", "state": "", "pincode": "", "marketplaces": set(), "orders": {},
                                         "last": None, "source": "whatsapp"})
         p["name"] = p["name"] or o.get("buyer_name") or ""
         q = o.get("quantity") or ""
         pieces = int(q) if str(q).strip().isdigit() else 1
         if b:
             p["orders"].setdefault(b, {"order_id": o.get("order_id"), "pieces": 0, "needs": False, "products": set()})["pieces"] += pieces
-            p["batches"].setdefault(b, {})[b] = pieces
         if o.get("channel"):
             p["marketplaces"].add(o["channel"])
         made = o.get("created_at")
         p["last"] = made if p["last"] is None or (made and made > p["last"]) else p["last"]
     people.update(by_phone)
 
-    out = []
+    out, bulk_phones = [], set(bulk_phones)
     for p in people.values():
-        bulk = any(o["pieces"] >= BULK_FROM for o in p["orders"].values()) or any(
-            sum(batch.values()) >= BULK_FROM for batch in p["batches"].values())
+        bulk = sum(o["pieces"] for o in p["orders"].values()) >= BULK_FROM or p["phone"] in bulk_phones
         reasons: List[str] = []
         matched = not p["key"].startswith(("order|", "phone|"))  # name and address both known
         if matched:

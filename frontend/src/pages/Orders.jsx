@@ -579,6 +579,9 @@ export default function Orders() {
                       <TD className="whitespace-nowrap pl-5 font-mono text-xs">
                         <span className="inline-flex items-center gap-1">
                           {o.order_id || "—"}
+                          {o.bulk && (
+                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800" title={o.bulk} data-testid={`order-bulk-${o.id}`}>Bulk</span>
+                          )}
                           {o.confirmed_at && (
                             <SealCheck size={14} weight="fill" className="text-forest" title={`Confirmation sent ${formatDate(o.confirmed_at)}`} data-testid={`order-confirmed-icon-${o.id}`} />
                           )}
