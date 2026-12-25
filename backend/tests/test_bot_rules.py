@@ -523,7 +523,8 @@ try:
         check(w["charm"] == "52 (Om)" and pc["charm"] == "46 (Heart), 9 (Doctor), 5 (Infinite love)"
               and pc["extra_charms"] == "3 (King)" and pc["caption"] == "Happy journey" and not w["caption"],
               "each item its own charms; caption passport cover: 3 free, the 4th waits for payment", (w, pc))
-        check(server.EXTRA_CHARM_NOTE in r[-1] and "Caption: Happy journey" in r[-1], "the reply mentions the Rs 20 extra charm and the caption", r[-1:])
+        saved = next((x for x in r[1:] if "Caption: Happy journey" in x), "")  # the payment request may already follow it
+        check(server.EXTRA_CHARM_NOTE in saved, "the reply mentions the Rs 20 extra charm and the caption", r[-1:])
 
         time.sleep(4)
         print("Shop facts reach the AI")
