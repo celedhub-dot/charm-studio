@@ -235,6 +235,7 @@ BOT_RULE: Dict[str, Any] = {}
 RULE_CHARMS: Dict[str, int] = {}  # charms included per item type, from the BOT Rule's categories
 
 
+COLOURS_OUT: Dict[str, List[str]] = {}  # {item name: colours out of stock} (Settings > Charm, Colour & Bot)
 PRODUCT_EXTRA: List[Tuple[str, str]] = []  # product names staff added (name, item type)
 
 
@@ -273,6 +274,9 @@ async def load_settings() -> None:
     except ValueError:
         log.exception("The saved BOT Rule is not valid: using the default")
         apply_bot_rule({})
+    COLOURS_OUT.clear()
+    if isinstance(stored.get("colours_out"), dict):
+        COLOURS_OUT.update(stored["colours_out"])
     SETTINGS.clear()
     for section, defaults in DEFAULT_SETTINGS.items():
         saved = stored.get(section) if isinstance(stored.get(section), dict) else {}
@@ -2740,6 +2744,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
             shown_colour = bot_rule.label_colour(BOT_RULE, pname, item, colour, cat.items_in) if colour else ""
             if shown_colour == bot_rule.CHECK_COLOUR:
                 shown_colour += f" ({truncate(colour, 40)})"  # what the customer asked for
+            elif shown_colour and bot_rule._fits(colour, bot_rule.colours_out(BOT_RULE, COLOURS_OUT, pname, item, cat.items_in)[0]):
+                shown_colour = f"{bot_rule.CHECK_COLOUR} ({truncate(colour, 40)}, out of stock)"
             if shown_colour:
                 line += f"  Colour - {shown_colour}"
             sets[min(k, len(sets) - 1)] += [Big(line)] + caption
@@ -3209,7 +3215,7 @@ GREETING_RE = re.compile(
     r"\s*(?:(?:h+i+|h+e+l+o+w?|h+e+ll+o+|hlo+|hel+o+|he+y+|hy+|hii+|hlw|namaste+|namaskar|नमस्ते|हाय|हेलो|"
     r"good\s*(?:morning|afternoon|evening|night)|gm|ram\s*ram|jai\s*shree\s*ram|radhe\s*radhe|salam|assalamu?\s*alaikum|"
     r"sir|mam|ma'?am|madam|ji|bhai(?:ya)?|didi|dear|there|team|👋[🏻-🏿]?|🙏[🏻-🏿]?|😊)[\s,.!।️]*)+", re.I)
-GREETING_REPLY = "greeting"  # the bot setting with the reply (Settings > Shop & bot)
+GREETING_REPLY = "greeting"  # the bot setting with the reply (Settings > Charm, Colour & Bot)
 SKIP_WORDS = {"none", "no", "skip", "-", "nil", "na", "n/a"}
 
 
@@ -6164,6 +6170,8 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
         f"{((SETTINGS.get('bot') or {}).get('knowledge') or 'none given').strip()[:3000]}\n"
         + (f"More answers the shop approved (use them like the facts above):\n{LEARNED['facts']}\n" if LEARNED["facts"] else "")
         + f"{bot_rule.ai_text(BOT_RULE)[:8000]}\n"  # Rule (BOT Rule, Settings > Bot setting)
+        + (f"Colours out of stock now, never offer them: {'; '.join(f'{n}: ' + ', '.join(c) for n, c in COLOURS_OUT.items())[:1500]}. "
+           "Still return the colour the customer asks for.\n" if COLOURS_OUT else "")
         + f"{catalogue_context}"
         f"Details collected so far: {json.dumps(known, ensure_ascii=False) if known else 'nothing'}\n"
         f"{product}\n"
@@ -6846,7 +6854,132 @@ async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> b
     return True
 
 
+# ---------- colours out of stock (owner, 25 Dec 2026) ----------
+_COLOUR_FILLER_RE = re.compile(r"\b(?:colou?rs?|rang|please|pls|plz|chahiye|chaiye|wala|wali|kar|karo|do|dedo|de|dena|kardo|hi|ok|okay|sir|the|one|in|"
+                               r"then|i|want|send|bhej|bhejo|theek|thik|hai|to|toh|instead|make|it)\b", re.I)
+
+
+async def _colour_orders(biz: str, customer: str) -> List[Dict[str, Any]]:
+    """The customer's orders whose label isn't made yet, newest first."""
+    return [row_dict(r) for r in await db().fetch(
+        f"SELECT {ORDER_SELECT} FROM orders o WHERE channel=$1 AND customer_phone=$2 AND created_at > now() - interval '60 days' "
+        "AND NOT EXISTS (SELECT 1 FROM label_customers l WHERE l.order_id = o.order_id OR l.order_key = o.order_id) "
+        "ORDER BY created_at DESC LIMIT 12", biz, customer)]
+
+
+async def _colour_items(biz: str, customer: str, orders: List[Dict[str, Any]]) -> Dict[str, str]:
+    """{order ID: the item} where the order's own row doesn't say it: from the customer's form, else the chat's product."""
+    if not orders:
+        return {}
+    forms = await db().fetch("SELECT body FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='in' "
+                             "AND body LIKE '%Order form%' ORDER BY created_at DESC LIMIT 20", biz, customer)
+    product, out = (await chat_product(biz, customer)).get("_product", ""), {}
+    for o in orders:
+        body = next((f["body"] for f in forms if o["order_id"] in f["body"]), "")
+        titles = list(dict.fromkeys(re.findall(r"^(?!Set \d|Order ID|Quantity|Photos|Combo of)([^\n]+?) - ", body, re.M)))
+        out[o["order_id"]] = " + ".join(titles) or product
+    return out
+
+
+def colour_gaps(order: Dict[str, Any], product: str = "") -> List[Dict[str, Any]]:
+    """The places in an order's colour that are out of stock: [{place, label, item, colour, left}]. An item is known
+    from "Wallet: Black", the row's own item, or the ordered product."""
+    out = []
+    for i, part in enumerate((order.get("colour") or "").split("|")):
+        m = re.match(r"\s*([A-Za-z][A-Za-z ]{1,20}):\s*(.*)$", part)
+        label, colour = (m[1].strip(), m[2].strip()) if m else ("", part.strip())
+        kinds = cat.items_in(label) if label else engraving.items_of(order) or cat.items_in(product)
+        for kind in kinds:
+            gone, left = bot_rule.colours_out(BOT_RULE, COLOURS_OUT, label or (product if cat.items_in(product) == [kind] else item_label(kind)), kind, cat.items_in)
+            if colour and bot_rule._fits(colour, gone):
+                out.append({"place": i, "label": label, "item": label or item_label(kind), "colour": colour, "left": left})
+                break
+    return out
+
+
+def colour_out_note(gaps: List[Dict[str, Any]]) -> str:
+    """Rule: an out-of-stock colour is never offered; the bot asks for another one."""
+    lines = []
+    for g in {(g["item"], g["colour"].lower()): g for g in gaps}.values():
+        text = f"{g['colour']} colour is not available right now for {g['item']}. "
+        lines.append(text + (f"Please send another colour: {', '.join(g['left'])}." if g["left"] else "Our team will reply here about the colour."))
+    return "\n".join(lines)
+
+
+async def answer_colour_out(cfg: Dict[str, Any], customer: str, text: str) -> bool:
+    """A reply that is only a colour ("Blue please") goes in the place of the out-of-stock one; the order's other items
+    keep theirs."""
+    if not COLOURS_OUT or detect_ids(text):
+        return False
+    want = " ".join(_COLOUR_FILLER_RE.sub(" ", re.sub(r"[^\w/ ]", " ", text)).split())
+    if not want or len(want) > 30:
+        return False
+    biz = cfg["logical_id"]
+    orders = await _colour_orders(biz, customer)
+    items = await _colour_items(biz, customer, orders)
+    rows = [(r, colour_gaps(r, items[r["order_id"]])) for r in orders]
+    rows = [(r, gaps) for r, gaps in rows if gaps]
+    rows = [(r, gaps) for r, gaps in rows if r["order_id"] == rows[0][0]["order_id"]]
+    language, done, again = await chat_language(biz, customer, text), [], []
+    for r, gaps in rows:
+        parts = [p.strip() for p in r["colour"].split("|")]
+        for g in gaps:
+            new = bot_rule._fits(want, g["left"])
+            if new:
+                parts[g["place"]] = (f"{g['label']}: " if g["label"] else "") + new
+                done.append(f"{g['item']}: {new}" if g["label"] or len(gaps) > 1 or sum(o["order_id"] == r["order_id"] for o in orders) > 1 else new)
+            elif bot_rule._fits(want, [g["colour"]]) or bot_rule._fits(want, item_palette()):
+                again.append({**g, "colour": want.capitalize()})
+        colour = " | ".join(parts)
+        if colour != r["colour"]:
+            await db().execute("UPDATE orders SET colour=$2 WHERE id=$1", r["id"], colour)
+            await db().execute("UPDATE wa_conversations SET fields = fields || $4 WHERE business_number_id=$1 AND customer_phone=$2 "
+                               "AND fields->>'order_id' = $3 AND fields ? 'colour'", biz, customer, r["order_id"], {"colour": colour})
+    if not done and not again:
+        return False
+    if done:
+        head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": rows[0][0]["order_id"]})
+        await send_wa(cfg, customer, f"{head}\nColour: {', '.join(done)}")
+    elif again:
+        await send_wa(cfg, customer, await localize_reply(colour_out_note(again), language))
+    return True
+
+
+def item_palette() -> List[str]:
+    return list(dict.fromkeys(col for c in BOT_RULE["categories"] for col in bot_rule.form_colours(c)))
+
+
+async def ask_colour_out(cfg: Dict[str, Any], customer: str, before: Dict[Any, str], since: datetime, form: bool) -> None:
+    """After the bot saved an order (form or chat) with a colour that is out of stock: ask for another one. Only when the
+    bot answered this message itself (never in a chat that is paused or with the team)."""
+    biz = cfg["logical_id"]
+    if not await db().fetchval("SELECT 1 FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' "
+                               "AND source='bot' AND created_at >= $3 LIMIT 1", biz, customer, since):
+        return
+    rows = await _colour_orders(biz, customer)
+    items = await _colour_items(biz, customer, rows)
+    changed = [r for r in rows if r["colour"] != before.get(r["id"], "") or (form and r["order_id"] == rows[0]["order_id"])]
+    gaps = [g for r in changed for g in colour_gaps(r, items[r["order_id"]])]
+    if not gaps:
+        return
+    if any(not g["left"] for g in gaps):
+        await flag_staff_inquiry(biz, customer, "human_request", colour_out_note(gaps), changed[0]["order_id"])
+    await send_wa(cfg, customer, await localize_reply(colour_out_note(gaps), await chat_language(biz, customer, "")))
+
+
 async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
+    if not COLOURS_OUT:
+        return await _handle_bot_message(cfg, customer, text)
+    since = await db().fetchval("SELECT now()")
+    before = {r["id"]: r["colour"] for r in await _colour_orders(cfg["logical_id"], customer)}
+    await _handle_bot_message(cfg, customer, text)
+    try:
+        await ask_colour_out(cfg, customer, before, since, any(ln.strip() == "Order form" for ln in text.splitlines()))
+    except Exception:  # noqa: BLE001  (the order is saved; the label still says Check Colour)
+        log.exception("Could not check the colours out of stock")
+
+
+async def _handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     biz = cfg["logical_id"]
     chat_platform.set(platform_of(biz))
     chat_rule_mode.set(bool(BOT_RULE.get("menu_on") and order_form_id(cfg)))
@@ -6866,6 +6999,8 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         return
     if await answer_details_ask(cfg, customer, text):
         return  # Rule: a reply to the item list sent at label download fills each item's own details
+    if await answer_colour_out(cfg, customer, text):
+        return  # Rule: another colour for the one that is out of stock
     conv = await db().fetchrow(
         "SELECT step, fields FROM wa_conversations WHERE business_number_id = $1 AND customer_phone = $2",
         biz,
@@ -6954,7 +7089,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             return
     if GREETING_RE.fullmatch(cleaned) and re.search(r"[^\W\d_]|👋", cleaned) and not collecting:
         # Rule: a message that is only "Hi" / "Hello" gets the greeting reply for this number: place the order on
-        # Meesho / Flipkart and share the Order ID, name and charm (Settings > Shop & bot), with the start menu
+        # Meesho / Flipkart and share the Order ID, name and charm (Settings > Charm, Colour & Bot), with the start menu
         # (Settings > Bot setting). Not twice in a row, and not right after the WhatsApp app's own automatic greeting
         # or a staff reply.
         reply = await localize_reply(bot_text(GREETING_REPLY), language)
@@ -10395,6 +10530,7 @@ def item_colour_list() -> Dict[str, Any]:
     for r in rows.values():
         allowed, own = bot_rule.allowed_colours(BOT_RULE, r["name"], r["item"], cat.items_in)
         r.update(category=bot_rule.category_of(BOT_RULE, r["name"], r["item"], cat.items_in), colours=allowed or [], own=own,
+                 out=[a for a in allowed or [] if bot_rule._fits(a, COLOURS_OUT.get(r["name"], []))],
                  state="list" if allowed else "none" if allowed is not None else "unset")
     order = {c["title"]: k for k, c in enumerate(BOT_RULE["categories"])}
     palette: Dict[str, str] = {}
@@ -10409,6 +10545,26 @@ def item_colour_list() -> Dict[str, Any]:
 
 @api.get("/catalogue/item-colours")
 async def item_colours():
+    return item_colour_list()
+
+
+class ColoursOutIn(BaseModel):
+    out: Dict[str, List[str]] = Field(..., max_length=300)  # {item name: colours out of stock}
+
+
+@api.put("/catalogue/colours-out")
+async def save_colours_out(body: ColoursOutIn):
+    """Owner (25 Dec 2026), Settings > Charm, Colour & Bot: the colours of each item that are out of stock."""
+    items, new = {r["name"]: r for r in item_colour_list()["items"]}, {}
+    for name, colours in body.out.items():
+        row = items.get(name)
+        if not row:
+            raise HTTPException(404, f"{name[:60]} isn't in the item list.")
+        gone = [a for a in row["colours"] if a in colours]
+        for n in [name, *row["also"]] if gone else []:
+            new[n] = gone
+    await save_setting("colours_out", new)
+    await load_settings()
     return item_colour_list()
 
 

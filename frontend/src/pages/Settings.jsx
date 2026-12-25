@@ -21,7 +21,7 @@ const TABS = [
   { id: "saved", label: "Saved contacts", icon: AddressBook, Component: SavedContactsTab },
   { id: "catalogue", label: "Catalogue", icon: Package, Component: CatalogueTab },
   { id: "templates", label: "Templates", icon: FileText, Component: TemplatesTab },
-  { id: "shop", label: "Shop & bot", icon: Storefront, Component: ShopBotTab },
+  { id: "shop", label: "Charm, Colour & Bot", icon: Storefront, Component: ShopBotTab },
   { id: "botrule", label: "Bot setting", icon: Robot, Component: BotRuleTab },
   { id: "labels", label: "Label defaults", icon: Tag, Component: LabelsTab },
   { id: "security", label: "Security", icon: ShieldCheck, Component: SecurityTab },

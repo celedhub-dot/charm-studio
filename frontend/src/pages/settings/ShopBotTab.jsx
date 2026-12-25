@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { FloppyDisk, ArrowCounterClockwise, ChatCircleText, CheckCircle, Prohibit, CaretRight } from "@phosphor-icons/react";
-import { saveSettings, errorMessage } from "../../lib/api";
+import { FloppyDisk, ArrowCounterClockwise, ChatCircleText, CheckCircle, Prohibit, CaretRight, Palette } from "@phosphor-icons/react";
+import { getItemColours, saveColoursOut, saveSettings, errorMessage } from "../../lib/api";
 import { useSession } from "../../lib/session";
 import { Label, Textarea, Spinner } from "../../components/ui/primitives";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/overlays";
@@ -112,6 +112,160 @@ function CharmsOut() {
             <Button type="button" variant="outline" onClick={() => setOut([])} disabled={!out.length || saving}>All in stock</Button>
             <Button type="button" onClick={save} disabled={saving} data-testid="charms-out-save">
               {saving ? <Spinner /> : <FloppyDisk size={16} />} Save ({out.length} out of stock)
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+const selectClass = "h-11 w-full rounded-lg border border-line bg-white px-3 text-sm";
+const outOf = (data) => Object.fromEntries((data?.items || []).filter((i) => i.out?.length).map((i) => [i.name, i.out]));
+
+/** The second button: pick the main category and the item, then tick its colours that are out of stock. */
+function ColoursOut() {
+  const [data, setData] = useState(null);
+  const [failed, setFailed] = useState("");
+  const [open, setOpen] = useState(false);
+  const [out, setOut] = useState({});
+  const [category, setCategory] = useState("");
+  const [name, setName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const load = () => {
+    setFailed("");
+    return getItemColours().then(setData).catch((err) => setFailed(errorMessage(err)));
+  };
+  useEffect(() => {
+    load();
+  }, []);
+
+  const items = (data?.items || []).filter((i) => i.colours.length);
+  const categories = [...new Set(items.map((i) => i.category || "Other"))];
+  const inCategory = items.filter((i) => (i.category || "Other") === category);
+  const item = inCategory.find((i) => i.name === name);
+  const ticked = out[name] || [];
+  const list = (map) => Object.entries(map).filter(([, c]) => c.length);
+  const total = list(out).reduce((n, [, c]) => n + c.length, 0);
+  const saved = list(outOf(data));
+  const toggle = (c) => setOut({ ...out, [name]: ticked.includes(c) ? ticked.filter((x) => x !== c) : [...ticked, c] });
+  const pick = (i) => {
+    setCategory(i?.category || "Other");
+    setName(i?.name || "");
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      setData(await saveColoursOut(Object.fromEntries(list(out))));
+      toast.success(total ? `${total} colour${total === 1 ? "" : "s"} marked out of stock` : "Every colour is in stock");
+      setOpen(false);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          if (!data) return load();
+          setOut(outOf(data));
+          setCategory("");
+          setName("");
+          setOpen(true);
+        }}
+        className="flex w-full items-center gap-4 rounded-2xl bg-forest px-5 py-4 text-left text-white shadow-card transition hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
+        data-testid="colours-out-open"
+      >
+        <Palette size={30} weight="duotone" className="shrink-0" />
+        <span className="min-w-0 flex-1">
+          <span className="block font-heading text-lg font-bold">Colours out of stock</span>
+          <span className="block text-sm" data-testid="colours-out-now">
+            {failed ? `${failed} Tap to try again.` : !data ? "Loading..." : saved.length ? `Now: ${saved.map(([n, c]) => `${n} (${c.join(", ")})`).join(", ")}` : "Every colour is in stock"}
+          </span>
+        </span>
+        <CaretRight size={22} weight="bold" className="shrink-0" />
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Colours out of stock</DialogTitle>
+            <DialogDescription>Choose the item, then tap each colour that is not available. Its label then says Check Colour in red. The bot asks the customer for another colour when no item of that category has it left.</DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[55vh] space-y-4 overflow-y-auto p-1">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="colours-out-category">Main category</Label>
+                <select
+                  id="colours-out-category"
+                  className={selectClass}
+                  value={category}
+                  onChange={(e) => {
+                    const only = items.filter((i) => (i.category || "Other") === e.target.value);
+                    setCategory(e.target.value);
+                    setName(only.length === 1 ? only[0].name : "");
+                  }}
+                  data-testid="colours-out-category"
+                >
+                  <option value="">Choose a category</option>
+                  {categories.map((c) => (
+                    <option key={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="colours-out-item">Item name</Label>
+                <select id="colours-out-item" className={selectClass} value={name} disabled={!category} onChange={(e) => setName(e.target.value)} data-testid="colours-out-item">
+                  <option value="">{category ? "Choose an item" : "Choose a category first"}</option>
+                  {inCategory.map((i) => (
+                    <option key={i.name} value={i.name}>
+                      {i.name + (out[i.name]?.length ? ` (${out[i.name].length} out of stock)` : "")}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {item && (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {item.colours.map((c) => {
+                  const off = ticked.includes(c);
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-pressed={off}
+                      onClick={() => toggle(c)}
+                      className={cn(
+                        "rounded-lg border px-3 py-2 text-left text-sm transition",
+                        off ? "border-danger bg-red-50 font-semibold text-danger line-through" : "border-line bg-white text-ink hover:border-forest/40"
+                      )}
+                      data-testid={`colour-out-${c}`}
+                    >
+                      {c}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {list(out).length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-sm font-semibold text-ink">Out of stock now</p>
+                {list(out).map(([n, c]) => (
+                  <button key={n} type="button" onClick={() => pick(items.find((i) => i.name === n))} className="block w-full rounded-lg bg-cream px-3 py-2 text-left text-sm hover:bg-forest-50">
+                    <b>{n}</b>: {c.join(", ")}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setOut({})} disabled={!total || saving}>All in stock</Button>
+            <Button type="button" onClick={save} disabled={saving} data-testid="colours-out-save">
+              {saving ? <Spinner /> : <FloppyDisk size={16} />} Save ({total} out of stock)
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -286,6 +440,7 @@ export default function ShopBotTab() {
   return (
     <div className="grid gap-6">
       <CharmsOut />
+      <ColoursOut />
       <ShopCard />
       <BotCard />
       <LearningCard />

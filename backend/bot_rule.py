@@ -340,6 +340,30 @@ def label_colour(rule: Dict[str, Any], product: str, kind: str, colour: str, ite
     return _fits(colour, allowed) or CHECK_COLOUR
 
 
+def colours_out(rule: Dict[str, Any], out: Dict[str, List[str]], product: str, kind: str, items_in) -> Tuple[List[str], List[str]]:
+    """(colours out of stock, colours left) for a product. `out` is {item name: colours}, ticked by the owner. When only
+    the category is known ("Wallet" from the order form), a colour is out once no item of that category has it left."""
+    allowed, _own = allowed_colours(rule, product, kind, items_in)
+    if not allowed or not out:
+        return [], allowed or []
+    marked = {_item_key(n): cols for n, cols in out.items()}
+    lines = [({_item_key(i) for i in items}, cols, c) for c in rule.get("categories") or [] for items, cols in colour_lines(c)]
+    name, best = _item_key(product), (0, None)
+    for keys in [k for k, _cols, _c in lines] + [{k} for k in marked]:
+        for k in keys:
+            if k and (k == name or (len(k) > 3 and k in name)) and len(k) > best[0]:
+                best = (len(k), keys)
+    gone = lambda keys: [x for k in keys for x in marked.get(k, [])]  # noqa: E731
+    if best[1]:
+        left = [a for a in allowed if not _fits(a, gone(best[1]))]
+    else:
+        mine = [(keys, cols) for keys, cols, c in lines
+                if kind in {k for n in [c["title"]] + _names(c) for k in items_in(n)}]
+        still = [a for keys, cols in mine for a in cols if not _fits(a, gone(keys))]
+        left = [a for a in allowed if _fits(a, still)]
+    return [a for a in allowed if a not in left], left
+
+
 # Owner (24 Dec 2026): Products & SKUs shows every item with its main category and colours, and the team fills them there.
 # They are the same lists as Settings > Bot setting (this rule's categories), so the form and the label use them too.
 def category_of(rule: Dict[str, Any], name: str, kind: str, items_in) -> str:
