@@ -172,6 +172,8 @@ const PAGE_NAMES = {
   "POST /pdf/analyze": "Reading a label PDF",
   "POST /pdf/annotate": "Making the label PDF",
   "GET /inbox/conversations/{label}/{phone}": "Opening a chat",
+  "GET /inbox/alerts": "New message alerts",
+  "GET /auth/me": "Checking the login",
   "GET /health": "Health check",
 };
 

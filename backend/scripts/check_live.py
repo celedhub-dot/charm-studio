@@ -1,6 +1,6 @@
 """Is the live server really working? Used by GitHub right after an update; exits 1 when it isn't, and the update is undone.
 
-    python scripts/check_live.py https://server.example [version it must be running]
+    python scripts/check_live.py https://server.example [version it must be running; left out when backend/ did not change]
 """
 import json
 import sys
