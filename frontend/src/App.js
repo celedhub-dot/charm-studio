@@ -1,18 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router";
 import { Toaster } from "sonner";
 import Layout from "./components/Layout";
-import Dashboard from "./pages/Dashboard";
-import CustomerData from "./pages/CustomerData";
-import CustomerDatabase from "./pages/CustomerDatabase";
-import Orders from "./pages/Orders";
-import WhatsAppExtract from "./pages/WhatsAppExtract";
-import LabelStudio from "./pages/LabelStudio";
-import Products from "./pages/Products";
-import WhatsAppBot from "./pages/WhatsAppBot";
-import Settings from "./pages/Settings";
-import Chats from "./pages/Chats";
-import StaffInquiries from "./pages/StaffInquiries";
 import Login from "./pages/Login";
 import AccountSetup from "./pages/AccountSetup";
 import ResetPassword from "./pages/ResetPassword";
@@ -22,6 +11,33 @@ import { getMe, getSettings } from "./lib/api";
 import { getToken, signalLogout, LOGOUT_EVENT } from "./lib/auth";
 import { SessionContext } from "./lib/session";
 import { withWakeUp } from "./lib/wake";
+import { pageLoader } from "./lib/pages";
+
+// Each page is its own small file, fetched when needed; the rest are fetched quietly once the first page is up.
+const loaders = {
+  Dashboard: pageLoader(() => import("./pages/Dashboard")),
+  Chats: pageLoader(() => import("./pages/Chats")),
+  Orders: pageLoader(() => import("./pages/Orders")),
+  LabelStudio: pageLoader(() => import("./pages/LabelStudio")),
+  StaffInquiries: pageLoader(() => import("./pages/StaffInquiries")),
+  CustomerData: pageLoader(() => import("./pages/CustomerData")),
+  CustomerDatabase: pageLoader(() => import("./pages/CustomerDatabase")),
+  Products: pageLoader(() => import("./pages/Products")),
+  WhatsAppExtract: pageLoader(() => import("./pages/WhatsAppExtract")),
+  WhatsAppBot: pageLoader(() => import("./pages/WhatsAppBot")),
+  Settings: pageLoader(() => import("./pages/Settings")),
+};
+const Dashboard = lazy(loaders.Dashboard);
+const Chats = lazy(loaders.Chats);
+const Orders = lazy(loaders.Orders);
+const LabelStudio = lazy(loaders.LabelStudio);
+const StaffInquiries = lazy(loaders.StaffInquiries);
+const CustomerData = lazy(loaders.CustomerData);
+const CustomerDatabase = lazy(loaders.CustomerDatabase);
+const Products = lazy(loaders.Products);
+const WhatsAppExtract = lazy(loaders.WhatsAppExtract);
+const WhatsAppBot = lazy(loaders.WhatsAppBot);
+const Settings = lazy(loaders.Settings);
 
 // state: "checking" (verifying a saved token) | "unreachable" (no answer; the login is kept) | "out" | "setup" | "password" | "in"
 function useAuth() {
@@ -86,6 +102,9 @@ function AppRoutes() {
   useEffect(() => {
     if (state === "in") getSettings().then(setSettings).catch(() => {});
     else setSettings(null);
+    if (state !== "in") return undefined;
+    const later = setTimeout(() => Object.values(loaders).forEach((load) => load(true)), 4000);
+    return () => clearTimeout(later);
   }, [state]);
 
   const session = useMemo(() => ({ me, settings, refreshMe: loadMe, setSettings, logout }), [me, settings, loadMe, logout]);

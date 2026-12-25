@@ -5,7 +5,7 @@ import { FileXls, SlidersHorizontal } from "@phosphor-icons/react";
 import CustomExportDialog from "../components/CustomExportDialog";
 import { api, errorMessage, downloadBlob, filenameFromDisposition } from "../lib/api";
 import { Button } from "../components/ui/button";
-import { Spinner } from "../components/ui/primitives";
+import { RowsSkeleton, Spinner } from "../components/ui/primitives";
 import { useSession } from "../lib/session";
 import { PageHeader } from "../components/common";
 
@@ -117,7 +117,7 @@ export default function CustomerData() {
             {label}</label>)}</div>
       </fieldset>
     </div>
-    {error ? <p role="alert">{error}</p> : !result ? <p>Loading customer data…</p> : <>
+    {error ? <p role="alert">{error}</p> : !result ? <RowsSkeleton rows={10} /> : <>
       <div className="overflow-x-auto rounded-xl border border-line bg-white">
         <table className="w-full table-auto text-left text-[13px]"><thead className="bg-cream/60"><tr>
           {["Customer","Date",...Object.values(fields).map(h => SHORT[h] || h),"Missing","Follow-up"].map(h =>

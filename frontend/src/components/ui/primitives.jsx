@@ -104,6 +104,21 @@ export const TH = ({ className, ...props }) => (
 );
 export const TD = ({ className, ...props }) => <td className={cn("px-3 py-2.5 align-middle text-ink", className)} {...props} />;
 
+// Grey rows in the size of what is coming, so the page doesn't jump when it arrives
+export const RowsSkeleton = ({ rows = 6, className, height = "h-12" }) => (
+  <div className={cn("space-y-2", className)} role="status" aria-label="Loading" data-testid="skeleton">
+    {Array.from({ length: rows }, (_, i) => (
+      <div key={i} className={cn("animate-pulse rounded-xl bg-sand", height)} />
+    ))}
+  </div>
+);
+export const PageSkeleton = () => (
+  <div>
+    <div className="mb-8 h-10 w-56 animate-pulse rounded-xl bg-sand" />
+    <RowsSkeleton rows={8} />
+  </div>
+);
+
 export const Spinner = ({ className }) => (
   <span className={cn("inline-block h-4 w-4 animate-spin rounded-full border-2 border-current border-r-transparent", className)} />
 );

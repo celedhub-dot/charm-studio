@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { FileXls, UploadSimple, Warning } from "@phosphor-icons/react";
 import { api, errorMessage, downloadBlob, filenameFromDisposition } from "../lib/api";
 import { Button } from "../components/ui/button";
-import { Spinner } from "../components/ui/primitives";
+import { RowsSkeleton, Spinner } from "../components/ui/primitives";
 import { useSession } from "../lib/session";
 import { PageHeader } from "../components/common";
 
@@ -104,7 +104,7 @@ export default function CustomerDatabase() {
     </div>
     {result && !result.returns_on_file && <p className="mb-3 text-sm text-muted">
       No returns / RTO report uploaded yet, so nobody is marked for returns. Customers are marked only with proof.</p>}
-    {error ? <p role="alert">{error}</p> : !result ? <p>Loading customers…</p> : <>
+    {error ? <p role="alert">{error}</p> : !result ? <RowsSkeleton rows={10} /> : <>
       <div className="overflow-x-auto rounded-xl border border-line bg-white">
         <table className="w-full table-auto text-left text-[13px]"><thead className="bg-cream/60"><tr>
           {["Customer", "Address", "State / Region", "Type", "Orders", "Returns / RTO", "Suspicious"].map(h =>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { RowsSkeleton } from "../components/ui/primitives";
 import { Link, createSearchParams } from "react-router";
 import { toast } from "sonner";
 import { Button } from "../components/ui/button";
@@ -184,7 +185,7 @@ export default function StaffInquiries() {
         <span className="text-xs text-muted">Cleared chats are marked Resolved and their notes leave the labels.</span>
       </div>}
       {error ? <p role="alert" className="text-sm text-red-700">{error}</p> :
-        items === null ? <p className="text-sm text-muted">Loading inquiries…</p> :
+        items === null ? <RowsSkeleton rows={5} height="h-28" /> :
         !items.length ? <p className="text-sm text-muted">No {STATUSES[status].toLowerCase()} inquiries for these dates.</p> :
         <ul className="space-y-2">
           {shown.map((item) => (

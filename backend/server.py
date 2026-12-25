@@ -62,6 +62,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 from starlette.middleware.cors import CORSMiddleware
 
+import watch
 from security import (
     SecretBox,
     hash_password,
@@ -11043,6 +11044,8 @@ async def catalogue_import(shop: str = Form(...), file: UploadFile = File(...)):
 @api.get("/system/status")
 async def system_status(request: Request):
     return {
+        "backup": await db().fetchval("SELECT value FROM app_settings WHERE key='last_backup'"),
+        "speed": watch.speed(),
         "ai": {"provider": AI_PROVIDER, "model": AI_MODEL or "", "extract_model": extract_default()[0] or "", "extract_effort": extract_default()[1] or "", "ready": ai_ready()},
         "email_reset": {
             "configured": bool(RESEND_API_KEY),
@@ -11088,6 +11091,7 @@ class CrashAnswer:
             await JSONResponse({"detail": "Something went wrong on the server. Try again."}, 500)(scope, receive, send)
 
 
+app.add_middleware(watch.Watch)
 app.add_middleware(CrashAnswer)
 app.add_middleware(
     CORSMiddleware,

@@ -161,6 +161,49 @@ function StatusRow({ ok, warn, title, children, testId }) {
   );
 }
 
+const PAGE_NAMES = {
+  "GET /inbox/conversations": "Chats list and search",
+  "GET /inbox/unread": "Unread counts",
+  "GET /orders": "Orders list and search",
+  "GET /customers": "Customer Database",
+  "GET /customer-data": "Customer Order Data",
+  "GET /catalogue/listings": "Products & SKUs search",
+  "POST /inbox/send": "Sending a message",
+  "POST /pdf/analyze": "Reading a label PDF",
+  "POST /pdf/annotate": "Making the label PDF",
+  "GET /inbox/conversations/{label}/{phone}": "Opening a chat",
+  "GET /health": "Health check",
+};
+
+function SpeedAndBackup({ speed, backup }) {
+  const days = backup?.at ? (Date.now() - new Date(backup.at).getTime()) / 86400000 : null;
+  return (
+    <>
+      <StatusRow ok={days !== null && days < 2.5} warn={days !== null} title="Backup" testId="status-backup">
+        {days === null
+          ? "No backup recorded yet."
+          : `Last one ${formatDate(backup.at)}: ${Number(backup.rows || 0).toLocaleString("en-IN")} records.`}
+        {days !== null && days >= 2.5 && " That is more than 2 days old: switch on the backup PC and leave it on past 2 pm."}
+      </StatusRow>
+      <StatusRow ok={!speed.count || (speed.p95 < 2 && !speed.failures)} warn title="Speed today" testId="status-speed">
+        {!speed.count ? "Nothing measured since the last restart." : (
+          <>
+            Usually answered in {speed.usual} s; 95 of 100 requests within {speed.p95} s ({speed.count} measured
+            {speed.failures ? <span className="text-danger">, {speed.failures} failed</span> : ", none failed"}).
+            {speed.slowest.length > 0 && (
+              <ul className="mt-1 space-y-0.5 text-xs">
+                {speed.slowest.map((r) => (
+                  <li key={r.what}>{PAGE_NAMES[r.what] || r.what}: usually {r.usual} s, 95 of 100 within {r.p95} s</li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </StatusRow>
+    </>
+  );
+}
+
 function SystemCard() {
   const [s, setS] = useState(null);
   useEffect(() => {
@@ -179,6 +222,7 @@ function SystemCard() {
         <p className="text-sm text-muted">Couldn't load the status.</p>
       ) : (
         <div className="divide-y divide-line">
+          {s.speed && <SpeedAndBackup speed={s.speed} backup={s.backup} />}
           <StatusRow ok={s.email_reset.configured && s.email_reset.frontend_url_set} warn={s.email_reset.configured && !s.email_reset.frontend_url_set} title="Password reset by email" testId="status-email">
             {s.email_reset.configured ? (
               <>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { MagnifyingGlass, PencilSimple, Plus, X } from "@phosphor-icons/react";
 import { Button } from "../components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Spinner, Table, THead, TBody, TR, TH, TD } from "../components/ui/primitives";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, RowsSkeleton, Table, THead, TBody, TR, TH, TD } from "../components/ui/primitives";
 import ProductListingDialog from "../components/ProductListingDialog";
 import NewItemDialog from "../components/NewItemForm";
 import ItemColours from "../components/ItemColours";
@@ -185,7 +185,7 @@ export default function Products() {
         </CardHeader>
         <CardContent>
           {fresh === null ? (
-            <Spinner />
+            <RowsSkeleton rows={3} />
           ) : !fresh.length ? (
             <p className="text-sm text-muted" data-testid="new-skus-empty">
               {search || filters.marketplace ? "No new SKUs match this search." : "Nothing new. Every SKU on your labels is in the list."}
@@ -241,7 +241,7 @@ export default function Products() {
         </CardHeader>
         <CardContent className="space-y-3">
           {listings === null ? (
-            <Spinner />
+            <RowsSkeleton rows={8} />
           ) : !listings.length ? (
             <p className="text-sm text-muted" data-testid="skus-empty">No SKUs match. Try fewer words or clear the filters.</p>
           ) : (

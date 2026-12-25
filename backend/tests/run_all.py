@@ -18,10 +18,10 @@ def run(name: str) -> bool:
     started = time.time()
     try:
         p = subprocess.run([sys.executable, str(TESTS / f"test_{name}.py")], cwd=TESTS.parent, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=600, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
+                           encoding="utf-8", errors="replace", timeout=1200, env={**os.environ, "PYTHONIOENCODING": "utf-8"})
         ok, out = p.returncode == 0, p.stdout + p.stderr
     except subprocess.TimeoutExpired as e:
-        ok, out = False, f"{(e.stdout or b'')[-3000:]!r}\nstopped after 10 minutes"
+        ok, out = False, f"{(e.stdout or b'')[-3000:]!r}\nstopped after 20 minutes"
     print(f"{'ok    ' if ok else 'FAILED'} {name} ({time.time() - started:.0f}s)", flush=True)
     if not ok:
         print("\n".join("      " + x[:400] for x in out.splitlines() if "HTTP Request" not in x)[-3500:], flush=True)

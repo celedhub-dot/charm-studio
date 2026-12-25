@@ -56,7 +56,7 @@ import {
   confirmExtraCharms,
   errorMessage,
 } from "../lib/api";
-import { Input, Label, Textarea, Badge, Spinner } from "../components/ui/primitives";
+import { Input, Label, Textarea, Badge, Spinner, RowsSkeleton } from "../components/ui/primitives";
 import { SimpleSelect, ConfirmDialog } from "../components/ui/overlays";
 import { Button } from "../components/ui/button";
 import { EmptyState, SourceBadge } from "../components/common";
@@ -258,9 +258,7 @@ function ConversationList({
           )
         )}
         {(loading || searching) && items.length === 0 ? (
-          <div className="flex justify-center py-10 text-muted">
-            <Spinner />
-          </div>
+          <RowsSkeleton rows={9} height="h-16" className="p-3" />
         ) : items.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted">
             {query ? "No chats match your search." : unreadOnly ? "No unread messages." : archivedView ? "No archived chats." : important ? "No important chats yet. Open Chats, click the 3 dots on a chat and choose Move to Important." : "No chats yet."}

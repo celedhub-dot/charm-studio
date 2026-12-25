@@ -31,7 +31,7 @@ import {
   errorMessage,
 } from "../lib/api";
 import { PageHeader, SourceBadge, EmptyState, EditableRows } from "../components/common";
-import { Card, CardContent, CardHeader, CardTitle, Input, Label, Table, THead, TBody, TR, TH, TD, Spinner } from "../components/ui/primitives";
+import { Card, CardContent, CardHeader, CardTitle, Input, Label, Table, THead, TBody, TR, TH, TD, Spinner, RowsSkeleton } from "../components/ui/primitives";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, ConfirmDialog } from "../components/ui/overlays";
 import { Button } from "../components/ui/button";
 import { emptyOrder, formatDate } from "../lib/utils";
@@ -494,9 +494,7 @@ export default function Orders() {
         </div>
         <CardContent className="px-0 pb-2">
           {loading && orders.length === 0 ? (
-            <div className="flex justify-center py-10 text-muted">
-              <Spinner />
-            </div>
+            <RowsSkeleton rows={10} className="px-5 pb-3" />
           ) : orders.length === 0 ? (
             <div className="px-5 pb-3">
               <EmptyState

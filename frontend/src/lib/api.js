@@ -19,17 +19,45 @@ export const deleteGiftQr = () => api.delete("/settings/gift-qr").then((res) => 
 export const updateStaffInquiry = (label, phone, status) =>
   api.patch(`/inbox/staff-inquiries/${encodeURIComponent(label)}/${encodeURIComponent(phone)}`, { status });
 
+// How long to wait for an answer before saying so. Files, PDFs, exports and AI reading really take long.
+const LONG_WORK = /\/(pdf|extract|screenshots|bot-learning)\b|export|import|sheet\.pdf|publish|read-orders|reread|returns/;
+const timeLimit = (config) =>
+  config.responseType === "blob" || config.data instanceof FormData || LONG_WORK.test(config.url || "") ? 5 * 60 * 1000 : 60 * 1000;
+
+// Never sent twice: a message or order gets a key. When no answer came (internet gone, time limit) and the same thing is
+// sent again, it goes with the same key, and the server then answers without doing it a second time.
+const ONCE = /^\/(inbox\/send|inbox\/send-media|inbox\/send-template|orders|orders\/bulk|team\/[^/]+\/[^/]+\/(post|file))$/;
+const unanswered = new Map(); // what was sent -> its key
+const contentOf = (config) => {
+  const { data } = config;
+  const fields = data instanceof FormData
+    ? [...data.entries()].map(([k, v]) => [k, v instanceof File ? [v.name, v.size, v.lastModified] : v])
+    : data;
+  return `${config.url} ${JSON.stringify(fields)}`;
+};
+const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+
 // Attach the login token to every request.
 api.interceptors.request.use((config) => {
   const token = getToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (!config.timeout) config.timeout = timeLimit(config);
+  if (config.method === "post" && ONCE.test(config.url || "")) {
+    config.once = contentOf(config);
+    if (!unanswered.has(config.once)) unanswered.set(config.once, newKey());
+    config.headers["Idempotency-Key"] = unanswered.get(config.once);
+  }
   return config;
 });
 
 // An expired or invalid token sends the user back to the login screen.
 api.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    unanswered.delete(res.config.once);
+    return res;
+  },
   (err) => {
+    if (err?.response) unanswered.delete(err.config?.once); // the server said no: the next try is a new one
     const url = err?.config?.url || "";
     const isPublicAuth = ["/auth/login", "/auth/forgot", "/auth/reset", "/auth/config"].some((p) => url.includes(p));
     if (err?.response?.status === 401 && !isPublicAuth) signalLogout();
@@ -41,6 +69,7 @@ export function errorMessage(err, fallback = "Something went wrong") {
   const detail = err?.response?.data?.detail;
   if (typeof detail === "string") return detail;
   if (Array.isArray(detail)) return detail.map((d) => d.msg).join(", ");
+  if (err?.code === "ECONNABORTED" || err?.code === "ETIMEDOUT") return "The server is taking too long. Check your internet, then try again.";
   if (err?.code === "ERR_NETWORK") return "The server stopped answering. It may be restarting. Wait a minute, then try again.";
   return err?.message || fallback;
 }

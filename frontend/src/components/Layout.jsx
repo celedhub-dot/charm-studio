@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
 import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode, Star, AddressBook } from "@phosphor-icons/react";
 import ChatAlerts from "./ChatAlerts";
 import BrandMark, { useBrandLogo } from "./BrandMark";
 import { cn } from "../lib/utils";
+import { PageSkeleton } from "./ui/primitives";
 import { useSession } from "../lib/session";
 import { getUnread } from "../lib/api";
 
@@ -228,7 +229,7 @@ export default function Layout() {
           "mx-auto px-4 py-6 sm:px-6 lg:py-10",
           WIDE_PAGES.some((p) => location.pathname.startsWith(p)) ? "max-w-none lg:px-6" : "max-w-6xl lg:px-10"
         )}>
-          {allowed(me, location.pathname) ? <Outlet /> : firstAllowed ? <Navigate to={firstAllowed.to} replace /> :
+          {allowed(me, location.pathname) ? <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense> : firstAllowed ? <Navigate to={firstAllowed.to} replace /> :
             <p>Your owner has disabled access to all sections.</p>}
         </div>
       </main>
