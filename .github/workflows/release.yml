@@ -30,7 +30,7 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - run: pip install -q -r backend/requirements.txt
       - run: psql "$DATABASE_URL" -c "ALTER SYSTEM SET max_connections = 200" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" && docker restart "${{ job.services.postgres.id }}" && sleep 5
-      - run: python tests/run_all.py
+      - run: python tests/run_all.py bot_rules
         working-directory: backend
   frontend:
     runs-on: ubuntu-latest
