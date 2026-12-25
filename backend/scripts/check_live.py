@@ -8,7 +8,7 @@ import time
 import urllib.error
 import urllib.request
 
-WAIT_MIN = 15  # Render builds a new version in 2-5 minutes and keeps the old one running until the new one answers
+WAIT_MIN = 15  # Render builds a new version in 2-7 minutes and keeps the old one running until the new one answers
 
 
 def call(url: str, method: str = "GET", body: bytes = None):
