@@ -49,3 +49,39 @@ jobs:
         env:
           REACT_APP_BACKEND_URL: https://example.invalid
           GENERATE_SOURCEMAP: "false"
+  go-live:
+    if: github.ref == 'refs/heads/next'
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    concurrency: # one update at a time, never cut off half-way
+      group: go-live
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move the tested code to main
+        id: move
+        run: |
+          echo "old=$(git rev-parse origin/main)" >> "$GITHUB_OUTPUT"
+          git merge-base --is-ancestor origin/main HEAD || { echo "main has changes that next lacks: bring them into next first."; exit 1; }
+          git push origin HEAD:main
+      - name: Is the live server working with it?
+        run: python3 backend/scripts/check_live.py "$LIVE" "$GITHUB_SHA"
+        env:
+          LIVE: https://charm-studio-api-as17.onrender.com
+      - name: It isn't, so take the update back
+        if: failure() && steps.move.outcome == 'success'
+        run: |
+          git fetch -q origin main
+          [ "$(git rev-parse origin/main)" = "$GITHUB_SHA" ] || { echo "main has moved on since: nothing undone."; exit 1; }
+          [ "$OLD" != "$GITHUB_SHA" ] || { echo "nothing new was put live."; exit 1; }
+          git config user.name "Auto rollback"
+          git config user.email "actions@users.noreply.github.com"
+          git read-tree -u --reset "$OLD"
+          git commit -m "Undo ${GITHUB_SHA::7}: the live server did not work with it"
+          git push origin HEAD:main
+        env:
+          OLD: ${{ steps.move.outputs.old }}

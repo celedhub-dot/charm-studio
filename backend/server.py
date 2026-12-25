@@ -1160,7 +1160,7 @@ async def root():
 @public.get("/health")
 async def health():
     await db().fetchval("SELECT 1")
-    return {"ok": True}
+    return {"ok": True, "version": os.environ.get("RENDER_GIT_COMMIT", "")[:12]}  # which update is running
 
 
 # ---------------------------------------------------------------------------
