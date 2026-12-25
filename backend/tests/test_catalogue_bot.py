@@ -58,7 +58,7 @@ async def fake_send(cfg, to, text, source="bot"):
     await server.record_message(cfg["logical_id"], to, "out", "text", text, None, "sent", source)
 
 
-async def fake_guide(cfg, customer, caption):
+async def fake_guide(cfg, customer, caption, note=None):
     sent.append((customer, "[guide picture] " + caption))
     await server.record_message(cfg["logical_id"], customer, "out", "image", caption, None, "sent", "bot")
     return True

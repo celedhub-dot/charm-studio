@@ -93,6 +93,13 @@ server.insert_order = fake_insert
 cfg = {"logical_id": "Order desk"}
 
 
+async def no_follow(*a):
+    """The "Follow us" buttons after a saved order have their own test (test_bot_setting)."""
+
+
+server.send_follow_buttons = no_follow
+
+
 async def run(msgs, history=None):
     state.clear(); sent.clear(); saved.clear()
     if history:
