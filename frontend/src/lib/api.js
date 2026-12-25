@@ -111,7 +111,9 @@ export const exportOrdersCsv = async (filters) => {
   const res = await api.get("/orders/export.csv", { params: orderParams(filters), responseType: "blob" });
   downloadBlob(res.data, filenameFromDisposition(res.headers["content-disposition"], "charm_orders.csv"));
 };
-export const getOrders = (filters) => api.get("/orders", { params: orderParams(filters) }).then((r) => r.data);
+// One page of orders and how many match in all: getOrders({ q, limit, offset }) -> { list, total }
+export const getOrders = (filters) =>
+  api.get("/orders", { params: orderParams(filters) }).then((r) => ({ list: r.data, total: Number(r.headers["x-total"] ?? r.data.length) }));
 export const createOrder = (data) => api.post("/orders", data).then((r) => r.data);
 export const updateOrder = (id, data) => api.patch(`/orders/${id}`, data).then((r) => r.data);
 export const deleteOrder = (id) => api.delete(`/orders/${id}`).then((r) => r.data);

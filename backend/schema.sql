@@ -30,6 +30,19 @@ CREATE TABLE IF NOT EXISTS wa_events (
     received_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE wa_events ADD COLUMN IF NOT EXISTS done boolean NOT NULL DEFAULT true; -- false while the message is being handled
+
+-- WhatsApp notifications not handled yet (normally empty). next_at is empty after the last failed try.
+CREATE TABLE IF NOT EXISTS wa_inbox (
+    id          bigserial PRIMARY KEY,
+    number_id   text NOT NULL DEFAULT '',
+    body        jsonb NOT NULL,
+    received_at timestamptz NOT NULL DEFAULT now(),
+    attempts    integer NOT NULL DEFAULT 0,
+    next_at     timestamptz
+);
+ALTER TABLE wa_inbox ENABLE ROW LEVEL SECURITY;
+
 -- The owner's account (exactly one row, id = 1). An empty password_hash means
 -- first-time setup hasn't happened yet (login falls back to ADMIN_PASSWORD once).
 CREATE TABLE IF NOT EXISTS account (

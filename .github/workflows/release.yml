@@ -1,0 +1,51 @@
+# Push to the branch "next": the tests run, and only if all pass does the code reach "main" (which Render and Vercel put
+# live). Needs no secrets: the tests use an empty database made for the run.
+name: Test, then go live
+on:
+  push:
+    branches: [next, "check/**"]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: only-for-this-run
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 3s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:only-for-this-run@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11.9"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -q -r backend/requirements.txt
+      - run: psql "$DATABASE_URL" -c "ALTER SYSTEM SET max_connections = 200" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" && docker restart "${{ job.services.postgres.id }}" && sleep 5
+      - run: python tests/run_all.py
+        working-directory: backend
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run build # CI=true here: a warning stops it too
+        working-directory: frontend
+        env:
+          REACT_APP_BACKEND_URL: https://example.invalid
+          GENERATE_SOURCEMAP: "false"

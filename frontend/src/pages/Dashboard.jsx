@@ -40,10 +40,10 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    Promise.all([getStats(), viewOrders ? getOrders() : []])
+    Promise.all([getStats(), viewOrders ? getOrders({ limit: 8 }) : { list: [] }])
       .then(([s, o]) => {
         setStats(s);
-        setRecent(o.slice(0, 8));
+        setRecent(o.list.slice(0, 8));
       })
       .catch((e) => toast.error(errorMessage(e, "Could not load dashboard")))
       .finally(() => setLoading(false));

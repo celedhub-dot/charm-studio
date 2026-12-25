@@ -194,14 +194,15 @@ function OrderSheetDialog({ open, onClose, initial }) {
   );
 }
 
-const PAGE = 100; // rows drawn at a time: thousands at once freeze the browser
+const PAGE = 100; // orders loaded and drawn at a time
 
 export default function Orders() {
   const { me } = useSession();
   const owner = me?.role !== "employee";
   const can = key => owner || me.permissions.includes(key);
   const [orders, setOrders] = useState([]);
-  const [shown, setShown] = useState(PAGE);
+  const [total, setTotal] = useState(0); // how many match in all; `orders` holds the pages loaded so far
+  const [loadingMore, setLoadingMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -235,10 +236,10 @@ export default function Orders() {
     const ticket = ++latest.current;
     setLoading(true);
     try {
-      const list = await getOrders(f);
+      const res = await getOrders({ ...f, limit: PAGE });
       if (ticket === latest.current) {
-        setOrders(list);
-        setShown(PAGE);
+        setOrders(res.list);
+        setTotal(res.total);
       }
     } catch (e) {
       if (ticket === latest.current) toast.error(errorMessage(e, "Could not load orders"));
@@ -247,12 +248,25 @@ export default function Orders() {
     }
   }, []);
 
+  const search = { q: query, phone: filters.phone, order_id: filters.orderId, start: range?.start, end: range?.end };
+  const loadMore = async () => {
+    const ticket = latest.current;
+    setLoadingMore(true);
+    try {
+      const res = await getOrders({ ...search, limit: PAGE, offset: orders.length });
+      if (ticket !== latest.current) return; // the search changed meanwhile
+      setOrders((cur) => [...cur, ...res.list.filter((o) => !cur.some((x) => x.id === o.id))]);
+      setTotal(res.total);
+    } catch (e) {
+      toast.error(errorMessage(e, "Could not load more orders"));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   useEffect(() => {
     if (range?.error) return undefined; // waiting for a date to be picked
-    const t = setTimeout(
-      () => load({ q: query, phone: filters.phone, order_id: filters.orderId, start: range?.start, end: range?.end }),
-      300
-    );
+    const t = setTimeout(() => load(search), 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, filters, load]);
@@ -264,6 +278,7 @@ export default function Orders() {
     try {
       const created = await createOrder({ ...form, source: "manual" });
       setOrders((o) => [created, ...o]);
+      setTotal((n) => n + 1);
       setForm(emptyOrder());
       toast.success("Order saved");
     } catch (err) {
@@ -303,6 +318,7 @@ export default function Orders() {
     try {
       await deleteOrder(id);
       setOrders((list) => list.filter((o) => o.id !== id));
+      setTotal((n) => Math.max(0, n - 1));
       toast.success("Order deleted");
     } catch (err) {
       toast.error(errorMessage(err));
@@ -313,6 +329,7 @@ export default function Orders() {
     try {
       const res = await deleteAllOrders();
       setOrders([]);
+      setTotal(0);
       toast.success(`Deleted ${res.deleted} orders`);
     } catch (err) {
       toast.error(errorMessage(err));
@@ -341,7 +358,7 @@ export default function Orders() {
       const res = await bulkOrders(importRows.map((r) => ({ ...r, source: "csv" })));
       toast.success(`Imported ${res.inserted} orders`);
       setImportRows(null);
-      load(query);
+      load(search);
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
@@ -420,7 +437,7 @@ export default function Orders() {
       <Card>
         <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle>
-            {filtered ? "Matching orders" : "All orders"} <span className="ml-1 text-sm font-medium text-muted">({orders.length})</span>
+            {filtered ? "Matching orders" : "All orders"} <span className="ml-1 text-sm font-medium text-muted">({total})</span>
           </CardTitle>
           <div className="relative w-full sm:w-72">
             <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -505,7 +522,7 @@ export default function Orders() {
                 </tr>
               </THead>
               <TBody>
-                {orders.slice(0, shown).map((o) =>
+                {orders.map((o) =>
                   editingId === o.id ? (
                     <TR key={o.id} className="bg-forest-50/40">
                       {["order_id", "product_name", "colour", "charm", "quantity", "notes"].map((k, idx) => (
@@ -658,11 +675,11 @@ export default function Orders() {
               </TBody>
             </Table>
           )}
-          {orders.length > shown && (
+          {total > orders.length && (
             <div className="flex flex-wrap items-center justify-center gap-3 border-t border-line p-4 text-sm text-muted">
-              Showing {shown} of {orders.length}. Search and filters look through all of them.
-              <Button size="sm" variant="outline" onClick={() => setShown((n) => n + PAGE)} data-testid="orders-show-more">
-                Show {Math.min(PAGE, orders.length - shown)} more
+              Showing {orders.length} of {total}. Search and filters look through all of them.
+              <Button size="sm" variant="outline" onClick={loadMore} disabled={loadingMore} data-testid="orders-show-more">
+                {loadingMore && <Spinner />} Show {Math.min(PAGE, total - orders.length)} more
               </Button>
             </div>
           )}

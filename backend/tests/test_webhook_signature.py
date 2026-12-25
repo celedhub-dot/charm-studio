@@ -19,7 +19,9 @@ class MetaWebhookTest(unittest.TestCase):
         signature = "sha256=" + hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
         client = TestClient(server.app)
         path = "/api/wa/webhook"
-        with patch.object(server, "process_webhook", new_callable=AsyncMock) as process:
+        with patch.object(server, "process_webhook", new_callable=AsyncMock) as process, \
+                patch.object(server, "save_webhook", new_callable=AsyncMock, return_value=1), \
+                patch.object(server, "db", return_value=AsyncMock()):
             with patch.object(server, "META_APP_SECRET", ""):
                 self.assertEqual(client.post(path, content=raw).status_code, 503)
             with patch.object(server, "META_APP_SECRET", secret):

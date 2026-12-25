@@ -198,13 +198,28 @@ function OverrideDialog({ page, orders, currentId, current, file, opts, startTab
   const [saving, setSaving] = useState(false);
   const [confirmSave, setConfirmSave] = useState(false);
 
-  const filtered = useMemo(() => {
-    const s = q.trim().toLowerCase().replace(/^od(?=\d)/, ""); // orders are saved without Flipkart's OD
-    const list = s
-      ? orders.filter((o) => [o.order_id, o.product_name, o.charm, o.notes, o.buyer_name, o.customer_phone].some((v) => (v || "").toLowerCase().includes(s)))
-      : orders;
-    return list.slice(0, 50);
-  }, [q, orders]);
+  // the newest orders until something is typed; the server then looks through all of them
+  const [found, setFound] = useState(null);
+  const search = q.trim().replace(/^od(?=\d)/i, ""); // orders are saved without Flipkart's OD
+  useEffect(() => {
+    setFound(null);
+    if (!search) return undefined;
+    let current = true;
+    const t = setTimeout(() => {
+      getOrders({ q: search, limit: 50 })
+        .then((r) => current && setFound(r.list))
+        .catch((e) => {
+          if (!current) return;
+          setFound([]);
+          toast.error(errorMessage(e, "Could not search orders"));
+        });
+    }, 300);
+    return () => {
+      current = false;
+      clearTimeout(t);
+    };
+  }, [search]);
+  const filtered = search ? found || [] : orders;
 
   const create = async () => {
     if (!draft.order_id.trim()) return toast.error("Order ID is required");
@@ -263,7 +278,7 @@ function OverrideDialog({ page, orders, currentId, current, file, opts, startTab
               />
             </div>
             <ul className="mt-3 max-h-72 divide-y divide-line overflow-y-auto rounded-xl border border-line">
-              {filtered.length === 0 && <li className="p-4 text-center text-sm text-muted">No orders found</li>}
+              {filtered.length === 0 && <li className="p-4 text-center text-sm text-muted">{search && !found ? "Searching…" : "No orders found"}</li>}
               {filtered.map((o) => (
                 <li key={o.id}>
                   <button
@@ -402,11 +417,11 @@ export default function LabelStudio() {
     setAnalyzing(true);
     try {
       const canViewOrders = me?.role !== "employee" || me.permissions.includes("orders");
-      const [res, all] = await Promise.all([analyzePdf(f, model, effort), canViewOrders ? getOrders() : []]);
+      const [res, all] = await Promise.all([analyzePdf(f, model, effort), canViewOrders ? getOrders({ limit: 50 }) : { list: [] }]);
       setAnalysis(res);
       setNewSkus(res.new_skus || []);
       setSkusOpen((res.new_skus || []).length > 0);
-      setOrders(all);
+      setOrders(all.list);
       toast.success(`Analysed ${res.summary.total_pages} pages`);
     } catch (e) {
       toast.error(errorMessage(e, "Could not analyse PDF"));

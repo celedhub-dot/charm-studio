@@ -111,7 +111,7 @@ try:
         check(ids(c.get("/api/orders", headers=H(tok), params={"phone": "98765 43210"})) == ["123456789012_1", "987654321098_1"], "phone: partial, spaces ignored")
         check(ids(c.get("/api/orders", headers=H(tok), params={"phone": "+91-70000"})) == ["432198765432109876"], "phone: +91 and dashes ignored")
         check(ids(c.get("/api/orders", headers=H(tok), params={"order_id": "1234-5678-9012"})) == ["123456789012_1"], "order ID: partial, dashes ignored")
-        check(ids(c.get("/api/orders", headers=H(tok), params={"order_id": "od4321"})) == ["432198765432109876"], "order ID: case ignored")
+        check(ids(c.get("/api/orders", headers=H(tok), params={"order_id": "od43219"})) == ["432198765432109876"], "order ID: case ignored")
         s17, e17 = day_range(2026, 11, 17)
         s18, e18 = day_range(2026, 11, 18)
         s19, e19 = day_range(2026, 11, 19)
@@ -178,6 +178,14 @@ try:
             c.portal.call(server.handle_bot_message, cfg, "919111222333", msg)  # run on the app's event loop
         got = [o for o in c.get("/api/orders", headers=H(tok), params={"phone": "9111222333"}).json()]
         check(len(got) == 1 and got[0]["order_id"] == "555666777888_1" and got[0]["customer_phone"] == "919111222333", "bot-saved order has the phone, so the phone filter finds it")
+
+        everything = c.get("/api/orders", headers=H(tok)).json()
+        a = c.get("/api/orders", headers=H(tok), params={"limit": 2})
+        b = c.get("/api/orders", headers=H(tok), params={"limit": 500, "offset": 2})
+        check(len(a.json()) == 2 and a.headers["x-total"] == str(len(everything)) and [o["id"] for o in a.json() + b.json()] == [o["id"] for o in everything],
+              "pages join up to the whole list, with the total")
+        one = c.get("/api/orders", headers=H(tok), params={"phone": "9111222333", "limit": 1})
+        check(one.headers["x-total"] == str(len(got)) and len(one.json()) == 1, "a filtered page counts only its matches")
 
     print(f"\nALL {passed} CHECKS PASSED")
 finally:
