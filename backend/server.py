@@ -6521,6 +6521,8 @@ async def tell_saved(cfg: Dict[str, Any], customer: str, orders: List[Dict[str, 
         parts.append(await localize_reply(then, language))
     if parts:
         await send_wa(cfg, customer, "\n\n".join(parts)[:3900])
+    if any(o.get("product_name") for o in orders):  # Owner's rule: every saved order gets the follow button, once per customer
+        await send_follow_buttons(cfg, customer, orders[0]["order_id"], language)
 
 
 # ---------------------------------------------------------------------------
@@ -7430,6 +7432,7 @@ async def _handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, confirmation, out_note))))
             if shown and shown.get("extra"):
                 await ask_extra_payment(cfg, customer, updated["order_id"], language)
+            await send_follow_buttons(cfg, customer, updated["order_id"], language)  # once per customer
             return
 
     if fields.get("_charm_pick") and not fields.get("charm") and said:

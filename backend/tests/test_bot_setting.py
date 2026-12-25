@@ -322,6 +322,14 @@ try:
               "a Flipkart number: the Follow on Instagram button", sent[n:])
         check(c.portal.call(server.send_follow_buttons, CFG, "919000000556", "357900001111222299", "") == 0,
               "once per customer: not again for their next order")
+        n = len(sent)
+        saved = [{"order_id": "357900001111222266", "product_name": "Asha", "charm": ""}]
+        c.portal.call(server.tell_saved, CFG, "919000000559", saved, "", "Our team will reply here.")
+        check([x.get("type") for x in sent[n:]][-1] == "interactive" and "facebook.com" in str(sent[-1]),
+              "details saved while handing the chat to the team: the button too", sent[n:])
+        n = len(sent)
+        c.portal.call(server.tell_saved, CFG, "919000000560", [], "", "Our team will reply here.")
+        check("facebook.com" not in str(sent[n:]), "nothing saved: no button", sent[n:])
         server.BOT_RULE["follow_on"] = False
         check(c.portal.call(server.send_follow_buttons, CFG, "919000000557", "357900001111222277", "") == 0, "off in Bot setting: none")
         server.BOT_RULE["follow_on"] = True
