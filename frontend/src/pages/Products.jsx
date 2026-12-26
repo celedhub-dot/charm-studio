@@ -93,6 +93,7 @@ export default function Products() {
 
   const open = (initial) => setDialog({ open: true, initial });
   const saved = () => {
+    window.dispatchEvent(new Event("skus-changed"));
     loadColours();
     loadFresh();
     loadListings(0);
@@ -101,6 +102,7 @@ export default function Products() {
     setBusy(true);
     try {
       await dismissNewSku(row.marketplace, row.sku);
+      window.dispatchEvent(new Event("skus-changed"));
       loadFresh();
     } catch (e) {
       toast.error(errorMessage(e));
@@ -191,25 +193,26 @@ export default function Products() {
 
       <Card>
         <CardHeader>
-          <CardTitle>New from labels {fresh?.length ? `(${fresh.length})` : ""}</CardTitle>
-          <CardDescription>SKUs printed on downloaded labels that aren't in the product list yet, or whose products couldn't be read. Add them here.</CardDescription>
+          <CardTitle>New SKUs: fill in the details {fresh?.length ? `(${fresh.length})` : ""}</CardTitle>
+          <CardDescription>SKUs from the Business OS or from your labels that aren't in the product list yet, or whose products couldn't be read. Say what each one holds, and it leaves this list.</CardDescription>
         </CardHeader>
         <CardContent>
           {fresh === null ? (
             <RowsSkeleton rows={3} />
           ) : !fresh.length ? (
             <p className="text-sm text-muted" data-testid="new-skus-empty">
-              {search || filters.marketplace ? "No new SKUs match this search." : "Nothing new. Every SKU on your labels is in the list."}
+              {search || filters.marketplace ? "No new SKUs match this search." : "Nothing new. Every SKU has its details."}
             </p>
           ) : (
             <div className="overflow-x-auto">
               <Table data-testid="new-skus-table">
                 <THead>
                   <TR>
+                    <TH>Photo</TH>
                     <TH>SKU</TH>
                     <TH>Marketplace</TH>
-                    <TH>Product on the label</TH>
-                    <TH>Labels</TH>
+                    <TH>Title</TH>
+                    <TH>Found in</TH>
                     <TH>Last seen</TH>
                     <TH />
                   </TR>
@@ -217,16 +220,17 @@ export default function Products() {
                 <TBody>
                   {fresh.map((r) => (
                     <TR key={`${r.marketplace}-${r.sku}`}>
+                      <TD><ProductPhoto file={r.photo} sku={r.sku} /></TD>
                       <TD className="font-medium">
                         <Mark text={r.sku} terms={marks} />
                       </TD>
-                      <TD>{MARKET[r.marketplace] || r.marketplace}</TD>
+                      <TD>{MARKET[r.marketplace] || "Not known"}</TD>
                       <TD className="max-w-md text-xs text-muted">{r.title ? <Mark text={r.title} terms={marks} /> : "-"}</TD>
-                      <TD>{r.seen}</TD>
+                      <TD className="text-xs">{r.source === "bos" ? "Business OS" : `${r.seen} ${r.seen === 1 ? "label" : "labels"}`}</TD>
                       <TD className="whitespace-nowrap text-xs">{formatDate(r.last_seen)}</TD>
                       <TD className="whitespace-nowrap text-right">
                         <Button size="sm" onClick={() => open({ sku: r.sku, marketplace: r.marketplace, title: r.title })} data-testid={`new-sku-add-${r.sku}`}>
-                          <Plus size={14} /> Add products
+                          <Plus size={14} /> Fill in details
                         </Button>
                         <Button size="sm" variant="ghost" disabled={busy} onClick={() => dismiss(r)} title="Remove from this list" data-testid={`new-sku-dismiss-${r.sku}`}>
                           <X size={14} />

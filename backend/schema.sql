@@ -370,6 +370,9 @@ CREATE TABLE IF NOT EXISTS label_new_skus (
     PRIMARY KEY (marketplace, sku)
 );
 ALTER TABLE label_new_skus ENABLE ROW LEVEL SECURITY;
+-- SKUs that came with the Business OS's data (source 'bos') wait in the same list; one taken off the list isn't brought back by the next sync
+ALTER TABLE label_new_skus ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'label';
+ALTER TABLE label_new_skus ADD COLUMN IF NOT EXISTS dismissed boolean NOT NULL DEFAULT false;
 
 -- Customer database: each order's customer as printed on its shipping label (name, address, state), recorded when
 -- labels are downloaded. Phone numbers come from the WhatsApp orders with the same order ID.
