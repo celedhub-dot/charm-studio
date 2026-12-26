@@ -13,6 +13,7 @@ import SecurityTab from "./settings/SecurityTab";
 import EmployeeTab from "./settings/EmployeeTab";
 import SavedContactsTab from "./settings/SavedContactsTab";
 import CatalogueTab from "./settings/CatalogueTab";
+import SettingsLock from "../components/SettingsLock";
 
 const TABS = [
   { id: "employee", label: "Employee access", icon: UserCircle, Component: EmployeeTab },
@@ -27,11 +28,15 @@ const TABS = [
   { id: "security", label: "Security", icon: ShieldCheck, Component: SecurityTab },
 ];
 
+// These ask a fresh code from the phone (the server checks it too)
+const LOCKED = new Set(["employee", "account", "whatsapp", "saved", "catalogue", "botrule", "security"]);
+
 export default function Settings() {
   const [params, setParams] = useSearchParams();
   const { me } = useSession();
-  // staff see only what their access allows (Bot setting with that permission)
-  const tabs = me?.role === "employee" ? TABS.filter((t) => t.id === "botrule" && me.permissions.includes("bot_rule")) : TABS;
+  // "Account" (own password and phone) is always there; the owner switches the others on or off per login
+  const tabs = TABS.filter((t) => t.id === "account" || (!me?.hidden?.includes(`set-${t.id}`)
+    && (t.id !== "botrule" || me?.role !== "employee" || me.permissions.includes("bot_rule"))));
   const tab = tabs.some((t) => t.id === params.get("tab")) ? params.get("tab") : tabs.some((t) => t.id === "account") ? "account" : tabs[0]?.id || "account";
 
   return (
@@ -54,7 +59,7 @@ export default function Settings() {
         <div className="min-w-0 flex-1">
           {tabs.map(({ id, Component }) => (
             <TabsContent key={id} value={id} className="page-enter mt-0">
-              <Component />
+              {LOCKED.has(id) ? <SettingsLock><Component /></SettingsLock> : <Component />}
             </TabsContent>
           ))}
         </div>

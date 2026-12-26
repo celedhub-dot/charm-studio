@@ -3,7 +3,8 @@ import { LockKey, Eye, EyeSlash } from "@phosphor-icons/react";
 import { Input } from "./ui/primitives";
 import { cn } from "../lib/utils";
 
-export default function PasswordInput({ id, value, onChange, testId, autoComplete = "current-password", autoFocus, placeholder, className }) {
+/** canShow={false}: no eye button; the password always stays as dots. */
+export default function PasswordInput({ canShow = true, id, value, onChange, testId, autoComplete = "current-password", autoFocus, placeholder, className }) {
   const [show, setShow] = useState(false);
   return (
     <div className={cn("relative", className)}>
@@ -11,15 +12,15 @@ export default function PasswordInput({ id, value, onChange, testId, autoComplet
       <Input
         id={id}
         data-testid={testId}
-        type={show ? "text" : "password"}
+        type={canShow && show ? "text" : "password"}
         autoComplete={autoComplete}
         autoFocus={autoFocus}
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="pl-9 pr-10"
+        className={cn("pl-9", canShow ? "pr-10" : "no-reveal")}
       />
-      <button
+      {canShow && <button
         type="button"
         data-testid={testId ? `${testId}-toggle` : undefined}
         onClick={() => setShow((v) => !v)}
@@ -27,7 +28,7 @@ export default function PasswordInput({ id, value, onChange, testId, autoComplet
         aria-label={show ? "Hide password" : "Show password"}
       >
         {show ? <EyeSlash size={16} /> : <Eye size={16} />}
-      </button>
+      </button>}
     </div>
   );
 }

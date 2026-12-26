@@ -9,7 +9,7 @@ import json
 import os
 import secrets
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -127,3 +127,42 @@ class SecretBox:
             return self._aes.decrypt(raw[:12], raw[12:], None).decode()
         except (InvalidTag, ValueError) as e:
             raise ValueError("cannot decrypt") from e
+
+
+# ---------------------------------------------------------------------------
+# 2-step login: 6-digit codes from an authenticator app (RFC 6238: SHA-1, 30 seconds) and one-time backup codes
+# ---------------------------------------------------------------------------
+_BACKUP_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"  # none that look alike (i l o 0 1)
+
+
+def new_totp_secret() -> str:
+    return base64.b32encode(os.urandom(20)).decode()
+
+
+def totp_code(secret: str, counter: int) -> str:
+    digest = hmac.new(base64.b32decode(secret), counter.to_bytes(8, "big"), hashlib.sha1).digest()
+    at = digest[-1] & 15
+    return f"{(int.from_bytes(digest[at:at + 4], 'big') & 0x7FFFFFFF) % 1_000_000:06d}"
+
+
+def totp_match(secret: str, code: str, now: Optional[float] = None) -> Optional[int]:
+    """The time step the code belongs to (one step early or late is fine, phones' clocks differ), or None if it is wrong."""
+    step = int((time.time() if now is None else now) // 30)
+    found = None
+    for counter in (step - 1, step, step + 1):
+        if hmac.compare_digest(totp_code(secret, counter).encode(), code.encode()):
+            found = counter
+    return found
+
+
+def new_backup_codes(count: int = 10) -> List[str]:
+    return ["-".join("".join(secrets.choice(_BACKUP_LETTERS) for _ in range(5)) for _ in range(2)) for _ in range(count)]
+
+
+def plain_code(code: str) -> str:
+    """'123 456' -> '123456', 'ABCDE-FGHJK' -> 'abcdefghjk'"""
+    return "".join(ch for ch in (code or "")[:40].lower() if ch.isascii() and ch.isalnum())
+
+
+def keyed_hash(key: str, purpose: str, value: str) -> str:
+    return hmac.new(key.encode(), f"charm-studio:{purpose}:{value}".encode(), hashlib.sha256).hexdigest()

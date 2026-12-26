@@ -25,9 +25,12 @@ export const NAV = [
 const WIDE_PAGES = ["/orders", "/customer-data", "/customer-database"];
 const SETTINGS_NAV ={ to: "/settings", label: "Settings", icon: GearSix, id: "settings" };
 const pagePermissions = { "/": "dashboard", "/chats": "chats", "/important": "chats", "/staff-inquiries": "chats", "/customer-data": "customers", "/customer-database": "customers",
-  "/orders": "orders", "/extract": "extract", "/labels": "labels", "/products": "create", "/settings": "bot_rule" };
+  "/orders": "orders", "/extract": "extract", "/labels": "labels", "/products": "create" };
 function allowed(me, path) {
-  return me?.role !== "employee" || me.permissions.includes(pagePermissions[path]);
+  if (path === "/settings") return true; // at least "Account": their own password and phone
+  const id = NAV.find((item) => item.to === path)?.id;
+  if (me?.hidden?.includes(id)) return false; // switched off by the owner for this login
+  return me?.role !== "employee" || id === "bot" || me.permissions.includes(pagePermissions[path]);
 }
 
 function Logo({ shopName }) {
@@ -249,8 +252,13 @@ export default function Layout() {
           "mx-auto px-4 py-6 sm:px-6 lg:py-10",
           WIDE_PAGES.some((p) => location.pathname.startsWith(p)) ? "max-w-none lg:px-6" : "max-w-6xl lg:px-10"
         )}>
-          {allowed(me, location.pathname) ? <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense> : firstAllowed ? <Navigate to={firstAllowed.to} replace /> :
-            <p>Your owner has disabled access to all sections.</p>}
+          {me?.role === "owner" && !me.two_step?.on && (
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-terracotta/30 bg-terracotta-50 px-4 py-3 text-sm text-terracotta-700" data-testid="two-step-banner">
+              <span>Your login has only a password. Connect your phone, so nobody else can get in with it.</span>
+              <NavLink to="/settings?tab=account" className="font-semibold underline">Turn on 2-step login</NavLink>
+            </div>
+          )}
+          {allowed(me, location.pathname) ? <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense> : <Navigate to={firstAllowed?.to || "/settings"} replace />}
         </div>
       </main>
     </div>

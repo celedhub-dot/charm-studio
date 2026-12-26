@@ -1,5 +1,5 @@
 import axios from "axios";
-import { getToken, setToken, signalLogout } from "./auth";
+import { getToken, setToken, signalLogout, getDevice, setDevice, getUnlock, setUnlock } from "./auth";
 
 export const BASE = (process.env.REACT_APP_BACKEND_URL || "").replace(/\/+$/, "");
 
@@ -41,6 +41,8 @@ const newKey = () => `${Date.now().toString(36)}-${Math.random().toString(36).sl
 api.interceptors.request.use((config) => {
   const token = getToken();
   if (token) config.headers.Authorization = `Bearer ${token}`;
+  const unlock = getUnlock();
+  if (unlock) config.headers["X-Unlock"] = unlock.token;
   if (!config.timeout) config.timeout = timeLimit(config);
   if (config.method === "post" && ONCE.test(config.url || "")) {
     config.once = contentOf(config);
@@ -59,8 +61,9 @@ api.interceptors.response.use(
   (err) => {
     if (err?.response) unanswered.delete(err.config?.once); // the server said no: the next try is a new one
     const url = err?.config?.url || "";
-    const isPublicAuth = ["/auth/login", "/auth/forgot", "/auth/reset", "/auth/config"].some((p) => url.includes(p));
+    const isPublicAuth = ["/auth/login", "/auth/code", "/auth/forgot", "/auth/reset", "/auth/config"].some((p) => url.includes(p));
     if (err?.response?.status === 401 && !isPublicAuth) signalLogout();
+    if (err?.response?.status === 423) setUnlock(null); // the 15 minutes are over: the settings ask the code again
     return Promise.reject(err);
   }
 );
@@ -101,10 +104,20 @@ export function filenameFromDisposition(header, fallback) {
 // Auth (every call that returns a new token stores it)
 const keepToken = (r) => {
   if (r.data?.token) setToken(r.data.token);
+  if (r.data?.unlock) setUnlock(r.data.unlock, r.data.unlock_seconds);
   return r.data;
 };
 export const getAuthConfig = () => api.get("/auth/config").then((r) => r.data);
-export const login = (email, password) => api.post("/auth/login", { email, password }).then(keepToken);
+export const login = (email, password) => api.post("/auth/login", { email, password, device: getDevice(email) }).then(keepToken);
+const keepDevice = (email) => (data) => {
+  if (data.device && email) setDevice(email, data.device);
+  return data;
+};
+export const loginCode = (ticket, code, trust, email) => api.post("/auth/code", { ticket, code, trust }).then(keepToken).then(keepDevice(email));
+export const startTwoStep = (password) => api.post("/two-step/start", { password }).then((r) => r.data);
+export const confirmTwoStep = (code, trust, email) => api.post("/two-step/confirm", { code, trust }).then(keepToken).then(keepDevice(email));
+export const unlockSettings = (code) => api.post("/two-step/unlock", { code }).then(keepToken);
+export const newBackupCodes = () => api.post("/two-step/backup-codes").then((r) => r.data.backup_codes);
 export const getMe = () => api.get("/auth/me").then((r) => r.data);
 export const forgotPassword = (email) => api.post("/auth/forgot", { email }).then((r) => r.data);
 export const resetPassword = (token, password) => api.post("/auth/reset", { token, password }).then((r) => r.data);

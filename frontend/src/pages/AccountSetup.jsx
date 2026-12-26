@@ -11,7 +11,7 @@ import AuthShell, { FormError, Notice } from "../components/AuthShell";
  * mode="setup":    first login. Choose name, email and a new password.
  * mode="password": logged in with RESET_PASSWORD. Choose a new password.
  */
-export default function AccountSetup({ mode, onDone, onLogout }) {
+export default function AccountSetup({ mode, me, onDone, onLogout }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -30,9 +30,8 @@ export default function AccountSetup({ mode, onDone, onLogout }) {
     setBusy(true);
     setError("");
     try {
-      if (setup) await setupAccount({ name: name.trim(), email: email.trim(), password });
-      else await changePassword("", password);
-      onDone();
+      const res = setup ? await setupAccount({ name: name.trim(), email: email.trim(), password }) : await changePassword("", password);
+      onDone({ ...res, email: me?.email || email.trim() });
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -54,6 +53,8 @@ export default function AccountSetup({ mode, onDone, onLogout }) {
           <Notice tone="success">
             This replaces the shared admin password. From now on you'll log in with your email and the new password, and reset links are sent to this email.
           </Notice>
+        ) : me?.role !== "owner" ? (
+          <Notice>You logged in with a temporary password. Choose your own now.</Notice>
         ) : (
           <Notice>
             You logged in with the emergency <span className="font-mono">RESET_PASSWORD</span>. Choose a new password, then remove{" "}
@@ -75,7 +76,7 @@ export default function AccountSetup({ mode, onDone, onLogout }) {
         )}
         <div className="space-y-1.5">
           <Label htmlFor="setup-password">New password</Label>
-          <PasswordInput id="setup-password" testId="setup-password-input" autoComplete="new-password" autoFocus={!setup} value={password} onChange={setPassword} />
+          <PasswordInput canShow={setup || me?.role === "owner"} id="setup-password" testId="setup-password-input" autoComplete="new-password" autoFocus={!setup} value={password} onChange={setPassword} />
           {password && (
             <p className={`flex items-center gap-1 text-xs ${hint ? "text-terracotta-700" : "text-forest"}`} data-testid="password-hint">
               {hint || (
@@ -88,7 +89,7 @@ export default function AccountSetup({ mode, onDone, onLogout }) {
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="setup-confirm">Type it again</Label>
-          <PasswordInput id="setup-confirm" testId="setup-confirm-input" autoComplete="new-password" value={confirm} onChange={setConfirm} />
+          <PasswordInput canShow={setup || me?.role === "owner"} id="setup-confirm" testId="setup-confirm-input" autoComplete="new-password" value={confirm} onChange={setConfirm} />
         </div>
         <FormError testId="setup-error">{error}</FormError>
         <Button type="submit" disabled={busy} className="w-full" data-testid="setup-submit-btn">

@@ -477,3 +477,42 @@ INSERT INTO label_record (order_key, order_id, channel, shop, pay, sku, title, q
 SELECT order_key, order_id, CASE WHEN marketplace <> '' THEN marketplace WHEN upper(order_id) LIKE 'OD%' THEN 'flipkart' ELSE 'meesho' END,
        shop, payment, sku, product, qty, buyer_name, address, city, state, pincode, first_seen, last_seen
 FROM label_customers l WHERE order_key <> '' AND NOT EXISTS (SELECT 1 FROM label_record r WHERE r.order_key = l.order_key);
+
+-- 2-step login. who: 'owner', 'developer' or the employee's username. secret_enc is AES-GCM encrypted; backup codes are
+-- kept as keyed hashes. pending_enc: a new phone being connected, not in use until its first code is right.
+CREATE TABLE IF NOT EXISTS two_step (
+    who           text PRIMARY KEY,
+    secret_enc    text NOT NULL DEFAULT '',
+    pending_enc   text NOT NULL DEFAULT '',
+    required      boolean NOT NULL DEFAULT false,
+    confirmed_at  timestamptz,
+    last_counter  bigint NOT NULL DEFAULT 0,
+    backup_hashes text[] NOT NULL DEFAULT '{}'
+);
+ALTER TABLE two_step ENABLE ROW LEVEL SECURITY;
+-- Devices that skip the code for 30 days (only a hash of the device's key is stored)
+CREATE TABLE IF NOT EXISTS trusted_devices (
+    token_hash text PRIMARY KEY,
+    who        text NOT NULL,
+    expires_at timestamptz NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE trusted_devices ENABLE ROW LEVEL SECURITY;
+-- The developer's login (none or one row), added by the owner
+CREATE TABLE IF NOT EXISTS developer_access (
+    id                  int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    name                text NOT NULL DEFAULT '',
+    email               text NOT NULL,
+    password_hash       text NOT NULL DEFAULT '',
+    must_change         boolean NOT NULL DEFAULT true,
+    enabled             boolean NOT NULL DEFAULT true,
+    version             bigint NOT NULL DEFAULT 1,
+    password_changed_at timestamptz,
+    created_at          timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE developer_access ENABLE ROW LEVEL SECURITY;
+ALTER TABLE login_events ADD COLUMN IF NOT EXISTS who text NOT NULL DEFAULT '';
+ALTER TABLE password_resets ADD COLUMN IF NOT EXISTS who text NOT NULL DEFAULT 'owner';
+-- Pages switched off for this login (NULL: never changed, so the usual ones)
+ALTER TABLE employee_access ADD COLUMN IF NOT EXISTS hidden text[];
+ALTER TABLE developer_access ADD COLUMN IF NOT EXISTS hidden text[];

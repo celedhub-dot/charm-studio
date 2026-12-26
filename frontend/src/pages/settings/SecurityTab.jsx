@@ -26,7 +26,27 @@ const METHOD_LABELS = {
   logout_all: "Logged out other devices",
   reset_requested: "Reset email requested",
   email_reset: "Password reset by email",
+  employee_password: "Log in",
+  password_step: "Password right, code asked",
+  code: "Phone code",
+  backup_code: "Backup code used",
+  unlock: "Settings opened with a code",
+  two_step_start: "Connecting a phone",
+  two_step_on: "Phone connected",
+  new_backup_codes: "New backup codes",
+  staff_on: "Staff login switched on",
+  staff_off: "Staff login switched off",
+  staff_password: "Staff password set",
+  staff_code_reset: "Staff phone code reset",
+  developer_added: "Developer login added",
+  developer_on: "Developer login switched on",
+  developer_off: "Developer login switched off",
+  developer_password: "Developer password set",
+  developer_code_reset: "Developer phone code reset",
+  alert_email: "Alert email to the owner",
 };
+
+const WHO = { owner: "Owner", developer: "Developer", "": "Unknown" };
 
 function device(ua) {
   if (!ua) return "Unknown device";
@@ -70,10 +90,10 @@ function SessionCard() {
   return (
     <SettingsCard title="Sessions" description="How long you stay logged in, and a way to sign out everywhere else (for example, after using a shared computer)." testId="session-card">
       <div className="grid gap-6 sm:grid-cols-2">
-        <div className="space-y-2">
-          <div className="text-xs font-medium uppercase tracking-wide text-muted">Stay logged in for</div>
+        <div className="space-y-2" hidden={me?.role !== "owner"}>
+          <div className="text-xs font-medium uppercase tracking-wide text-muted">Trusted devices stay logged in for</div>
           <div className="flex gap-2">
-            <SimpleSelect value={days} onValueChange={setDays} options={SESSION_OPTIONS} testId="session-length-select" className="max-w-[160px]" />
+            <SimpleSelect value={days} onValueChange={setDays} options={me?.two_step?.on ? SESSION_OPTIONS.slice(0, 3) : SESSION_OPTIONS} testId="session-length-select" className="max-w-[160px]" />
             <Button variant="outline" disabled={saving || Number(days) === me?.session_days} onClick={save} data-testid="session-save-btn">
               {saving ? <Spinner /> : <FloppyDisk size={16} />} Save
             </Button>
@@ -124,6 +144,7 @@ function HistoryCard() {
               <tr>
                 <TH className="pl-5">When</TH>
                 <TH>What</TH>
+                <TH>Who</TH>
                 <TH>Device</TH>
                 <TH>IP address</TH>
                 <TH className="pr-5">Result</TH>
@@ -134,6 +155,7 @@ function HistoryCard() {
                 <TR key={i} data-testid={`history-row-${i}`}>
                   <TD className="whitespace-nowrap pl-5 text-xs text-muted">{formatDate(r.at)}</TD>
                   <TD className="text-sm">{METHOD_LABELS[r.method] || r.method}</TD>
+                  <TD className="text-sm">{WHO[r.who] ?? "Staff"}</TD>
                   <TD className="text-sm">{device(r.user_agent)}</TD>
                   <TD className="font-mono text-xs">{r.ip}</TD>
                   <TD className="pr-5">{r.success ? <Badge>OK</Badge> : <Badge variant="danger">Failed</Badge>}</TD>

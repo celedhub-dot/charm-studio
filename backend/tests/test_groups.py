@@ -23,7 +23,7 @@ load_dotenv(BACKEND / ".env")
 
 SCHEMA = "charm_test_groups"
 os.environ.update({"DB_SCHEMA": SCHEMA, "AUTH_SECRET": secrets.token_urlsafe(48), "ADMIN_PASSWORD": "legacy-pass-123",
-                   "RESET_PASSWORD": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": "", "AI_PROVIDER": "anthropic",
+                   "RESET_PASSWORD": "", "RESEND_API_KEY": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": "", "AI_PROVIDER": "anthropic",
                    "BOT_REPLY_WAIT_SECONDS": "2", "READ_DEBOUNCE_SECONDS": "1", "PUBLIC_BASE_URL": "https://api.example.test"})
 
 
@@ -41,6 +41,7 @@ async def sql(*statements):
 
 asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
 
+import security  # noqa: E402
 import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -77,6 +78,13 @@ def check(cond, label, extra=""):
 
 def H(t):
     return {"Authorization": f"Bearer {t}"}
+
+
+def connect_phone(c, token):
+    """Staff connect an authenticator app before anything opens."""
+    key = c.post("/api/two-step/start", headers=H(token), json={}).json()["key"].replace(" ", "")
+    code = security.totp_code(key, int(time.time() // 30))
+    return c.post("/api/two-step/confirm", headers=H(token), json={"code": code}).json()["token"]
 
 
 GROUP = "g-120363000000000001"
@@ -172,6 +180,7 @@ try:
         temp = c.post("/api/employee/temporary-password", headers=H(tok)).json()["password"]
         first = c.post("/api/auth/login", json={"email": "emp101@gmail.com", "password": temp}).json()
         emp = c.post("/api/account/password", headers=H(first["token"]), json={"current_password": "", "new_password": "employee-test-pass-481"}).json()["token"]
+        emp = connect_phone(c, emp)
         c.patch("/api/employee", headers=H(tok), json={"key": "team", "enabled": False})
         check(c.post(f"/api/team/Shop A/{GROUP}/post", headers=H(emp), json={"text": "hi"}).status_code == 403, "without the permission: can't post")
         convs = {x["customer_phone"]: x for x in c.get("/api/inbox/conversations", headers=H(emp)).json()}

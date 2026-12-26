@@ -36,7 +36,7 @@ export default function Login({ onLoggedIn, notice }) {
     setError("");
     try {
       const res = await withWakeUp(() => login(email.trim(), password), setWaking);
-      onLoggedIn(res.scope);
+      onLoggedIn({ ...res, email: email.trim() });
     } catch (err) {
       setError(err?.response ? errorMessage(err) : unreachable);
     } finally {
@@ -126,7 +126,7 @@ export default function Login({ onLoggedIn, notice }) {
               </button>
             )}
           </div>
-          <PasswordInput id="login-password" testId="login-password-input" value={password} onChange={setPassword} autoFocus={firstTime} />
+          <PasswordInput canShow={!!firstTime} id="login-password" testId="login-password-input" value={password} onChange={setPassword} autoFocus={firstTime} />
         </div>
         <FormError testId="login-error">{error}</FormError>
         <Button type="submit" disabled={busy || !config} className="mt-5 w-full" data-testid="login-submit-btn">

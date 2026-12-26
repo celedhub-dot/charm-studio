@@ -437,13 +437,14 @@ function BotCard() {
 }
 
 export default function ShopBotTab() {
+  const { me } = useSession();
   return (
     <div className="grid gap-6">
       <CharmsOut />
       <ColoursOut />
       <ShopCard />
       <BotCard />
-      <LearningCard />
+      {me?.role !== "employee" && <LearningCard />}
     </div>
   );
 }

@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { FloppyDisk, Key, CheckCircle } from "@phosphor-icons/react";
-import { updateProfile, changePassword, errorMessage } from "../../lib/api";
+import { FloppyDisk, Key, CheckCircle, DeviceMobile, ListNumbers } from "@phosphor-icons/react";
+import { updateProfile, changePassword, newBackupCodes, errorMessage } from "../../lib/api";
 import { useSession, passwordProblem } from "../../lib/session";
-import { Input, Label, Spinner } from "../../components/ui/primitives";
+import { Badge, Input, Label, Spinner } from "../../components/ui/primitives";
+import { ConfirmDialog } from "../../components/ui/overlays";
+import PhoneSetup, { BackupCodes } from "../../components/PhoneSetup";
 import { Button } from "../../components/ui/button";
 import PasswordInput from "../../components/PasswordInput";
 import SettingsCard from "./SettingsCard";
@@ -63,7 +65,7 @@ function ProfileCard() {
           {emailChanged && (
             <div className="space-y-1.5 sm:col-span-2">
               <Label htmlFor="profile-current-password">Current password (needed to change your email)</Label>
-              <PasswordInput id="profile-current-password" testId="profile-current-password-input" value={currentPassword} onChange={setCurrentPassword} />
+              <PasswordInput canShow={me?.role === "owner"} id="profile-current-password" testId="profile-current-password-input" value={currentPassword} onChange={setCurrentPassword} />
             </div>
           )}
         </div>
@@ -115,11 +117,11 @@ function PasswordCard() {
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="space-y-1.5">
             <Label htmlFor="pw-current">Current password</Label>
-            <PasswordInput id="pw-current" testId="pw-current-input" value={current} onChange={setCurrent} />
+            <PasswordInput canShow={me?.role === "owner"} id="pw-current" testId="pw-current-input" value={current} onChange={setCurrent} />
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pw-new">New password</Label>
-            <PasswordInput id="pw-new" testId="pw-new-input" autoComplete="new-password" value={next} onChange={setNext} />
+            <PasswordInput canShow={me?.role === "owner"} id="pw-new" testId="pw-new-input" autoComplete="new-password" value={next} onChange={setNext} />
             {next && (
               <p className={`flex items-center gap-1 text-xs ${hint ? "text-terracotta-700" : "text-forest"}`}>
                 {hint || (
@@ -132,7 +134,7 @@ function PasswordCard() {
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="pw-confirm">Type it again</Label>
-            <PasswordInput id="pw-confirm" testId="pw-confirm-input" autoComplete="new-password" value={confirm} onChange={setConfirm} />
+            <PasswordInput canShow={me?.role === "owner"} id="pw-confirm" testId="pw-confirm-input" autoComplete="new-password" value={confirm} onChange={setConfirm} />
           </div>
         </div>
         <p className="mt-3 text-xs text-muted">Changing your password keeps you logged in here and logs out every other device.</p>
@@ -141,10 +143,59 @@ function PasswordCard() {
   );
 }
 
+function TwoStepCard() {
+  const { me, refreshMe } = useSession();
+  const [connecting, setConnecting] = useState(false);
+  const [codes, setCodes] = useState(null);
+  const on = me?.two_step?.on;
+  const left = me?.two_step?.backup_codes_left || 0;
+  const done = async () => {
+    setConnecting(false);
+    setCodes(null);
+    await refreshMe();
+  };
+  const renew = async () => {
+    try {
+      setCodes(await newBackupCodes());
+    } catch (err) {
+      toast.error(errorMessage(err));
+    }
+  };
+  return (
+    <SettingsCard title="2-step login" testId="two-step-card"
+      description="After your password, the app asks a 6-digit code from your phone. Someone who learns your password still can't get in.">
+      {connecting ? (
+        <PhoneSetup email={me?.email} askPassword onDone={done} onCancel={() => setConnecting(false)} />
+      ) : codes ? (
+        <div className="max-w-sm"><BackupCodes codes={codes} onDone={done} /></div>
+      ) : (
+        <div className="space-y-4">
+          <p className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant={on ? undefined : "danger"}>{on ? "On" : "Off"}</Badge>
+            {on ? `Phone connected ${formatDate(me.two_step.since)}. ${left} backup code${left === 1 ? "" : "s"} left.` : "Connecting your phone logs out every other device."}
+          </p>
+          {on && left < 3 && <p className="text-sm text-terracotta-700">Few backup codes are left. Make new ones.</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant={on ? "outline" : undefined} onClick={() => setConnecting(true)} data-testid="two-step-connect-btn">
+              <DeviceMobile size={16} /> {on ? "Connect a new phone" : "Connect my phone"}
+            </Button>
+            {on && (
+              <ConfirmDialog testId="new-backup-codes" title="Make 10 new backup codes?" description="The old ones stop working." confirmLabel="Make new codes" onConfirm={renew}
+                trigger={<Button type="button" variant="outline"><ListNumbers size={16} /> New backup codes</Button>} />
+            )}
+          </div>
+        </div>
+      )}
+    </SettingsCard>
+  );
+}
+
 export default function AccountTab() {
+  const { me } = useSession();
   return (
     <div className="grid gap-6">
-      <ProfileCard />
+      {me?.role !== "employee" && <ProfileCard />}
+      <TwoStepCard />
       <PasswordCard />
     </div>
   );

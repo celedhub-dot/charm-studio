@@ -5,10 +5,13 @@ import Layout from "./components/Layout";
 import Login from "./pages/Login";
 import AccountSetup from "./pages/AccountSetup";
 import ResetPassword from "./pages/ResetPassword";
+import CodeStep from "./components/CodeStep";
+import PhoneSetup from "./components/PhoneSetup";
+import AuthShell from "./components/AuthShell";
 import { Spinner } from "./components/ui/primitives";
 import { Button } from "./components/ui/button";
 import { getMe, getSettings } from "./lib/api";
-import { getToken, signalLogout, LOGOUT_EVENT } from "./lib/auth";
+import { getToken, clearToken, signalLogout, LOGOUT_EVENT } from "./lib/auth";
 import { SessionContext } from "./lib/session";
 import { withWakeUp } from "./lib/wake";
 import { pageLoader } from "./lib/pages";
@@ -39,12 +42,13 @@ const WhatsAppExtract = lazy(loaders.WhatsAppExtract);
 const WhatsAppBot = lazy(loaders.WhatsAppBot);
 const Settings = lazy(loaders.Settings);
 
-// state: "checking" (verifying a saved token) | "unreachable" (no answer; the login is kept) | "out" | "setup" | "password" | "in"
+// state: "checking" (verifying a saved token) | "unreachable" (no answer; the login is kept) | "out" | "code" (password right, phone code next) | "enroll" (connect a phone first) | "setup" | "password" | "in"
 function useAuth() {
   const [state, setState] = useState(() => (getToken() ? "checking" : "out"));
   const [me, setMe] = useState(null);
   const [notice, setNotice] = useState("");
   const [waking, setWaking] = useState(false);
+  const [codeFor, setCodeFor] = useState(null); // { ticket, email } while the phone code is asked
 
   const loadMe = useCallback(async () => {
     try {
@@ -80,9 +84,21 @@ function useAuth() {
     return () => window.removeEventListener(LOGOUT_EVENT, onLogout);
   }, []);
 
-  const loggedIn = useCallback(() => {
+  const loggedIn = useCallback((res) => {
     setNotice("");
+    if (res?.step === "code") {
+      clearToken();
+      setCodeFor({ ticket: res.ticket, email: res.email });
+      return setState("code");
+    }
+    setCodeFor(null);
     setState("checking");
+  }, []);
+
+  const backToLogin = useCallback((why) => {
+    setCodeFor(null);
+    setNotice(why || "");
+    setState("out");
   }, []);
 
   const logout = useCallback(() => {
@@ -91,12 +107,12 @@ function useAuth() {
     signalLogout();
   }, []);
 
-  return { state, me, notice, waking, loadMe, loggedIn, logout };
+  return { state, me, notice, waking, codeFor, loadMe, loggedIn, backToLogin, logout };
 }
 
 function AppRoutes() {
   const location = useLocation();
-  const { state, me, notice, waking, loadMe, loggedIn, logout } = useAuth();
+  const { state, me, notice, waking, codeFor, loadMe, loggedIn, backToLogin, logout } = useAuth();
   const [settings, setSettings] = useState(null);
 
   useEffect(() => {
@@ -127,13 +143,21 @@ function AppRoutes() {
       <div className="grid min-h-screen place-items-center bg-cream px-6">
         <div className="flex flex-col items-center gap-4 text-center" data-testid="unreachable">
           <p className="text-sm text-muted">Can't reach the server. Check your internet connection and try again.</p>
-          <Button onClick={loggedIn} data-testid="retry-server-btn">Try again</Button>
+          <Button onClick={() => loggedIn()} data-testid="retry-server-btn">Try again</Button>
         </div>
       </div>
     );
   }
   if (state === "out") return <Login onLoggedIn={loggedIn} notice={notice} />;
-  if (state === "setup" || state === "password") return <AccountSetup mode={state} onDone={loggedIn} onLogout={logout} />;
+  if (state === "code") return <CodeStep {...codeFor} onDone={loggedIn} onBack={backToLogin} />;
+  if (state === "enroll") {
+    return (
+      <AuthShell subtitle="Connect your phone to finish logging in" footer={<button type="button" onClick={logout} className="hover:text-ink">Log out</button>}>
+        <PhoneSetup email={me?.email} onDone={() => loggedIn()} />
+      </AuthShell>
+    );
+  }
+  if (state === "setup" || state === "password") return <AccountSetup mode={state} me={me} onDone={loggedIn} onLogout={logout} />;
 
   return (
     <SessionContext.Provider value={session}>

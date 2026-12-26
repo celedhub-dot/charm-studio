@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import sys
+import time
 from pathlib import Path
 
 import asyncpg
@@ -51,6 +52,7 @@ async def drop_schema():
 
 asyncio.run(drop_schema())
 
+import security  # noqa: E402
 import server  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -80,7 +82,12 @@ async def fake_send_wa(cfg, to, text):
     return FakeResp()
 
 
+async def fake_alert(*_):
+    return True
+
+
 server.send_reset_email = fake_send_reset_email
+server.send_email = fake_alert  # the owner's security alerts
 server.meta_check = fake_meta_check
 server.send_wa = fake_send_wa
 server.ORDER_ID_GUIDE = BACKEND / "unavailable-guide-for-account-test"
@@ -98,6 +105,13 @@ def check(cond, label, extra=""):
 
 def H(token):
     return {"Authorization": f"Bearer {token}"}
+
+
+def connect_phone(c, token):
+    """Staff connect an authenticator app before anything opens."""
+    key = c.post("/api/two-step/start", headers=H(token), json={}).json()["key"].replace(" ", "")
+    code = security.totp_code(key, int(time.time() // 30))
+    return c.post("/api/two-step/confirm", headers=H(token), json={"code": code}).json()["token"]
 
 
 try:
@@ -128,6 +142,8 @@ try:
         assert c.get("/api/orders", headers=H(first["token"])).status_code == 403
         employee_token = c.post("/api/account/password", headers=H(first["token"]),
                                 json={"current_password": "", "new_password": "employee-test-pass-481"}).json()["token"]
+        assert c.get("/api/orders", headers=H(employee_token)).status_code == 403  # a phone comes first
+        employee_token = connect_phone(c, employee_token)
         assert c.get("/api/orders", headers=H(employee_token)).status_code == 200
         assert c.get("/api/employee", headers=H(employee_token)).status_code == 403
         assert c.get("/api/account", headers=H(employee_token)).status_code == 403

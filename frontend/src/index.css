@@ -69,3 +69,9 @@
     border-right: 8px solid #ffffff;
   }
 }
+
+/* Edge adds its own "show password" eye; off where the password must stay hidden */
+.no-reveal::-ms-reveal,
+.no-reveal::-ms-clear {
+  display: none;
+}
