@@ -415,3 +415,20 @@ ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_details text NOT NULL D
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_photos boolean NOT NULL DEFAULT false;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_reassured boolean NOT NULL DEFAULT false;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_proof text NOT NULL DEFAULT '';  -- the payment screenshot's message id
+
+-- Labels on their way to the CELED Business OS (owner, 26 Dec 2026). The PDF is dropped as soon as it has arrived there.
+CREATE TABLE IF NOT EXISTS label_outbox (
+    id         text PRIMARY KEY,
+    kind       text NOT NULL,                 -- 'labels' (an upload), 'printed' (names as printed) or 'history'
+    file       text NOT NULL DEFAULT '',
+    rows       jsonb NOT NULL,
+    pdf        bytea,
+    tries      integer NOT NULL DEFAULT 0,
+    error      text NOT NULL DEFAULT '',
+    result     jsonb,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    next_at    timestamptz NOT NULL DEFAULT now(),
+    done_at    timestamptz
+);
+CREATE INDEX IF NOT EXISTS label_outbox_due_idx ON label_outbox (next_at) WHERE done_at IS NULL;
+ALTER TABLE label_outbox ENABLE ROW LEVEL SECURITY;
