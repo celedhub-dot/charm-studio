@@ -8,6 +8,7 @@ import base64
 import io
 import json
 import os
+import re
 import secrets
 import sys
 import threading
@@ -315,6 +316,14 @@ with TestClient(server.app) as client:
     got = client.get(f"/api/catalogue/photo/{pic}", headers=head)
     small = pymupdf.Pixmap(got.content)
     check(sent == {"saved": 1} and got.status_code == 200 and (small.width, small.height) == (480, 320), "a picture is kept here, small", (sent, got.status_code))
+    room = lambda: int(re.search(r"VmRSS:\s+(\d+)", open("/proc/self/status").read())[1]) // 1024  # noqa: E731
+    if Path("/proc/self/status").exists():
+        raw = big.tobytes("png")
+        server.small_photo(raw)
+        start = room()
+        for _ in range(200):
+            server.small_photo(raw)
+        check(room() - start < 40, "many pictures don't fill the server's memory", room() - start)
     check(pic not in share(photos={"pc-one": pic})["photos"] and fresh()["PC-One"]["photo"] == pic, "it is asked for once, and shown with the new SKU")
     share(codes=[[F2, "fmpp0000000099"]])
     check(record(q=F2)["labels"][0]["code"] == "FMPP0000000099", "an old label gets its barcode number")

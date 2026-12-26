@@ -3419,15 +3419,15 @@ def picture_kind(data: bytes) -> str:
 
 
 def small_photo(data: bytes) -> bytes:
-    """At most 480 pixels wide and high: enough for the list and its large view. A kind of picture that can't be read here stays as it is."""
+    """At most 480 pixels wide and high: enough for the list and its large view. A kind of picture that can't be read here stays as it is.
+    Drawn as a page: the library's own way to scale a picture, Pixmap(pix, w, h), never gives its memory back."""
     try:
-        pix = fitz.Pixmap(data)
-        if pix.colorspace and pix.colorspace.n != 3:
-            pix = fitz.Pixmap(fitz.csRGB, pix)
-        side = max(pix.width, pix.height)
-        if side > 480:
-            pix = fitz.Pixmap(pix, max(1, pix.width * 480 // side), max(1, pix.height * 480 // side), None)
-        out = pix.tobytes("png") if pix.alpha else pix.tobytes("jpg", jpg_quality=82)
+        with fitz.open(stream=data) as doc:
+            page, pix = doc[0], fitz.Pixmap(data)
+            alpha, side = bool(pix.alpha), max(pix.width, pix.height)
+            k = min(1, 480 / side) * side / max(page.rect.width, page.rect.height)
+            pix = page.get_pixmap(matrix=fitz.Matrix(k, k), colorspace=fitz.csRGB, alpha=alpha)
+        out = pix.tobytes("png") if alpha else pix.tobytes("jpg", jpg_quality=60)
         return out if len(out) < len(data) else data
     except Exception:  # noqa: BLE001
         return data
@@ -3469,6 +3469,7 @@ async def photos_from_business_os(body: SharedPhotosIn):
         except ValueError:
             continue
         data = await asyncio.to_thread(small_photo, data)
+        await breathe()
         if picture_kind(data) and len(data) <= 1_500_000:
             await db().execute("INSERT INTO product_photo_files (name, data) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET data = EXCLUDED.data", name, data)
             _photo_bytes.pop(name, None)
@@ -3527,6 +3528,7 @@ async def product_photo(name: str):
         if r.status_code != 200 or len(r.content) > 5_000_000:
             raise HTTPException(404, "No such photo.")
         data = await asyncio.to_thread(small_photo, r.content)
+        await breathe()
         await db().execute("INSERT INTO product_photo_files (name, data) VALUES ($1, $2) ON CONFLICT DO NOTHING", name, data)
     _photo_bytes[name] = data
     while len(_photo_bytes) > 1 and sum(map(len, _photo_bytes.values())) > PHOTO_ROOM:
@@ -3598,7 +3600,7 @@ async def label_saved_state(box: str):
 
 async def breathe() -> None:
     """Between the pages of a PDF: time to answer the app, WhatsApp and health checks (one turn isn't enough for a request).
-    Also drops what the PDF library keeps of the pages already done: 200 MB for a day's labels, on a 512 MB server."""
+    Also drops what the PDF library keeps of the pages and photos already done: 200 MB for a day's labels, on a 512 MB server."""
     fitz.TOOLS.store_shrink(100)
     await asyncio.sleep(0.01)
 
