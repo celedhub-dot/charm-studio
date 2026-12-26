@@ -90,7 +90,7 @@ def amazon_invoice(text: str) -> Dict[str, Any]:
         title = re.sub(r"^.*?(?:Total\s+Amount\s+|HSN:\s*\d+)", "", " ".join(text[max(end, 0): m.start()].split()))
         title = re.sub(r"^(?:[^A-Za-z]*₹[\d,.]+|\d{1,2}(?:\.\d+)?%|[CSI]GST|UTGST|\s)+", "", title)
         qty = _AMAZON_QTY.search(text, m.end())
-        items.append((" ".join(m.group(2).split()), re.sub(r"^\d{1,2}\s+", "", title).strip(), int(qty.group(1)) if qty else 1))
+        items.append((" ".join(m.group(2).split()), re.sub(r"^\d{1,2}\s+", "", title).strip(), int(qty.group(1)) if qty else 1, m.group(1)))
         end = m.end()
     ship = re.search(r"Shipping Address\s*:\s*\n(.*?)\n\s*(?:IN\s*\n|State/UT Code)", text, re.S)
     lines = [" ".join(x.split()) for x in (ship.group(1) if ship else "").splitlines() if x.strip()]
@@ -100,6 +100,7 @@ def amazon_invoice(text: str) -> Dict[str, Any]:
     day, paid = _AMAZON_DATE.search(text), _AMAZON_PAID.search(text)
     pay = "" if not paid else "cod" if re.search(r"cash|cod|pay on delivery", paid.group(1), re.I) else "prepaid"
     return {"order_id": order.group(1), "channel": "amazon", "sku": items[0][0][:120] if items else "",
+            "asin": items[0][3] if items else "",  # Amazon's own product number: the Business OS finds the photo with it
             "title": " + ".join(dict.fromkeys(x[1] for x in items if x[1]))[:300], "qty": sum(x[2] for x in items) or 1,
             "shop": next((shop for gst, shop in AMAZON_SHOPS.items() if f"GST Registration No: {gst}" in text), ""), "pay": pay,
             "buyer": buyer, "address": ", ".join(who[2:] if len(who) > 2 else who[1:]), "city": place.group(1) if place else "",
