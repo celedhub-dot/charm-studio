@@ -14,6 +14,7 @@ import charms
 import customers
 import engraving
 import label_orders
+import label_sync
 import bot_rule
 import order_form
 import query_form
@@ -426,7 +427,7 @@ async def lifespan(_: FastAPI):
         log.info("Catching up on %d chat read(s) that were waiting before the restart.", pending)
     await refresh_learned()
     workers = [asyncio.create_task(read_worker()), asyncio.create_task(name_worker()), asyncio.create_task(learning_worker()),
-               asyncio.create_task(order_form_worker()), asyncio.create_task(webhook_worker())]
+               asyncio.create_task(order_form_worker()), asyncio.create_task(webhook_worker()), asyncio.create_task(label_sync_worker())]
     yield
     for worker in workers:
         worker.cancel()
@@ -2504,7 +2505,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
     data = await file.read()
     doc = open_pdf(data)
     orders = await load_all_orders()
-    pages, read, facts = [], [], []
+    pages, read, facts, sync = [], [], [], []
     new_skus: Dict[Tuple[str, str], Dict[str, Any]] = {}  # SKUs not in Products yet, with the labels they are on
     summary = {"total_pages": doc.page_count, "matched": 0, "not_found": 0, "no_id": 0, "needs_review": 0}
     try:
@@ -2533,6 +2534,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
             read.append((detected, n, title))
             label_date = detect_label_date(text)
             pix = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5))
+            sync.append(label_sync_row(i + 1, text, detected, title, n, hit, label_date, pix))
             pages.append(
                 {
                     "page": i + 1,
@@ -2558,7 +2560,11 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
         )
     await label_chats(pages)
     await note_label_facts(facts)
-    return {"filename": file.filename, "summary": summary, "pages": pages, "new_skus": list(new_skus.values())}
+    for row, page in zip(sync, pages):
+        shown = page["status"] == "matched" or page["check_names"]
+        row["custom"] = label_sync.custom_text([page["printed"]] if len(page["matches"]) == 1 and page["printed"] else page["matches"] if shown else [])
+    return {"filename": file.filename, "summary": summary, "pages": pages, "new_skus": list(new_skus.values()),
+            "saved_id": await queue_labels("labels", sync, file.filename or "labels.pdf", data)}
 
 
 def caption_lines(order: Dict[str, Any]) -> List[str]:
@@ -3104,6 +3110,181 @@ async def engraving_txt_from_filled(file: UploadFile = File(...)):
 PDF_TURN = asyncio.Semaphore(1)
 
 
+# ---------------------------------------------------------------------------
+# Labels for the CELED Business OS (owner, 26 Dec 2026). An upload first goes into label_outbox, then a worker sends it, so
+# nothing is lost when the Business OS is away or this server restarts. A problem here never stops Label Studio.
+# ---------------------------------------------------------------------------
+_label_sync_wake = asyncio.Event()
+LABEL_SYNC_WAIT_S = 60
+
+
+async def business_os() -> Optional[Dict[str, str]]:
+    """{url, key} of the connected Business OS, or None. Read from the database each time: two servers may share it."""
+    saved = await db().fetchval("SELECT value FROM app_settings WHERE key = 'business_os'")
+    key = _decrypt_or_none(saved["key_enc"]) if isinstance(saved, dict) and saved.get("url") and saved.get("key_enc") else None
+    return {"url": saved["url"], "key": key} if key else None
+
+
+def label_sync_row(page: int, text: str, detected: List[str], title: str, qty: int, hit: Optional[Dict[str, Any]],
+                   ordered: Optional[date], pix: Any) -> Dict[str, Any]:
+    code = label_sync.tracking_of(text)
+    who = label_customer(text, title, qty, hit)
+    order_id = label_sync.order_of(detected, text, code)
+    return {"page": page, "order_id": order_id, "code": code, "channel": label_sync.market_of(who["marketplace"], order_id, text),
+            "mark": "" if order_id or code else hashlib.sha256(pix.samples).hexdigest(), "sku": who["sku"], "title": who["product"],
+            "qty": who["qty"], "shop": who["shop"], "pay": who["payment"], "buyer": who["buyer_name"], "address": who["address"],
+            "city": who["city"], "state": who["state"], "pincode": who["pincode"], "order_day": ordered.isoformat() if ordered else None,
+            "at": now_utc().isoformat()}
+
+
+def printed_rows(labels: List[tuple], page_names: Dict[int, tuple]) -> List[Dict[str, Any]]:
+    rows = []
+    for i, (orders, *_rest) in page_names.items():
+        text, detected = labels[i][0], labels[i][1]
+        order_id = label_sync.order_of(detected, text, label_sync.tracking_of(text))
+        custom = label_sync.custom_text(orders)
+        if order_id and custom:
+            rows.append({"order_id": order_id, "channel": label_sync.market_of(engraving.label_sku(text)[1], order_id, text), "custom": custom})
+    return rows
+
+
+async def queue_labels(kind: str, rows: List[Dict[str, Any]], filename: str, pdf: Optional[bytes] = None) -> str:
+    """Puts labels in the outbox. Returns its ID, '' when the Business OS isn't connected or saving failed."""
+    try:
+        if not rows or not await business_os():
+            return ""
+        box = str(uuid.uuid4())
+        await db().execute("INSERT INTO label_outbox (id, kind, file, rows, pdf) VALUES ($1, $2, $3, $4, $5)", box, kind, filename[:200], rows, pdf)
+        _label_sync_wake.set()
+        return box
+    except Exception:  # noqa: BLE001
+        log.exception("Keeping labels for the Business OS failed")
+        return ""
+
+
+class LabelSyncRefused(Exception):
+    pass
+
+
+async def post_labels(client: httpx.AsyncClient, link: Dict[str, str], body: Dict[str, Any]) -> Dict[str, Any]:
+    r = await client.post(f"{link['url']}/api/labelsin", json=body, headers={"Authorization": f"Bearer {link['key']}"})
+    if r.status_code == 401:
+        raise LabelSyncRefused("The Business OS no longer accepts this connection. Connect Label Studio again there.")
+    if r.status_code != 200:
+        raise RuntimeError(f"The Business OS answered with error {r.status_code}.")
+    return r.json()
+
+
+async def send_labels(link: Dict[str, str], job: Dict[str, Any]) -> Dict[str, int]:
+    """Sends one upload in small messages. The Business OS knows a message that comes twice by its batch and page."""
+    done = {"saved": 0, "twice": 0}
+    base = {"batch": job["id"], "file": job["file"], "printed": job["kind"] == "printed", "history": job["kind"] == "history"}
+    doc = open_pdf(job["pdf"]) if job["pdf"] else None
+    try:
+        async with httpx.AsyncClient(timeout=55) as client:
+            part: List[Dict[str, Any]] = []
+
+            async def flush() -> None:
+                if part:
+                    got = await post_labels(client, link, {**base, "rows": part})
+                    for k in done:
+                        done[k] += int(got.get(k) or 0)
+                    part.clear()
+
+            for row in job["rows"]:
+                part.append(label_sync.with_pdf(row, doc) if doc else row)
+                if doc:
+                    await breathe()
+                if label_sync.full(part):
+                    await flush()
+            await flush()
+    finally:
+        if doc:
+            doc.close()
+    return done
+
+
+async def run_label_outbox() -> int:
+    """Sends what is due, one upload at a time. Returns how many went out."""
+    link, sent = await business_os(), 0
+    while link:
+        job = await db().fetchrow(
+            "UPDATE label_outbox SET next_at = now() + interval '10 minutes', tries = tries + 1 WHERE id = (SELECT id FROM label_outbox "
+            "WHERE done_at IS NULL AND next_at <= now() ORDER BY created_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *")
+        if not job:
+            break
+        try:
+            done = await send_labels(link, dict(job))
+            # the labels are in the Business OS now: only the count stays here, for a week
+            await db().execute("UPDATE label_outbox SET done_at = now(), result = $2, pdf = NULL, rows = '[]'::jsonb, error = '' WHERE id = $1", job["id"], done)
+            sent += 1
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            refused = isinstance(exc, LabelSyncRefused)
+            log.warning("Labels not sent to the Business OS (try %s): %s", job["tries"], str(exc)[:200] or type(exc).__name__)
+            wait = 3600 if refused else min(3600, 30 * 2 ** min(job["tries"], 7))
+            await db().execute("UPDATE label_outbox SET error = $2, next_at = now() + make_interval(secs => $3) WHERE id = $1", job["id"],
+                               str(exc)[:200] or "No answer", float(wait))
+            if refused:
+                break
+    await db().execute("DELETE FROM label_outbox WHERE done_at < now() - interval '7 days' OR created_at < now() - interval '30 days'")
+    return sent
+
+
+async def label_sync_worker() -> None:
+    while True:
+        try:
+            _label_sync_wake.clear()
+            await run_label_outbox()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Label sync worker error")
+        try:
+            await asyncio.wait_for(_label_sync_wake.wait(), LABEL_SYNC_WAIT_S)
+        except asyncio.TimeoutError:
+            pass
+
+
+class BusinessOsIn(BaseModel):
+    url: str = Field("", max_length=200)
+    key: str = Field("", max_length=200)
+    history: bool = False
+
+
+@api.post("/business-os")
+async def connect_business_os(body: BusinessOsIn):
+    """The Business OS calls this with the owner's login when "Connect Label Studio" is pressed there. Empty = disconnect."""
+    if not body.url:
+        await save_setting("business_os", {})
+        await db().execute("DELETE FROM label_outbox WHERE done_at IS NULL")
+        return {"ok": True}
+    url = body.url.strip().rstrip("/")
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1):\d+", url) or not body.key.startswith("label_"):
+        raise HTTPException(400, "This is not the address of a Business OS.")
+    await save_setting("business_os", {"url": url, "key_enc": secret_box.encrypt(body.key), "at": now_utc().isoformat()})
+    if body.history:  # labels made before: their details only, because the PDFs weren't kept
+        old = [{"page": 0, "order_id": r["order_id"], "code": "", "channel": label_sync.market_of(r["market"], r["order_id"]), "sku": r["sku"],
+                "title": r["product"], "qty": r["qty"], "shop": r["shop"], "pay": r["payment"], "buyer": r["buyer"], "address": r["address"],
+                "city": r["city"], "state": r["state"], "pincode": r["pincode"], "custom": label_sync.custom_text([r["order"]] if r["order"] else []),
+                "at": r["at"].isoformat() if r["at"] else None} for r in await label_order_rows()]
+        for part in label_sync.chunks(old):
+            await queue_labels("history", part, "Labels from before")
+    await db().execute("UPDATE label_outbox SET next_at = now() WHERE done_at IS NULL")
+    _label_sync_wake.set()
+    return {"ok": True}
+
+
+@api.get("/pdf/saved/{box}")
+async def label_saved_state(box: str):
+    """For Label Studio: how many labels of an upload were saved in the Business OS, and how many were there already."""
+    r = await db().fetchrow("SELECT done_at, result, error FROM label_outbox WHERE id = $1", box)
+    if not r:
+        raise HTTPException(404, "This upload isn't known any more.")
+    return {"done": r["done_at"] is not None, "waiting": bool(r["error"]), **(r["result"] or {})}
+
+
 async def breathe() -> None:
     """Between the pages of a PDF: time to answer the app, WhatsApp and health checks (one turn isn't enough for a request).
     Also drops what the PDF library keeps of the pages already done: 200 MB for a day's labels, on a 512 MB server."""
@@ -3314,6 +3495,8 @@ async def pdf_annotate(
         raise HTTPException(503, f"The server could not finish this PDF ({len(stamps)} labels). Try again, or split it into smaller PDFs.")
     if new_skus:
         await note_new_skus(new_skus)
+    # the names and charms as printed: they may have been corrected since the upload
+    await queue_labels("printed", printed_rows(labels, page_names), file.filename or "labels.pdf")
     if asks:
         asyncio.create_task(send_detail_asks(asks))  # after the download: messages go out in the background
     return Response(

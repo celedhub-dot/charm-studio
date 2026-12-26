@@ -177,6 +177,8 @@ export const analyzePdf = (file, model = "", effort = "medium") => {
   fd.append("effort", effort);
   return api.post("/pdf/analyze", fd).then((r) => r.data);
 };
+// How many labels of an upload were saved in the Business OS.
+export const getSavedLabels = (id) => api.get(`/pdf/saved/${id}`).then((r) => r.data);
 // One label page as it will print (PNG blob). details: order fields, {not_found, id}, or null for no box.
 export const previewLabel = (file, page, { position }, details, signal) => {
   const fd = new FormData();

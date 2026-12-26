@@ -21,6 +21,7 @@ import {
 } from "@phosphor-icons/react";
 import {
   analyzePdf,
+  getSavedLabels,
   engravingTxtFromFilled,
   annotatePdf,
   getExtractOptions,
@@ -373,6 +374,22 @@ function OverrideDialog({ page, orders, currentId, current, file, opts, startTab
   );
 }
 
+/** Whether these labels are saved in the Business OS. It never holds up the work here. */
+function SavedInBusinessOs({ id }) {
+  const [state, setState] = useState(null);
+  useEffect(() => {
+    let on = true, timer, tries = 0;
+    const look = () => getSavedLabels(id).then((s) => { if (on) setState(s); return s.done; }).catch(() => false)
+      .then((done) => { if (on && !done && ++tries < 40) timer = setTimeout(look, tries < 15 ? 2000 : 10000); });
+    look();
+    return () => { on = false; clearTimeout(timer); };
+  }, [id]);
+  const text = !state || (!state.done && !state.waiting) ? "Saving in the Business OS…"
+    : !state.done ? "The Business OS doesn't answer. These labels are kept and sent by themselves later."
+      : `Business OS: ${state.saved} saved${state.twice ? `, ${state.twice} already saved before` : ""}`;
+  return <p className="text-sm text-muted" role="status" data-testid="saved-in-business-os">{text}</p>;
+}
+
 export default function LabelStudio() {
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("medium");
@@ -666,6 +683,8 @@ export default function LabelStudio() {
             {Object.values(overrides).filter((o) => o !== REMOVED).length > 0 && <Badge variant="accent">{Object.values(overrides).filter((o) => o !== REMOVED).length} manual</Badge>}
             {Object.values(overrides).filter((o) => o === REMOVED).length > 0 && <Badge variant="neutral">{Object.values(overrides).filter((o) => o === REMOVED).length} without box</Badge>}
           </div>
+
+          {analysis.saved_id && <SavedInBusinessOs key={analysis.saved_id} id={analysis.saved_id} />}
 
           <div className="relative mb-4 max-w-md">
             <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />

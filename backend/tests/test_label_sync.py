@@ -1,0 +1,209 @@
+"""Labels uploaded in Label Studio are sent to the Business OS once each. Made-up names and numbers, and a stand-in Business OS.
+
+    cd backend
+    .venv/Scripts/python.exe tests/test_label_sync.py
+"""
+import asyncio
+import base64
+import io
+import json
+import os
+import secrets
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import asyncpg
+from dotenv import load_dotenv
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+load_dotenv(BACKEND / ".env")
+SCHEMA = "charm_test_label_sync"
+os.environ.update({"DB_SCHEMA": SCHEMA, "AUTH_SECRET": secrets.token_urlsafe(48), "ADMIN_PASSWORD": "legacy-pass-123",
+                   "RESET_PASSWORD": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": "", "AI_PROVIDER": "anthropic", "OCR_URL": "",
+                   "OCR_KEY": "", "NAME_READ_START_SECONDS": "9999"})
+
+
+async def on_db(sql, *args):
+    conn = await asyncpg.connect(os.environ["DATABASE_URL"], statement_cache_size=0)
+    try:
+        return await conn.fetch(sql, *args)
+    finally:
+        await conn.close()
+
+
+asyncio.run(on_db(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
+
+import label_sync as S  # noqa: E402
+import pymupdf  # noqa: E402
+import server  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+passed = 0
+
+
+def check(cond, label, extra=""):
+    global passed
+    if not cond:
+        raise AssertionError(f"FAILED: {label} {extra}")
+    passed += 1
+    print(f"  ok  {label}")
+
+
+MEESHO = """Customer Address
+Test Buyer
+1 Test Road
+Test Town, Delhi, 110001
+If undelivered, return to:
+CELED HUB
+Test Lane
+Prepaid: Do not collect cash
+Valmo
+SP1
+{code}
+Product Details
+SKU
+Size
+Qty
+Color
+Order No.
+TestSku1
+Free Size
+1
+Black
+{order}
+TAX INVOICE"""
+FLIPKART = """{order} COD
+AWB No. {code}
+Shipping/Customer address:
+Name: Second Buyer,
+2 Test Road
+Kolkata - 700001, IN-WB
+Not for resale.
+Sold By:CELED HUB, 1 Test Road
+1 Test-Wallet | CELED Test Wallet
+Printed at 0926 hrs, 26/12/26"""
+
+print("What a label says")
+M1, M2, F1 = "346000000000000001_1", "346000000000000002_1", "OD400000000000000001"
+check(S.tracking_of(MEESHO.format(code="VL0000000000001", order=M1)) == "VL0000000000001", "Meesho: the number above Product Details")
+check(S.tracking_of(MEESHO.format(code="1490000000000001", order=M1)) == "1490000000000001", "Meesho: a number of digits only")
+check(S.tracking_of(MEESHO.format(code="Pickup", order=M1)) == "", "no number: nothing is guessed (a PIN code isn't one)")
+check(S.tracking_of(FLIPKART.format(code="FMPP0000000001", order=F1)) == "FMPP0000000001", "Flipkart")
+check(S.tracking_of("Tracking ID: 123456789012") == "123456789012" and S.tracking_of("tracking details below") == "", "other couriers")
+check(S.order_of(["123456789012"], "Order 403-1234567-1234567", "") == "403-1234567-1234567", "Amazon order number")
+check(S.order_of(["1490000000000001"], "", "1490000000000001") == "", "a tracking number is never an order number")
+check([S.market_of("", "403-1234567-1234567"), S.market_of("", F1), S.market_of("", M1), S.market_of("", "")] == ["amazon", "flipkart", "meesho", ""], "marketplace")
+check(S.custom_text([{"product_name": "Asha", "charm": "Heart"}, {"product_name": "Asha", "charm": "Heart"}, {"product_name": "", "charm": ""}]) == "Asha, Charm: Heart", "name and charm once")
+
+
+def label_pdf(*texts):
+    doc = pymupdf.open()
+    for t in texts:
+        page = doc.new_page(width=595, height=842)
+        for i, ln in enumerate(t.splitlines()):
+            page.insert_text((30, 30 + i * 14), ln, fontsize=9)
+    return doc.tobytes()
+
+
+class Fake(BaseHTTPRequestHandler):
+    got, answer = [], 200
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        code = 401 if self.headers["authorization"] != "Bearer label_test" else Fake.answer
+        if code == 200:
+            Fake.got.append(body)
+        out = json.dumps({"saved": len(body["rows"]) - 1, "twice": 1} if code == 200 else {"error": "x"}).encode()
+        self.send_response(code)
+        self.send_header("content-length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *_):
+        pass
+
+
+fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
+threading.Thread(target=fake.serve_forever, daemon=True).start()
+SITE = f"http://127.0.0.1:{fake.server_port}"
+
+
+def until(cond, what):
+    for _ in range(100):
+        if cond():
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"FAILED: waited for {what}")
+
+
+with TestClient(server.app) as client:
+    tok = client.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]
+    tok = client.post("/api/account/setup", headers={"Authorization": f"Bearer {tok}"},
+                      json={"name": "Owner", "email": "o@x.test", "password": "mango-river-42"}).json()["token"]
+    head = {"Authorization": f"Bearer {tok}"}
+    data = label_pdf(MEESHO.format(code="VL0000000000001", order=M1), FLIPKART.format(code="FMPP0000000001", order=F1), "Nothing to read here")
+    up = lambda path: client.post(f"/api/pdf/{path}", headers=head, files={"file": ("day.pdf", io.BytesIO(data), "application/pdf")})  # noqa: E731
+    box = lambda i: client.get(f"/api/pdf/saved/{i}", headers=head).json()  # noqa: E731
+    rows = lambda: asyncio.run(on_db(f'SELECT * FROM "{SCHEMA}".label_outbox'))  # noqa: E731
+
+    print("Not connected")
+    r = client.post("/api/orders", headers=head, json={"order_id": M1, "product_name": "Asha", "charm": "Heart"})
+    check(r.status_code == 200, "an order is saved", r.text)
+    r = up("analyze")
+    check(r.status_code == 200 and r.json()["saved_id"] == "" and not rows(), "Label Studio works as before, and nothing is kept")
+    check(up("annotate").status_code == 200, "printing too")
+
+    print("Connecting")
+    link = lambda **b: client.post("/api/business-os", headers=head, json={"url": SITE, "key": "label_test", "history": True, **b})  # noqa: E731
+    check(client.post("/api/business-os", json={"url": SITE, "key": "label_test"}).status_code == 401, "only after login")
+    check(link(url="http://example.com").status_code == 400 and link(key="x").status_code == 400, "a wrong address or key is refused")
+    check(link().status_code == 200, "connected")
+    until(lambda: Fake.got, "the labels from before")
+    old = Fake.got[0]
+    check(old["history"] and {x["order_id"] for x in old["rows"]} == {M1, F1} and not any(x.get("pdf") for x in old["rows"]), "earlier labels come with their details", old)
+    check(next(x for x in old["rows"] if x["order_id"] == M1)["custom"] == "Asha, Charm: Heart", "and their name and charm")
+    saved = asyncio.run(on_db(f"SELECT value::text AS v FROM \"{SCHEMA}\".app_settings WHERE key = 'business_os'"))[0]["v"]
+    check("label_test" not in saved, "the key is stored encrypted")
+
+    print("An upload")
+    Fake.got.clear()
+    i = up("analyze").json()["saved_id"]
+    until(lambda: box(i)["done"], "the upload to be sent")
+    m, f, n = Fake.got[0]["rows"]
+    check([m["order_id"], m["code"], m["channel"], m["shop"], m["pay"], m["custom"], m["page"]] == [M1, "VL0000000000001", "meesho", "celed", "prepaid", "Asha, Charm: Heart", 1], "the Meesho label", m)
+    check([f["order_id"], f["code"], f["channel"], f["pay"], f["buyer"], f["sku"]] == [F1, "FMPP0000000001", "flipkart", "cod", "Second Buyer", "Test-Wallet"], "the Flipkart label", f)
+    check(n["order_id"] == "" and n["code"] == "" and len(n["mark"]) == 64 and m["mark"] == "", "an unreadable label is told apart by its page")
+    one = pymupdf.open(stream=base64.b64decode(f["pdf"]), filetype="pdf")
+    check(one.page_count == 1 and F1 in one[0].get_text() and M1 not in one[0].get_text(), "each label brings only its own page")
+    check(box(i) == {"done": True, "waiting": False, "saved": 2, "twice": 1}, "Label Studio shows what was saved and what was there", box(i))
+    check(all(r["pdf"] is None and r["rows"] == "[]" for r in rows()), "nothing of the customers stays in the outbox")
+
+    print("Printing")
+    Fake.got.clear()
+    check(up("annotate").status_code == 200, "the PDF is made")
+    until(lambda: Fake.got, "the printed names")
+    check(Fake.got[0]["printed"] and Fake.got[0]["rows"] == [{"order_id": M1, "channel": "meesho", "custom": "Asha, Charm: Heart"}], "names as printed", Fake.got)
+
+    print("The Business OS is away")
+    Fake.got.clear()
+    Fake.answer = 503
+    r = up("analyze")
+    check(r.status_code == 200, "Label Studio is not disturbed")
+    i = r.json()["saved_id"]
+    until(lambda: box(i)["waiting"], "the failed try")
+    check(not box(i)["done"] and any(r["pdf"] for r in rows()), "the labels are kept")
+    Fake.answer = 200
+    asyncio.run(on_db(f'UPDATE "{SCHEMA}".label_outbox SET next_at = now()'))
+    client.portal.call(server._label_sync_wake.set)
+    until(lambda: box(i)["done"], "the next try")
+    check(len(Fake.got) == 1 and Fake.got[0]["batch"] == i, "and sent later, under the same number")
+
+    print("Disconnecting")
+    check(link(url="", key="").status_code == 200 and up("analyze").json()["saved_id"] == "", "nothing more is kept or sent")
+
+asyncio.run(on_db(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
+print(f"\nAll {passed} checks passed")
