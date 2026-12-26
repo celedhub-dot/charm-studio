@@ -171,7 +171,7 @@ def amazon_pdf(*labels):
 
 
 class Fake(BaseHTTPRequestHandler):
-    got, answer = [], 200
+    got, answer, photos = [], 200, {}
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
@@ -184,10 +184,20 @@ class Fake(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
+    def do_GET(self):
+        ok = self.headers["authorization"] == "Bearer label_test"
+        out = json.dumps({"photos": Fake.photos, "codes": [["meesho", OLD, "VL9000000000077"]]}).encode() if self.path == "/api/labelshare" else PNG
+        self.send_response(200 if ok else 401)
+        self.send_header("content-length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+
     def log_message(self, *_):
         pass
 
 
+PNG, PIC, OLD = b"\x89PNG made-up", "a" * 24 + ".png", "346000000000000077_1"
+F2 = "OD900000000000000009"
 fake = ThreadingHTTPServer(("127.0.0.1", 0), Fake)
 threading.Thread(target=fake.serve_forever, daemon=True).start()
 SITE = f"http://127.0.0.1:{fake.server_port}"
@@ -242,6 +252,29 @@ with TestClient(server.app) as client:
     check(one.page_count == 1 and F1 in one[0].get_text() and M1 not in one[0].get_text(), "each label brings only its own page")
     check(box(i) == {"done": True, "waiting": False, "refused": False, "saved": 2, "twice": 1}, "Label Studio shows what was saved and what was there", box(i))
     check(all(r["pdf"] is None and r["rows"] == "[]" for r in rows()), "nothing of the customers stays in the outbox")
+
+    print("Label records and photos")
+    record = lambda **k: client.get("/api/label-record", headers=head, params=k).json()  # noqa: E731
+    Fake.photos = {"test-wallet": PIC}
+    asyncio.run(on_db(f"""INSERT INTO "{SCHEMA}".label_record (order_key, order_id, channel, sku) VALUES ('{OLD}', '{OLD}', 'meesho', 'Old-SKU'), ('{F2}', '{F2}', 'flipkart', 'Old-SKU')"""))
+    asyncio.run(on_db(f"""INSERT INTO "{SCHEMA}".catalogue_products (shop, marketplace, product_id, sku, title) VALUES ('CELED HUB', 'flipkart', 'P1', 'Test-Wallet', 'Wallet'), ('CELED HUB', 'meesho', 'P2', 'No-Photo', 'Pen')"""))
+    server._photos["at"] = None
+    r = record(sku="test-wallet", channel="flipkart")
+    check(r["found"] == 1 and [r["labels"][0][k] for k in ("code", "order_id", "sku", "buyer", "photo")] == ["FMPP0000000001", F1, "Test-Wallet", "Second Buyer", PIC], "the labels of one SKU", r)
+    check(record(q="VL0000000000001")["labels"][0]["custom"] == "Asha, Charm: Heart", "found by its barcode number, with the customisation")
+    check(record(q=OLD)["labels"][0]["code"] == "VL9000000000077" and record(q=F2)["labels"][0]["code"] == "", "an old label gets the number that the reports know")
+    n = record()["total"]
+    up("analyze")
+    check(record()["total"] == n, "uploading again adds no second record", (n, record()["total"]))
+    asyncio.run(on_db(f"""UPDATE "{SCHEMA}".label_record SET code = '' WHERE order_key = '{F1}'"""))
+    up("analyze")
+    check(record(q=F1)["found"] == 1 and record(q=F1)["labels"][0]["code"] == "FMPP0000000001", "a record without its number is completed")
+    server._CAT_ROWS.update(checked=0.0, stamp=None)
+    l = {x["sku"]: x for x in client.get("/api/catalogue/listings", headers=head).json()["listings"]}
+    check([l["Test-Wallet"]["photo"], l["Test-Wallet"]["labels"], l["No-Photo"]["photo"], l["No-Photo"]["labels"]] == [PIC, 1, "", 0], "each SKU with its photo and number of labels", l)
+    check(client.get(f"/api/catalogue/photo/{PIC}", headers=head).content == PNG and client.get(f"/api/catalogue/photo/{'b' * 24}.png", headers=head).status_code == 404, "only photos of the list")
+    check(client.get(f"/api/catalogue/photo/{PIC}").status_code == 401 and client.get("/api/label-record").status_code == 401, "only after login")
+    until(lambda: not [r for r in rows() if r["done_at"] is None], "all uploads to be sent")
 
     print("Printing")
     Fake.got.clear()

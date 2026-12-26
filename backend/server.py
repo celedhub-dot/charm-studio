@@ -2564,8 +2564,10 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
     for row, page in zip(sync, pages):
         shown = page["status"] == "matched" or page["check_names"]
         row["custom"] = label_sync.custom_text([page["printed"]] if len(page["matches"]) == 1 and page["printed"] else page["matches"] if shown else [])
+    sync = label_sync.join_amazon(sync, texts)
+    await record_labels(sync, file.filename or "labels.pdf")
     return {"filename": file.filename, "summary": summary, "pages": pages, "new_skus": list(new_skus.values()),
-            "saved_id": await queue_labels("labels", label_sync.join_amazon(sync, texts), file.filename or "labels.pdf", data)}
+            "saved_id": await queue_labels("labels", sync, file.filename or "labels.pdf", data)}
 
 
 def caption_lines(order: Dict[str, Any]) -> List[str]:
@@ -3277,6 +3279,186 @@ async def connect_business_os(body: BusinessOsIn):
     return {"ok": True}
 
 
+# ---------------------------------------------------------------------------
+# Label Record: every uploaded label with its barcode number, and the product photos of the Business OS
+# ---------------------------------------------------------------------------
+def record_key(row: Dict[str, Any]) -> str:
+    return row["order_id"].strip().upper().replace("-", "_") or (f"code:{row['code']}" if row.get("code") else f"page:{row.get('mark') or ''}")
+
+
+async def record_labels(rows: List[Dict[str, Any]], filename: str) -> None:
+    """One row for each order and barcode number. A label from before, saved without its number, is completed. A problem
+    here never stops Label Studio."""
+    try:
+        args = [(record_key(r), r.get("code") or "", r["order_id"], r.get("channel") or "", r.get("shop") or "", r.get("pay") or "", r.get("sku") or "",
+                 r.get("asin") or "", r.get("title") or "", int(r.get("qty") or 1), r.get("buyer") or "", r.get("address") or "", r.get("city") or "",
+                 r.get("state") or "", r.get("pincode") or "", r.get("custom") or "",
+                 date.fromisoformat(r["order_day"]) if r.get("order_day") else None, filename[:200]) for r in rows]
+        if not args:
+            return
+        async with db().acquire() as conn, conn.transaction():
+            await conn.executemany(
+                "UPDATE label_record SET code = $2 WHERE order_key = $1 AND code = '' AND $2 <> '' "
+                "AND NOT EXISTS (SELECT 1 FROM label_record x WHERE x.order_key = $1 AND x.code = $2)", [a[:2] for a in args])
+            keep = ", ".join(f"{c} = COALESCE(NULLIF(EXCLUDED.{c}, ''), label_record.{c})" for c in (
+                "channel", "shop", "pay", "sku", "asin", "title", "buyer", "address", "city", "state", "pincode", "custom", "file"))
+            await conn.executemany(
+                "INSERT INTO label_record (order_key, code, order_id, channel, shop, pay, sku, asin, title, qty, buyer, address, city, state, "
+                "pincode, custom, order_day, file) SELECT $1::text,$2::text,$3::text,$4::text,$5::text,$6::text,$7::text,$8::text,$9::text,$10::int,"
+                "$11::text,$12::text,$13::text,$14::text,$15::text,$16::text,$17::date,$18::text "
+                "WHERE $2::text <> '' OR NOT EXISTS (SELECT 1 FROM label_record x WHERE x.order_key = $1::text AND x.code <> '') "
+                f"ON CONFLICT (order_key, code) DO UPDATE SET {keep}, qty = EXCLUDED.qty, "
+                "order_day = COALESCE(EXCLUDED.order_day, label_record.order_day), last_seen = now()", args)
+    except Exception:  # noqa: BLE001
+        log.exception("Recording the labels failed")
+
+
+async def record_printed(rows: List[Dict[str, Any]]) -> None:
+    """The names and charms as they were printed."""
+    try:
+        if rows:
+            await db().executemany("UPDATE label_record SET custom = $2 WHERE order_key = $1", [(record_key(r), r["custom"]) for r in rows])
+    except Exception:  # noqa: BLE001
+        log.exception("Recording the printed names failed")
+
+
+PHOTOS_S = 600  # the photo list is asked for again after this time, only while somebody looks at products or labels
+PHOTO_ROOM = 6_000_000  # bytes of pictures kept in memory: browsers keep them too
+_photos: Dict[str, Any] = {"at": None, "map": None, "near": {}, "files": set()}
+_photos_lock = asyncio.Lock()
+_photo_bytes: "OrderedDict[str, bytes]" = OrderedDict()
+_photo_turns = asyncio.Semaphore(6)
+
+
+def _plain_sku(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def set_photos(photos: Dict[str, str]) -> None:
+    near: Dict[str, Optional[str]] = {}
+    for sku, f in photos.items():
+        k = _plain_sku(sku)
+        near[k] = f if near.get(k, f) == f else None  # two pictures for one spelling: none is shown
+    _photos.update(map=photos, near=near, files=set(photos.values()))
+
+
+def photo_of(*names: str) -> str:
+    """The Business OS's photo of a product, by SKU or by its marketplace number; '' when it has none."""
+    for n in names:
+        f = (_photos["map"] or {}).get((n or "").strip().lower()) or (_photos["near"].get(_plain_sku(n)) if _plain_sku(n) else None)
+        if f:
+            return f
+    return ""
+
+
+async def fresh_photos() -> None:
+    """Photos of all SKUs and the barcode numbers of old labels, from the Business OS. Without an answer the last list stays."""
+    async with _photos_lock:
+        if _photos["map"] is None:
+            saved = await db().fetchval("SELECT value FROM app_settings WHERE key = 'product_photos'")
+            set_photos(saved if isinstance(saved, dict) else {})
+        if _photos["at"] is not None and time.monotonic() - _photos["at"] < PHOTOS_S:
+            return
+        link = await business_os()
+        if not link:
+            return
+        _photos["at"] = time.monotonic()
+        try:
+            async with httpx.AsyncClient(timeout=12) as client:
+                r = await client.get(f"{link['url']}/api/labelshare", headers={"Authorization": f"Bearer {link['key']}"})
+            r.raise_for_status()
+            got = r.json()
+            photos = {str(k): str(v) for k, v in got["photos"].items() if re.fullmatch(r"[0-9a-f]{24}\.[a-z]{3,4}", str(v))}
+            if photos and photos != _photos["map"]:
+                await save_setting("product_photos", photos)
+                set_photos(photos)
+            codes = [(str(o).upper().replace("-", "_"), str(c)) for _, o, c in got.get("codes") or [] if o and c]
+            if codes:
+                await db().execute(
+                    "UPDATE label_record l SET code = f.c FROM unnest($1::text[], $2::text[]) AS f(k, c) WHERE l.order_key = f.k AND l.code = '' "
+                    "AND NOT EXISTS (SELECT 1 FROM label_record x WHERE x.order_key = f.k AND x.code <> '')", *(list(x) for x in zip(*dict(codes).items())))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Product photos not read from the Business OS: %s", str(exc)[:200] or type(exc).__name__)
+
+
+@api.get("/catalogue/photo/{name}")
+async def product_photo(name: str):
+    """One product photo, passed on from the Business OS. Its name changes with the picture, so browsers may keep it."""
+    await fresh_photos()
+    if name not in _photos["files"]:
+        raise HTTPException(404, "No such photo.")
+    data = _photo_bytes.get(name)
+    if data is None:
+        link = await business_os()
+        if not link:
+            raise HTTPException(404, "The Business OS is not connected.")
+        try:
+            async with _photo_turns, httpx.AsyncClient(timeout=20) as client:
+                r = await client.get(f"{link['url']}/photo/{name}", headers={"Authorization": f"Bearer {link['key']}"})
+        except httpx.HTTPError:
+            raise HTTPException(503, "The Business OS doesn't answer.") from None
+        if r.status_code != 200 or len(r.content) > 5_000_000:
+            raise HTTPException(404, "No such photo.")
+        data = _photo_bytes[name] = r.content
+        while len(_photo_bytes) > 1 and sum(map(len, _photo_bytes.values())) > PHOTO_ROOM:
+            _photo_bytes.popitem(last=False)
+    kind = {"png": "image/png", "webp": "image/webp", "gif": "image/gif"}.get(name.rsplit(".", 1)[-1], "image/jpeg")
+    return Response(content=data, media_type=kind, headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
+
+
+async def label_counts() -> Dict[Tuple[str, str], int]:
+    """How many labels were uploaded for each SKU of each marketplace."""
+    return {(r["channel"], r["sku"]): r["n"] for r in await db().fetch(
+        "SELECT channel, lower(sku) AS sku, count(*) AS n FROM label_record WHERE sku <> '' GROUP BY 1, 2")}
+
+
+@api.get("/label-record")
+async def label_record(q: str = "", sku: str = "", channel: Literal["", "flipkart", "meesho", "amazon"] = "", shop: Literal["", "celed", "meestuffs"] = "",
+                       day: str = "", limit: int = 50, offset: int = 0):
+    """Products & SKUs: the uploaded labels of one SKU, or all of them, newest first, with barcode number, order ID,
+    customisation and customer."""
+    await fresh_photos()
+    conds, args = [], []
+
+    def add(cond: str, value: Any) -> None:
+        args.append(value)
+        conds.append(cond.replace("?", f"${len(args)}"))
+    if channel:
+        add("channel = ?", channel)
+    if shop:
+        add("shop = ?", shop)
+    if sku:
+        add("lower(sku) = lower(?)", sku.strip())
+    if day:
+        try:
+            add("(first_seen AT TIME ZONE 'Asia/Kolkata')::date = ?", date.fromisoformat(day))
+        except ValueError:
+            raise HTTPException(400, "day must be a date like 2026-12-26.") from None
+    for word in q[:100].split():
+        like = "%" + re.sub(r"([\\%_])", r"\\\1", word) + "%"
+        add("(concat_ws(' ', order_id, code, sku, title, buyer, custom, city, pincode) ILIKE ? OR order_key IN "
+            "(SELECT upper(replace(order_id, '-', '_')) FROM orders WHERE product_name ILIKE ? OR charm ILIKE ?))", like)
+    where = (" WHERE " + " AND ".join(conds)) if conds else ""
+    found = await db().fetchval("SELECT count(*) FROM label_record" + where, *args)
+    rows = await db().fetch(f"SELECT * FROM label_record{where} ORDER BY first_seen DESC, order_key, code LIMIT {max(1, min(limit, 100))} OFFSET {max(0, offset)}", *args)
+    count = await db().fetchrow("SELECT count(*) AS total, count(*) FILTER (WHERE code = '') AS nocode, count(*) FILTER (WHERE "
+                                "(first_seen AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date) AS today FROM label_record")
+    keys = [r["order_key"] for r in rows if not r["custom"]]
+    # the name and charm may have been saved after the label was made
+    later = label_orders.Saved([dict(o) for o in await db().fetch("SELECT * FROM orders ORDER BY created_at DESC")]) if keys else None
+    out = []
+    for r in rows:
+        order = later.find(r["order_id"], r["channel"]) if later and not r["custom"] and r["order_id"] else None
+        out.append({**{k: r[k] for k in ("order_id", "code", "channel", "shop", "pay", "sku", "title", "qty", "buyer", "address", "city", "state",
+                                         "pincode", "file")},
+                    "title": re.sub(r"\s*\[set:[^\]]*\]\s*", " ", r["title"], flags=re.I).strip(),
+                    "custom": r["custom"] or label_sync.custom_text([order] if order else []), "photo": photo_of(r["sku"], r["asin"]),
+                    "order_day": r["order_day"].isoformat() if r["order_day"] else "",
+                    "day": r["first_seen"].astimezone(label_orders.IST).date().isoformat()})
+    return {"labels": out, "found": found, "total": count["total"], "nocode": count["nocode"], "today": count["today"],
+            "connected": bool(await business_os())}
+
+
 @api.get("/pdf/saved/{box}")
 async def label_saved_state(box: str):
     """For Label Studio: how many labels of an upload were saved in the Business OS, and how many were there already."""
@@ -3497,7 +3679,9 @@ async def pdf_annotate(
     if new_skus:
         await note_new_skus(new_skus)
     # the names and charms as printed: they may have been corrected since the upload
-    await queue_labels("printed", printed_rows(labels, page_names), file.filename or "labels.pdf")
+    printed = printed_rows(labels, page_names)
+    await record_printed(printed)
+    await queue_labels("printed", printed, file.filename or "labels.pdf")
     if asks:
         asyncio.create_task(send_detail_asks(asks))  # after the download: messages go out in the background
     return Response(
@@ -11309,7 +11493,11 @@ async def catalogue_listings(q: str = "", limit: int = 50, offset: int = 0, mark
                       and (status not in ("active", "inactive") or d["active"] == (status == "active"))
                       and (contents not in ("set", "unset") or bool(d["products_fixed"]) == (contents == "set")))
     hits, groups = product_search.search([d for d in rows if keep(d)], q, vocab)
-    page = [{k: v for k, v in d.items() if k != "_ts"} for d in hits[max(0, offset): max(0, offset) + max(1, min(limit, 200))]]
+    await fresh_photos()
+    made = await label_counts()
+    page = [{**{k: v for k, v in d.items() if k != "_ts"}, "photo": photo_of(d["sku"], d["product_id"]),
+             "labels": made.get((d["marketplace"], d["sku"].strip().lower()), 0)}
+            for d in hits[max(0, offset): max(0, offset) + max(1, min(limit, 200))]]
     shops = sorted({(d["shop"], d["marketplace"]) for d in rows})
     return {"listings": page, "shops": [{"shop": a, "marketplace": b} for a, b in shops], "total": len(hits), "terms": groups}
 

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { MagnifyingGlass, PencilSimple, Plus, X } from "@phosphor-icons/react";
+import { MagnifyingGlass, PencilSimple, Plus, Tag, X } from "@phosphor-icons/react";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, Input, RowsSkeleton, Table, THead, TBody, TR, TH, TD } from "../components/ui/primitives";
 import ProductListingDialog from "../components/ProductListingDialog";
 import NewItemDialog from "../components/NewItemForm";
 import ItemColours from "../components/ItemColours";
+import ProductPhoto from "../components/ProductPhoto";
+import LabelRecordDialog from "../components/LabelRecordDialog";
+import { useSession } from "../lib/session";
 import { dismissNewSku, errorMessage, getItemColours, getListings, getNewSkus } from "../lib/api";
 import { formatDate } from "../lib/utils";
 
@@ -36,6 +39,9 @@ function Mark({ text, terms }) {
 export default function Products() {
   const [fresh, setFresh] = useState(null);
   const [listings, setListings] = useState(null);
+  const [labelsOf, setLabelsOf] = useState(null); // the SKU whose labels are shown; {} = all labels
+  const { me } = useSession();
+  const canLabels = me?.role !== "employee" || (me.permissions.includes("labels") && me.permissions.includes("customers")); // they show customers
   const [total, setTotal] = useState(0);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
@@ -111,6 +117,11 @@ export default function Products() {
           <p className="text-sm text-muted">Say what each SKU holds, so labels print every product with its own name, charm and colour.</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {canLabels && (
+            <Button variant="outline" onClick={() => setLabelsOf({})} data-testid="products-all-labels">
+              <Tag size={16} /> All labels
+            </Button>
+          )}
           <Button variant="outline" onClick={() => setItemOpen(true)} data-testid="products-new-item">
             <Plus size={16} /> New Item
           </Button>
@@ -249,10 +260,12 @@ export default function Products() {
               <Table data-testid="skus-table">
                 <THead>
                   <TR>
+                    <TH>Photo</TH>
                     <TH>SKU</TH>
                     <TH>Marketplace</TH>
                     <TH>Shop</TH>
                     <TH>Holds</TH>
+                    {canLabels && <TH>Labels</TH>}
                     <TH>Title</TH>
                     <TH />
                   </TR>
@@ -260,6 +273,7 @@ export default function Products() {
                 <TBody>
                   {listings.map((l) => (
                     <TR key={`${l.shop}-${l.marketplace}-${l.product_id}`}>
+                      <TD><ProductPhoto file={l.photo} sku={l.sku || l.title} /></TD>
                       <TD className="font-medium">
                         {l.sku ? <Mark text={l.sku} terms={marks} /> : "-"}
                         {!l.active && <span className="ml-1 text-xs text-muted">(inactive)</span>}
@@ -273,6 +287,17 @@ export default function Products() {
                           <span className="text-muted">{l.reads_as ? <>reads as: <Mark text={l.reads_as} terms={marks} /></> : "not set"}</span>
                         )}
                       </TD>
+                      {canLabels && (
+                        <TD>
+                          {l.labels ? (
+                            <Button size="sm" variant="outline" onClick={() => setLabelsOf({ sku: l.sku, channel: l.marketplace, photo: l.photo })} data-testid={`sku-labels-${l.sku}`}>
+                              <Tag size={14} /> {l.labels.toLocaleString("en-IN")}
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted">None</span>
+                          )}
+                        </TD>
+                      )}
                       <TD className="max-w-sm truncate text-xs text-muted" title={`${l.title}${l.product_id ? ` (ID ${l.product_id})` : ""}`}>
                         <Mark text={l.title} terms={marks} />
                       </TD>
@@ -296,6 +321,7 @@ export default function Products() {
       </Card>
 
       <ProductListingDialog colours={colours} onColours={setColours} open={dialog.open} initial={dialog.initial} onOpenChange={(v) => setDialog((d) => ({ ...d, open: v }))} onSaved={saved} />
+      {labelsOf && <LabelRecordDialog of={labelsOf} onClose={() => setLabelsOf(null)} />}
       <NewItemDialog open={itemOpen} onOpenChange={setItemOpen} colours={colours} onColours={setColours} onAdded={loadColours} />
     </div>
   );
