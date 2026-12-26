@@ -151,7 +151,7 @@ IN
 State/UT Code: 09"""
 A1 = "403-0000001-0000001"
 a = S.amazon_invoice(AMAZON.format(order=A1, pay="UPI"))
-check([a["order_id"], a["sku"], a["qty"], a["shop"], a["pay"], a["order_day"]] == [A1, "Test-Cover 1-6", 3, "celed", "prepaid", "2026-12-24"], "Amazon invoice", a)
+check([a["order_id"], a["asin"], a["sku"], a["qty"], a["shop"], a["pay"], a["order_day"]] == [A1, "B0TEST0001", "Test-Cover 1-6", 3, "celed", "prepaid", "2026-12-24"], "Amazon invoice", a)
 check(a["title"] == "CELED Test Cover for Unisex| Travel Accessories Green + CELED Test Pen", "with the names of its products", a["title"])
 check([a["buyer"], a["address"], a["city"], a["state"], a["pincode"]] == ["Third Buyer", "3 Test Road, Block C", "GHAZIABAD", "UTTAR PRADESH", "201009"], "and the delivery address", a)
 check(S.amazon_invoice(AMAZON.format(order=A1, pay="Cash on Delivery"))["pay"] == "cod" and S.amazon_invoice(MEESHO.format(code="VL0000000000001", order=M1)) == {}, "COD; a Meesho page is no Amazon invoice")
@@ -256,7 +256,7 @@ with TestClient(server.app) as client:
     i = r.json()["saved_id"]
     until(lambda: box(i)["done"], "the Amazon labels to be sent")
     a, b, c = Fake.got[0]["rows"]
-    check([a["page"], a["order_id"], a["code"], a["channel"], a["buyer"], a["mark"]] == [1, A1, "376400000001", "amazon", "Third Buyer", ""], "the barcode of the label, with the invoice's details", a)
+    check([a["page"], a["order_id"], a["code"], a["channel"], a["buyer"], a["mark"], a["asin"]] == [1, A1, "376400000001", "amazon", "Third Buyer", "", "B0TEST0001"], "the barcode of the label, with the invoice's details", a)
     check([b["page"], b["order_id"], b["code"]] == [3, "403-0000002-0000002", ""], "a barcode that can't be read is left empty", b)
     check([c["page"], c["order_id"], c["code"]] == [5, "", "13370000000003"], "a label without its invoice", c)
     check(len(r.json()["pages"]) == 5, "Label Studio still shows every page")
