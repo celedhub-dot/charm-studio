@@ -3266,6 +3266,8 @@ async def connect_business_os(body: BusinessOsIn):
     url = body.url.strip().rstrip("/")
     if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1):\d+", url) or not body.key.startswith("label_"):
         raise HTTPException(400, "This is not the address of a Business OS.")
+    await save_setting("business_os_next", {"next": 0, "online": False})
+    _photos.update(next=0.0, online=False)
     await save_setting("business_os", {"url": url, "key_enc": secret_box.encrypt(body.key), "at": now_utc().isoformat()})
     if body.history:  # labels made before: their details only, because the PDFs weren't kept
         old = [{"page": 0, "order_id": r["order_id"], "code": "", "channel": label_sync.market_of(r["market"], r["order_id"]), "sku": r["sku"],
@@ -3322,9 +3324,10 @@ async def record_printed(rows: List[Dict[str, Any]]) -> None:
         log.exception("Recording the printed names failed")
 
 
-PHOTOS_S = 600  # the photo list is asked for again after this time, only while somebody looks at products or labels
+PHOTOS_S = 6 * 3600  # the online Business OS is asked again after this time, only while somebody uses this app
+PHOTO_NAME = re.compile(r"[0-9a-f]{24}\.[a-z]{3,4}")
 PHOTO_ROOM = 6_000_000  # bytes of pictures kept in memory: browsers keep them too
-_photos: Dict[str, Any] = {"at": None, "map": None, "near": {}, "files": set()}
+_photos: Dict[str, Any] = {"next": 0.0, "online": False, "map": None, "near": {}, "files": set()}
 _photos_lock = asyncio.Lock()
 _photo_bytes: "OrderedDict[str, bytes]" = OrderedDict()
 _photo_turns = asyncio.Semaphore(6)
@@ -3351,35 +3354,126 @@ def photo_of(*names: str) -> str:
     return ""
 
 
-async def fresh_photos() -> None:
-    """Photos of all SKUs and the barcode numbers of old labels, from the Business OS. Without an answer the last list stays."""
+async def load_photos() -> None:
+    if _photos["map"] is None:
+        saved = {r["key"]: r["value"] for r in await db().fetch("SELECT key, value FROM app_settings WHERE key IN ('product_photos', 'business_os_next')")}
+        set_photos(saved.get("product_photos") or {})
+        _photos.update(saved.get("business_os_next") or {})
+
+
+async def fresh_photos(now: bool = False) -> None:
+    """What the online Business OS knows about SKUs. Each question costs it hosting credits, so it is asked rarely: it says itself
+    when it has read something new (now=True), and the time of the next question outlives a restart of this server."""
+    await load_photos()
+    if not now and time.time() < _photos["next"]:
+        return
     async with _photos_lock:
-        if _photos["map"] is None:
-            saved = await db().fetchval("SELECT value FROM app_settings WHERE key = 'product_photos'")
-            set_photos(saved if isinstance(saved, dict) else {})
-        if _photos["at"] is not None and time.monotonic() - _photos["at"] < PHOTOS_S:
+        if not now and time.time() < _photos["next"]:
             return
         link = await business_os()
         if not link:
             return
-        _photos["at"] = time.monotonic()
+        ok = False
         try:
             async with httpx.AsyncClient(timeout=12) as client:
                 r = await client.get(f"{link['url']}/api/labelshare", headers={"Authorization": f"Bearer {link['key']}"})
             r.raise_for_status()
             got = r.json()
-            photos = {str(k): str(v) for k, v in got["photos"].items() if re.fullmatch(r"[0-9a-f]{24}\.[a-z]{3,4}", str(v))}
-            if photos and photos != _photos["map"]:
-                await save_setting("product_photos", photos)
-                set_photos(photos)
+            await take_photos(got["photos"])
             await take_new_skus(got.get("skus") or [])
-            codes = [(str(o).upper().replace("-", "_"), str(c)) for _, o, c in got.get("codes") or [] if o and c]
-            if codes:
-                await db().execute(
-                    "UPDATE label_record l SET code = f.c FROM unnest($1::text[], $2::text[]) AS f(k, c) WHERE l.order_key = f.k AND l.code = '' "
-                    "AND NOT EXISTS (SELECT 1 FROM label_record x WHERE x.order_key = f.k AND x.code <> '')", *(list(x) for x in zip(*dict(codes).items())))
+            await take_codes([(o, c) for _, o, c in got.get("codes") or []])
+            ok = True
         except Exception as exc:  # noqa: BLE001
             log.warning("Product photos not read from the Business OS: %s", str(exc)[:200] or type(exc).__name__)
+        _photos.update(next=time.time() + (PHOTOS_S if ok else 4 * PHOTOS_S), online=ok)  # an older version there doesn't know this question
+        await save_setting("business_os_next", {"next": _photos["next"], "online": ok})
+
+
+async def take_photos(photos: Dict[str, Any]) -> None:
+    """The photo of each SKU. The app on the PC and the online app both tell it, so what only one of them knows stays."""
+    await load_photos()
+    new = {**_photos["map"], **{str(k): str(v) for k, v in photos.items() if PHOTO_NAME.fullmatch(str(v))}}
+    if new != _photos["map"]:
+        await save_setting("product_photos", new)
+        set_photos(new)
+        await db().execute("DELETE FROM product_photo_files WHERE name <> ALL($1::text[])", list(_photos["files"]))
+
+
+async def take_codes(codes: List[Tuple[Any, Any]]) -> None:
+    """Barcode numbers of labels that were uploaded before these were kept."""
+    known = {str(o).upper().replace("-", "_"): str(c).upper()[:40] for o, c in codes if o and c}
+    if known:
+        await db().execute(
+            "UPDATE label_record l SET code = f.c FROM unnest($1::text[], $2::text[]) AS f(k, c) WHERE l.order_key = f.k AND l.code = '' "
+            "AND NOT EXISTS (SELECT 1 FROM label_record x WHERE x.order_key = f.k AND x.code <> '')", list(known), list(known.values()))
+
+
+def picture_kind(data: bytes) -> str:
+    if data[:2] == b"\xff\xd8":
+        return "image/jpeg"
+    if data[:4] == b"\x89PNG":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/gif" if data[:3] == b"GIF" else ""
+
+
+def small_photo(data: bytes) -> bytes:
+    """At most 480 pixels wide and high: enough for the list and its large view. A kind of picture that can't be read here stays as it is."""
+    try:
+        pix = fitz.Pixmap(data)
+        if pix.colorspace and pix.colorspace.n != 3:
+            pix = fitz.Pixmap(fitz.csRGB, pix)
+        side = max(pix.width, pix.height)
+        if side > 480:
+            pix = fitz.Pixmap(pix, max(1, pix.width * 480 // side), max(1, pix.height * 480 // side), None)
+        out = pix.tobytes("png") if pix.alpha else pix.tobytes("jpg", jpg_quality=82)
+        return out if len(out) < len(data) else data
+    except Exception:  # noqa: BLE001
+        return data
+
+
+class ShareIn(BaseModel):
+    photos: Dict[str, str] = Field(default_factory=dict, max_length=30000)
+    skus: List[Tuple[str, str, str]] = Field(default_factory=list, max_length=20000)
+    codes: List[Tuple[str, str]] = Field(default_factory=list, max_length=20000)
+
+
+@api.post("/business-os/share")
+async def share_from_business_os(body: ShareIn):
+    """The Business OS on the owner's PC sends its SKUs and photo names here, without the online app in between.
+    The answer says which pictures and which orders' barcode numbers are still missing."""
+    if body.photos:
+        await take_photos(body.photos)
+    await take_new_skus(body.skus)
+    await take_codes(body.codes)
+    await load_photos()
+    have = {r["name"] for r in await db().fetch("SELECT name FROM product_photo_files")}
+    return {"photos": sorted(_photos["files"] - have),
+            "orders": [r["order_id"] for r in await db().fetch("SELECT order_id FROM label_record WHERE code = '' AND order_id <> '' ORDER BY last_seen DESC LIMIT 20000")]}
+
+
+class SharedPhotosIn(BaseModel):
+    files: Dict[str, str] = Field(..., max_length=60)  # name -> the picture in base64
+
+
+@api.post("/business-os/photos")
+async def photos_from_business_os(body: SharedPhotosIn):
+    await load_photos()
+    saved = 0
+    for name, text in body.files.items():
+        if name not in _photos["files"] or len(text) > 12_000_000:
+            continue
+        try:
+            data = base64.b64decode(text, validate=True)
+        except ValueError:
+            continue
+        data = await asyncio.to_thread(small_photo, data)
+        if picture_kind(data) and len(data) <= 1_500_000:
+            await db().execute("INSERT INTO product_photo_files (name, data) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET data = EXCLUDED.data", name, data)
+            _photo_bytes.pop(name, None)
+            saved += 1
+    return {"saved": saved}
 
 
 _photo_tasks: set = set()  # kept here, or Python may drop a running one
@@ -3408,22 +3502,23 @@ async def take_new_skus(found: List[Any]) -> None:
 @api.post("/business-os/look")
 async def look_at_business_os():
     """The Business OS calls this after it has read new data, so that its new SKUs and photos come over at once."""
-    _photos["at"] = None
-    in_background(fresh_photos())
+    in_background(fresh_photos(now=True))
     return {"ok": True}
 
 
 @api.get("/catalogue/photo/{name}")
 async def product_photo(name: str):
-    """One product photo, passed on from the Business OS. Its name changes with the picture, so browsers may keep it."""
+    """One product photo of the Business OS: the copy kept here, else asked for once. Its name changes with the picture, so browsers may keep it."""
     await fresh_photos()
     if name not in _photos["files"]:
         raise HTTPException(404, "No such photo.")
     data = _photo_bytes.get(name)
     if data is None:
-        link = await business_os()
+        data = await db().fetchval("SELECT data FROM product_photo_files WHERE name = $1", name)
+    if data is None:
+        link = await business_os() if _photos["online"] else None
         if not link:
-            raise HTTPException(404, "The Business OS is not connected.")
+            raise HTTPException(404, "This photo hasn't come from the Business OS yet.")
         try:
             async with _photo_turns, httpx.AsyncClient(timeout=20) as client:
                 r = await client.get(f"{link['url']}/photo/{name}", headers={"Authorization": f"Bearer {link['key']}"})
@@ -3431,11 +3526,12 @@ async def product_photo(name: str):
             raise HTTPException(503, "The Business OS doesn't answer.") from None
         if r.status_code != 200 or len(r.content) > 5_000_000:
             raise HTTPException(404, "No such photo.")
-        data = _photo_bytes[name] = r.content
-        while len(_photo_bytes) > 1 and sum(map(len, _photo_bytes.values())) > PHOTO_ROOM:
-            _photo_bytes.popitem(last=False)
-    kind = {"png": "image/png", "webp": "image/webp", "gif": "image/gif"}.get(name.rsplit(".", 1)[-1], "image/jpeg")
-    return Response(content=data, media_type=kind, headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
+        data = await asyncio.to_thread(small_photo, r.content)
+        await db().execute("INSERT INTO product_photo_files (name, data) VALUES ($1, $2) ON CONFLICT DO NOTHING", name, data)
+    _photo_bytes[name] = data
+    while len(_photo_bytes) > 1 and sum(map(len, _photo_bytes.values())) > PHOTO_ROOM:
+        _photo_bytes.popitem(last=False)
+    return Response(content=data, media_type=picture_kind(data) or "application/octet-stream", headers={"Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
 
 
 async def label_counts() -> Dict[Tuple[str, str], int]:
@@ -11265,9 +11361,8 @@ async def new_skus_list(q: str = "", marketplace: str = ""):
 
 @api.get("/catalogue/new-skus/count")
 async def new_skus_count():
-    """The number beside Products & SKUs in the menu. The Business OS says when it has something new; without that it is asked twice a day."""
-    if _photos["at"] is None or time.monotonic() - _photos["at"] > 12 * 3600:
-        in_background(fresh_photos())
+    """The number beside Products & SKUs in the menu. """
+    in_background(fresh_photos())
     return {"count": await db().fetchval(f"SELECT count(*) {NEW_SKUS}")}
 
 
