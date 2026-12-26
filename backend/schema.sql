@@ -432,3 +432,38 @@ CREATE TABLE IF NOT EXISTS label_outbox (
 );
 CREATE INDEX IF NOT EXISTS label_outbox_due_idx ON label_outbox (next_at) WHERE done_at IS NULL;
 ALTER TABLE label_outbox ENABLE ROW LEVEL SECURITY;
+
+-- Label Record (owner, 26 Dec 2026): every label uploaded in Label Studio, with its barcode number and all it says.
+-- One row for each order and barcode number. code '' = not known (labels from before this was kept).
+CREATE TABLE IF NOT EXISTS label_record (
+    order_key  text NOT NULL,                 -- the order ID, or 'code:' / 'page:' for a label that shows none
+    code       text NOT NULL DEFAULT '',      -- the number in the courier's barcode
+    order_id   text NOT NULL DEFAULT '',
+    channel    text NOT NULL DEFAULT '',
+    shop       text NOT NULL DEFAULT '',
+    pay        text NOT NULL DEFAULT '',
+    sku        text NOT NULL DEFAULT '',
+    asin       text NOT NULL DEFAULT '',
+    title      text NOT NULL DEFAULT '',
+    qty        integer NOT NULL DEFAULT 1,
+    buyer      text NOT NULL DEFAULT '',
+    address    text NOT NULL DEFAULT '',
+    city       text NOT NULL DEFAULT '',
+    state      text NOT NULL DEFAULT '',
+    pincode    text NOT NULL DEFAULT '',
+    custom     text NOT NULL DEFAULT '',
+    order_day  date,
+    file       text NOT NULL DEFAULT '',
+    first_seen timestamptz NOT NULL DEFAULT now(),
+    last_seen  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (order_key, code)
+);
+CREATE INDEX IF NOT EXISTS label_record_seen_idx ON label_record (first_seen DESC);
+CREATE INDEX IF NOT EXISTS label_record_code_idx ON label_record (code);
+CREATE INDEX IF NOT EXISTS label_record_sku_idx ON label_record (lower(sku), channel);
+ALTER TABLE label_record ENABLE ROW LEVEL SECURITY;
+-- labels from before come in with what was kept of them
+INSERT INTO label_record (order_key, order_id, channel, shop, pay, sku, title, qty, buyer, address, city, state, pincode, first_seen, last_seen)
+SELECT order_key, order_id, CASE WHEN marketplace <> '' THEN marketplace WHEN upper(order_id) LIKE 'OD%' THEN 'flipkart' ELSE 'meesho' END,
+       shop, payment, sku, product, qty, buyer_name, address, city, state, pincode, first_seen, last_seen
+FROM label_customers l WHERE order_key <> '' AND NOT EXISTS (SELECT 1 FROM label_record r WHERE r.order_key = l.order_key);
