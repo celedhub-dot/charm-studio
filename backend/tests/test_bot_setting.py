@@ -85,8 +85,8 @@ try:
 
         print("The Bot setting page reads and saves the BOT Rule")
         got = c.get("/api/settings/bot-rule", headers=H).json()
-        check([x["title"] for x in got["rule"]["categories"]][:3] == ["Wallet", "Passport cover", "Pen"] and len(got["rule"]["categories"]) == 15,
-              "the sheet's 15 categories, in its order")
+        check([x["title"] for x in got["rule"]["categories"]][:3] == ["Wallet", "Passport cover", "Pen"] and len(got["rule"]["categories"]) == 16,
+              "the sheet's 16 categories, in its order")
         check(len(got["rule"]["rule_text"]) == 7 and "Delivery time" in [m["title"] for m in got["rule"]["menu"]],
               "the rule text and the start menu are there")
         check(set(got["extras"]) == {"paid", "none", "sides", "caption"} and "numbers" in got["form"], "extras choices and the form's state")

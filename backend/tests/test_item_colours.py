@@ -109,7 +109,7 @@ try:
         H = {"Authorization": f"Bearer {tok}"}
         d = c.get("/api/catalogue/item-colours", headers=H).json()
         by = {i["name"]: i for i in d["items"]}
-        check(set(n for n, _ in cat.PRODUCT_NAMES) <= set(by) and len(d["categories"]) == 15, "every item and all 15 main categories are listed")
+        check(set(n for n, _ in cat.PRODUCT_NAMES) <= set(by) and len(d["categories"]) == 16, "every item and all 16 main categories are listed")
         check(by["Imported Wallet"]["also"] == ["Premium Wallet", "Grain Wallet"] and by["Bottle"]["category"] == "" and by["ST Pen"]["state"] == "none",
               "other names go with their item", by["Imported Wallet"])
         put = lambda **b: c.put("/api/catalogue/item-colours", headers=H, json=b)  # noqa: E731

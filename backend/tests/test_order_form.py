@@ -110,8 +110,8 @@ check(not any(data_refs_ok(sc) for sc in flow["screens"]), "every ${data...} a s
 check(set(targets) <= set(screens), "every 'next' screen exists", set(targets) - set(screens))
 check(set(screens) - set(targets) == {"ORDER"}, "every screen can be reached from the Order ID screen")
 pick = [c for c in screens["ITEM_ONE_OF_ONE"]["layout"]["children"] if c["type"] == "Dropdown"][0]["data-source"]
-check([i["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 15,
-      "the item dropdown follows the sheet's 15 categories (Heart Box added)")
+check([i["title"] for i in pick][:3] == ["Wallet", "Passport cover", "Pen"] and len(pick) == 16,
+      "the item dropdown follows the sheet's 16 categories (Card holder added 26 Dec 2026)")
 mode = screens["MODE"]["layout"]["children"]
 check(mode[1]["name"] == "qty" and [x["id"] for x in mode[1]["data-source"]] == [str(n) for n in range(1, 51)], "quantity 1 to 50 right under the choice")
 check([i["title"] for i in mode[0]["data-source"]]
@@ -210,8 +210,9 @@ check(by["Wallet"]["show_colour"] and [x["id"] for x in by["Wallet"]["colour_opt
       ["Black", "Blue", "Brown", "Tan", "Green", "Red", "Grey", "White", F.NOT_REQUIRED], "Wallet: its items' colours and Not required", by["Wallet"])
 check(len(by["Passport cover"]["colour_options"]) == 18, "Passport cover: the 14 imported colours too", by["Passport cover"]["colour_options"])
 check(not by["Pen"]["show_colour"] and not by["Metal keychain"]["show_colour"] and not by["Heart Box"]["show_colour"], "no Colour box where the sheet says No")
+check(by["Card holder"]["show_name"] and not by["Card holder"]["show_charm"] and not by["Card holder"]["show_xname"] and by["Card holder"]["show_colour"], "Card holder: one name and a colour, no charm")
 check({c["title"] for c in RULE["categories"] if c["colour"]} == {"Wallet", "Passport cover", "Diary", "Ladies wallet", "Leather keychain",
-      "Sunglasses cover", "Luggage tag"}, "the 7 categories with a colour option")
+      "Sunglasses cover", "Luggage tag", "Card holder"}, "the 8 categories with a colour option")
 colour_box = [c for c in flow["screens"][2]["layout"]["children"] if c.get("name", "").endswith("_colour")]
 check(colour_box and colour_box[0]["type"] == "Dropdown" and colour_box[0]["data-source"] == "${data.colour_options}" and not colour_box[0]["required"],
       "an optional Colour dropdown on each item screen", colour_box)
