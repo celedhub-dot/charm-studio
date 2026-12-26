@@ -6,7 +6,7 @@ import BrandMark, { useBrandLogo } from "./BrandMark";
 import { cn } from "../lib/utils";
 import { PageSkeleton } from "./ui/primitives";
 import { useSession } from "../lib/session";
-import { getUnread } from "../lib/api";
+import { getNewSkuCount, getUnread } from "../lib/api";
 
 export const NAV = [
   { to: "/", label: "Dashboard", icon: SquaresFour, id: "dashboard" },
@@ -18,7 +18,7 @@ export const NAV = [
   { to: "/orders", label: "Orders", icon: Package, id: "orders" },
   { to: "/extract", label: "WhatsApp Extract", icon: ChatsCircle, id: "extract" },
   { to: "/labels", label: "Label Studio", icon: Tag, id: "labels" },
-  { to: "/products", label: "Products & SKUs", icon: Barcode, id: "products" },
+  { to: "/products", label: "Products & SKUs", icon: Barcode, id: "products", badge: "new_skus" },
   { to: "/bot", label: "WhatsApp Bot", icon: Robot, id: "bot" },
 ];
 // Pages with wide tables use the whole screen width (no horizontal scrolling)
@@ -104,9 +104,29 @@ function useUnreadCounts(enabled) {
   return counts;
 }
 
+// SKUs that still need their details; "skus-changed" is sent by the pages that save one
+function useNewSkuCount(enabled) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    const load = () => getNewSkuCount().then((n) => alive && setCount(n)).catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    window.addEventListener("skus-changed", load);
+    return () => {
+      alive = false;
+      clearInterval(t);
+      window.removeEventListener("skus-changed", load);
+    };
+  }, [enabled]);
+  return count;
+}
+
 function NavItems({ onNavigate }) {
   const { me } = useSession();
-  const counts = useUnreadCounts(allowed(me, "/chats"));
+  const newSkus = useNewSkuCount(allowed(me, "/products"));
+  const counts = { ...useUnreadCounts(allowed(me, "/chats")), new_skus: newSkus };
   return (
     <nav className="flex flex-col gap-1">
       {NAV.filter(item => allowed(me, item.to)).map(({ badge, ...item }) => (

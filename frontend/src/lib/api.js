@@ -339,5 +339,6 @@ export const addItem = (item) => api.post("/catalogue/items", item).then((r) => 
 export const getListings = (q = "", limit = 50, offset = 0, filters = {}) =>
   api.get("/catalogue/listings", { params: { q, limit, offset, ...filters } }).then((r) => r.data);
 export const getNewSkus = (q = "", marketplace = "") => api.get("/catalogue/new-skus", { params: { q, marketplace } }).then((r) => r.data);
+export const getNewSkuCount = () => api.get("/catalogue/new-skus/count").then((r) => r.data.count);
 export const dismissNewSku = (marketplace, sku) => api.post("/catalogue/new-skus/dismiss", { marketplace, sku }).then((r) => r.data);
 export const saveListing = (data) => api.put("/catalogue/listing", data).then((r) => r.data);

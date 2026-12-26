@@ -171,7 +171,7 @@ def amazon_pdf(*labels):
 
 
 class Fake(BaseHTTPRequestHandler):
-    got, answer, photos = [], 200, {}
+    got, answer, photos, skus = [], 200, {}, []
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
@@ -184,9 +184,12 @@ class Fake(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
+    asked = []
+
     def do_GET(self):
+        Fake.asked.append(self.path)
         ok = self.headers["authorization"] == "Bearer label_test"
-        out = json.dumps({"photos": Fake.photos, "codes": [["meesho", OLD, "VL9000000000077"]]}).encode() if self.path == "/api/labelshare" else PNG
+        out = json.dumps({"photos": Fake.photos, "skus": Fake.skus, "codes": [["meesho", OLD, "VL9000000000077"]]}).encode() if self.path == "/api/labelshare" else PNG
         self.send_response(200 if ok else 401)
         self.send_header("content-length", str(len(out)))
         self.end_headers()
@@ -275,6 +278,31 @@ with TestClient(server.app) as client:
     check(client.get(f"/api/catalogue/photo/{PIC}", headers=head).content == PNG and client.get(f"/api/catalogue/photo/{'b' * 24}.png", headers=head).status_code == 404, "only photos of the list")
     check(client.get(f"/api/catalogue/photo/{PIC}").status_code == 401 and client.get("/api/label-record").status_code == 401, "only after login")
     until(lambda: not [r for r in rows() if r["done_at"] is None], "all uploads to be sent")
+
+    print("New SKUs from the Business OS")
+    fresh = lambda **k: {r["sku"]: r for r in client.get("/api/catalogue/new-skus", headers=head, params=k).json()}  # noqa: E731
+    number = lambda: client.get("/api/catalogue/new-skus/count", headers=head).json()["count"]  # noqa: E731
+    before, products = number(), sorted(tuple(r) for r in asyncio.run(on_db(f'SELECT shop, marketplace, product_id, sku, title, products_fixed FROM "{SCHEMA}".catalogue_products')))
+    Fake.photos = {"test-wallet": PIC, "new-one": PIC}
+    Fake.skus = [["flipkart", "New-One", "A new wallet"], ["flipkart", "TEST-WALLET ", "Wallet"], ["meesho", "no-photo", "Pen"], ["", "Sheet Only", ""], ["", "No-Photo", ""], ["amazon", "AZ", ""]]
+    look = lambda: client.post("/api/business-os/look", headers=head)  # noqa: E731
+    check(client.post("/api/business-os/look").status_code == 401 and client.get("/api/catalogue/new-skus/count").status_code == 401, "only after login")
+    look()
+    until(lambda: number() == before + 2, "the new SKUs")
+    got = fresh()
+    check("New-One" in got and "Sheet Only" in got and not {"TEST-WALLET", "no-photo", "No-Photo", "AZ"} & set(got), "only SKUs that Products doesn't have, whatever their capitals and spaces", list(got))
+    check([got["New-One"][k] for k in ("title", "photo", "source", "seen")] == ["A new wallet", PIC, "bos", 0], "with title and photo", got["New-One"])
+    name = client.get("/api/catalogue/product-names", headers=head).json()["names"][0]["name"]
+    save = lambda sku: client.put("/api/catalogue/listing", headers=head, json={"shop": "CELED HUB", "marketplace": "flipkart", "sku": sku, "products": [{"name": name}]})  # noqa: E731
+    check(save("new-one").status_code == 200 and number() == before + 1, "the number goes down when the details are filled in")
+    check(client.post("/api/catalogue/new-skus/dismiss", headers=head, json={"marketplace": "", "sku": "Sheet Only"}).status_code == 200 and number() == before, "or when it is taken off the list")
+    n = len(Fake.asked)
+    look()
+    until(lambda: len(Fake.asked) > n, "the next look")
+    time.sleep(0.5)
+    check(number() == before, "the next sync brings neither back")
+    after = sorted(tuple(r) for r in asyncio.run(on_db(f'SELECT shop, marketplace, product_id, sku, title, products_fixed FROM "{SCHEMA}".catalogue_products')))
+    check([r for r in after if r[3] != "new-one"] == products, "nothing saved in Products was changed")
 
     print("Printing")
     Fake.got.clear()

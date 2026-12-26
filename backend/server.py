@@ -3372,6 +3372,7 @@ async def fresh_photos() -> None:
             if photos and photos != _photos["map"]:
                 await save_setting("product_photos", photos)
                 set_photos(photos)
+            await take_new_skus(got.get("skus") or [])
             codes = [(str(o).upper().replace("-", "_"), str(c)) for _, o, c in got.get("codes") or [] if o and c]
             if codes:
                 await db().execute(
@@ -3379,6 +3380,37 @@ async def fresh_photos() -> None:
                     "AND NOT EXISTS (SELECT 1 FROM label_record x WHERE x.order_key = f.k AND x.code <> '')", *(list(x) for x in zip(*dict(codes).items())))
         except Exception as exc:  # noqa: BLE001
             log.warning("Product photos not read from the Business OS: %s", str(exc)[:200] or type(exc).__name__)
+
+
+_photo_tasks: set = set()  # kept here, or Python may drop a running one
+
+
+def in_background(work: Any) -> None:
+    task = asyncio.create_task(work)
+    _photo_tasks.add(task)
+    task.add_done_callback(_photo_tasks.discard)
+
+
+async def take_new_skus(found: List[Any]) -> None:
+    """Owner (26 Dec 2026): SKUs that came into the Business OS and aren't in Products yet wait there for their details.
+    Nothing saved here is changed, and one written with other capitals or spaces is the same SKU."""
+    rows = {(m, sku_key(s)): (m, " ".join(s.split())[:120], str(t or "")[:300]) for m, s, t in found
+            if isinstance(s, str) and sku_key(s) and m in ("meesho", "flipkart", "")}
+    if rows:
+        await db().execute(
+            "INSERT INTO label_new_skus (marketplace, sku, title, seen, source) SELECT f.m, f.s, f.t, 0, 'bos' "
+            "FROM unnest($1::text[], $2::text[], $3::text[]) AS f(m, s, t) "
+            f"WHERE NOT EXISTS (SELECT 1 FROM catalogue_products c WHERE {SKU_KEY.format('c.sku')} = {SKU_KEY.format('f.s')} AND f.m IN ('', c.marketplace)) "
+            f"AND NOT EXISTS (SELECT 1 FROM label_new_skus n WHERE {SKU_KEY.format('n.sku')} = {SKU_KEY.format('f.s')} AND f.m IN ('', n.marketplace)) "
+            "ON CONFLICT DO NOTHING", *(list(x) for x in zip(*rows.values())))
+
+
+@api.post("/business-os/look")
+async def look_at_business_os():
+    """The Business OS calls this after it has read new data, so that its new SKUs and photos come over at once."""
+    _photos["at"] = None
+    in_background(fresh_photos())
+    return {"ok": True}
 
 
 @api.get("/catalogue/photo/{name}")
@@ -11191,6 +11223,19 @@ async def add_main_category(body: MainCategoryIn):
     return item_colour_list()
 
 
+SKU_KEY = r"lower(regexp_replace({}, '\s+', '', 'g'))"  # capitals and spaces don't make another SKU
+
+
+def sku_key(sku: str) -> str:
+    return "".join(sku.split()).lower()
+
+
+# SKUs that still need their details. From a label: until its products are set; from the Business OS: until it is in Products.
+NEW_SKUS = ("FROM label_new_skus n WHERE NOT n.dismissed AND NOT EXISTS (SELECT 1 FROM catalogue_products c "
+            f"WHERE {SKU_KEY.format('c.sku')} = {SKU_KEY.format('n.sku')} AND n.marketplace IN ('', c.marketplace) "
+            "AND (n.source = 'bos' OR c.products_fixed <> ''))")
+
+
 async def note_new_skus(found: Dict[Tuple[str, str], str]) -> None:
     """Rule: an SKU printed on a label that the product list doesn't have (or whose products can't be read) is listed
     under Products > New from labels for staff to fill in."""
@@ -11198,7 +11243,7 @@ async def note_new_skus(found: Dict[Tuple[str, str], str]) -> None:
         for (market, sku), desc in found.items():
             await db().execute(
                 "INSERT INTO label_new_skus (marketplace, sku, title) VALUES ($1, $2, $3) ON CONFLICT (marketplace, sku) "
-                "DO UPDATE SET seen = label_new_skus.seen + 1, last_seen = now(), "
+                "DO UPDATE SET seen = label_new_skus.seen + 1, last_seen = now(), source = 'label', dismissed = false, "
                 "title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE label_new_skus.title END",
                 market, sku, desc[:300])
     except Exception:  # noqa: BLE001
@@ -11210,11 +11255,20 @@ async def new_skus_list(q: str = "", marketplace: str = ""):
     """SKUs seen on labels that still need their products set (a saved SKU drops off the list); the Products page's
     search and marketplace filter narrow it the same way as All SKUs."""
     rows = [dict(r) for r in await db().fetch(
-        "SELECT n.marketplace, n.sku, n.title, n.seen, n.first_seen, n.last_seen FROM label_new_skus n "
-        "WHERE NOT EXISTS (SELECT 1 FROM catalogue_products c WHERE lower(c.sku) = lower(n.sku) AND c.marketplace = n.marketplace "
-        "AND c.products_fixed <> '') AND ($1 = '' OR n.marketplace = $1) ORDER BY n.last_seen DESC LIMIT 300", marketplace)]
+        f"SELECT n.marketplace, n.sku, n.title, n.seen, n.source, n.first_seen, n.last_seen {NEW_SKUS} "
+        "AND ($1 = '' OR n.marketplace IN ('', $1)) ORDER BY n.last_seen DESC, n.sku LIMIT 300", marketplace)]
+    for r in rows:
+        r["photo"] = photo_of(r["sku"])
     q = " ".join((q or "").split())[:120]
     return product_search.search(rows, q, (await catalogue_rows())[1] | product_search.vocabulary(rows))[0] if q else rows
+
+
+@api.get("/catalogue/new-skus/count")
+async def new_skus_count():
+    """The number beside Products & SKUs in the menu. The Business OS says when it has something new; without that it is asked twice a day."""
+    if _photos["at"] is None or time.monotonic() - _photos["at"] > 12 * 3600:
+        in_background(fresh_photos())
+    return {"count": await db().fetchval(f"SELECT count(*) {NEW_SKUS}")}
 
 
 class NewSkuKey(BaseModel):
@@ -11224,7 +11278,7 @@ class NewSkuKey(BaseModel):
 
 @api.post("/catalogue/new-skus/dismiss")
 async def dismiss_new_sku(body: NewSkuKey):
-    await db().execute("DELETE FROM label_new_skus WHERE marketplace=$1 AND sku=$2", body.marketplace, body.sku)
+    await db().execute("UPDATE label_new_skus SET dismissed = true WHERE marketplace=$1 AND sku=$2", body.marketplace, body.sku)
     return {"ok": True}
 
 
@@ -11558,7 +11612,7 @@ async def save_listing(body: ListingIn):
         "items_fixed=EXCLUDED.items_fixed, products_fixed=EXCLUDED.products_fixed, sku=EXCLUDED.sku, "
         "title=CASE WHEN $9 THEN EXCLUDED.title ELSE catalogue_products.title END, updated_at=now()",
         shop, body.marketplace, pid, sku, title, ",".join(cat.items_in(title)), items, fixed, bool(body.title.strip()))
-    await db().execute("DELETE FROM label_new_skus WHERE marketplace=$1 AND lower(sku)=lower($2)", body.marketplace, sku)
+    await db().execute(f"DELETE FROM label_new_skus WHERE marketplace IN ('', $1) AND {SKU_KEY.format('sku')} = $2", body.marketplace, sku_key(sku))
     await load_catalogue()
     return {"shop": shop, "marketplace": body.marketplace, "product_id": pid, "sku": sku, "products_fixed": fixed, "items_fixed": items}
 
