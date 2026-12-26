@@ -385,6 +385,7 @@ function SavedInBusinessOs({ id }) {
     return () => { on = false; clearTimeout(timer); };
   }, [id]);
   const text = !state || (!state.done && !state.waiting) ? "Saving in the Business OS…"
+    : state.refused ? "Not saved in the Business OS yet: it no longer accepts this connection. Open Labels in the Business OS and connect Label Studio again. These labels are kept and then sent by themselves."
     : !state.done ? "The Business OS doesn't answer. These labels are kept and sent by themselves later."
       : `Business OS: ${state.saved} saved${state.twice ? `, ${state.twice} already saved before` : ""}`;
   return <p className="text-sm text-muted" role="status" data-testid="saved-in-business-os">{text}</p>;
@@ -684,7 +685,11 @@ export default function LabelStudio() {
             {Object.values(overrides).filter((o) => o === REMOVED).length > 0 && <Badge variant="neutral">{Object.values(overrides).filter((o) => o === REMOVED).length} without box</Badge>}
           </div>
 
-          {analysis.saved_id && <SavedInBusinessOs key={analysis.saved_id} id={analysis.saved_id} />}
+          {analysis.saved_id ? <SavedInBusinessOs key={analysis.saved_id} id={analysis.saved_id} /> : analysis.pages.length > 0 && (
+            <p className="text-sm font-semibold text-danger" role="alert" data-testid="not-saved-in-business-os">
+              These labels are not saved in the Business OS, so the scanning app can't show their products. Open Labels in the Business OS, connect Label Studio, then upload this PDF again.
+            </p>
+          )}
 
           <div className="relative mb-4 max-w-md">
             <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />

@@ -3283,7 +3283,7 @@ async def label_saved_state(box: str):
     r = await db().fetchrow("SELECT done_at, result, error FROM label_outbox WHERE id = $1", box)
     if not r:
         raise HTTPException(404, "This upload isn't known any more.")
-    return {"done": r["done_at"] is not None, "waiting": bool(r["error"]), **(r["result"] or {})}
+    return {"done": r["done_at"] is not None, "waiting": bool(r["error"]), "refused": "no longer accepts" in (r["error"] or ""), **(r["result"] or {})}
 
 
 async def breathe() -> None:

@@ -240,7 +240,7 @@ with TestClient(server.app) as client:
     check(n["order_id"] == "" and n["code"] == "" and len(n["mark"]) == 64 and m["mark"] == "", "an unreadable label is told apart by its page")
     one = pymupdf.open(stream=base64.b64decode(f["pdf"]), filetype="pdf")
     check(one.page_count == 1 and F1 in one[0].get_text() and M1 not in one[0].get_text(), "each label brings only its own page")
-    check(box(i) == {"done": True, "waiting": False, "saved": 2, "twice": 1}, "Label Studio shows what was saved and what was there", box(i))
+    check(box(i) == {"done": True, "waiting": False, "refused": False, "saved": 2, "twice": 1}, "Label Studio shows what was saved and what was there", box(i))
     check(all(r["pdf"] is None and r["rows"] == "[]" for r in rows()), "nothing of the customers stays in the outbox")
 
     print("Printing")
@@ -275,6 +275,13 @@ with TestClient(server.app) as client:
     client.portal.call(server._label_sync_wake.set)
     until(lambda: box(i)["done"], "the next try")
     check(len(Fake.got) == 1 and Fake.got[0]["batch"] == i, "and sent later, under the same number")
+
+    print("The Business OS no longer accepts the key")
+    Fake.answer = 401
+    i = up("analyze").json()["saved_id"]
+    until(lambda: box(i)["refused"], "the refused try")
+    check(not box(i)["done"], "Label Studio can say that these labels are not saved yet")
+    Fake.answer = 200
 
     print("Disconnecting")
     check(link(url="", key="").status_code == 200 and up("analyze").json()["saved_id"] == "", "nothing more is kept or sent")
