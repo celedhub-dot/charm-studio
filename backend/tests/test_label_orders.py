@@ -153,6 +153,8 @@ with TestClient(server.app) as client:
     check(up("annotate").status_code == 200, "labels made")
     c = get("/label-orders/counts").json()
     check((c["today"]["real"], c["today"]["fake"], c["today"]["cod"]) == (1, 1, 1), "counted at once: 1 real, 1 fake COD", c["today"])
+    week = {m: c["days_shops"][m] for m in ("flipkart", "meesho") if c["days"][-1][m]["total"]}
+    check(week and all(v == ["celed"] for v in week.values()), "the graphs say whose orders they show", str(c["days_shops"]))
     got = get("/label-orders", day="today", kind="fake", pay="cod").json()
     check(got["total"] == 1 and got["orders"][0]["order_id"] == B and got["orders"][0]["buyer"] == "Test Two" and got["orders"][0]["shop"] == "celed"
           and "seller panel" in got["orders"][0]["action"], "the COD list has the customer, Order ID and what to do", json.dumps(got)[:400])

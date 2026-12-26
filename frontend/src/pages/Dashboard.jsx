@@ -19,7 +19,7 @@ import { Button } from "../components/ui/button";
 import { cn, timeAgo } from "../lib/utils";
 import ProductListingDialog from "../components/ProductListingDialog";
 import LabelOrderCard from "../components/LabelOrderCard";
-import LabelOrders from "../components/LabelOrders";
+import LabelOrders, { BigTitle } from "../components/LabelOrders";
 
 const ACTIONS = [
   { to: "/orders", label: "Add an order", text: "Record a customisation by hand", icon: PencilSimple, id: "orders" },
@@ -51,7 +51,7 @@ function ChatOrders({ title, bySource, added, open, testId }) {
   return (
     <Card data-testid={testId}>
       <CardHeader className="flex-row items-baseline justify-between">
-        <CardTitle>{title}</CardTitle>
+        <BigTitle today={!!added}>{title}</BigTitle>
         {open && sum(all) ? <Link to={added ? `/orders?added=${added}` : "/orders"} className="rounded-md px-1.5 underline decoration-dotted decoration-1 underline-offset-4 hover:bg-sand">{total}</Link> : total}
       </CardHeader>
       <CardContent className="grid grid-cols-2 gap-3">

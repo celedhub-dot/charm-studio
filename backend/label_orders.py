@@ -129,8 +129,11 @@ def summary(rows: List[Dict[str, Any]], today: date, days: int = 7) -> Dict[str,
         d = today - timedelta(days=n)
         own = [r for r in rows if r["day"] == d]
         trend.append({"date": d.isoformat(), **{m: _count(r for r in own if r["market"] == m) for m in MARKETS}})
+    week = {m: {r["shop"] for r in rows if r["market"] == m and r["day"] and timedelta(0) <= today - r["day"] < timedelta(days=days)}
+            for m in MARKETS}  # whose orders the graphs show
     first = min((r["day"] for r in rows if r["day"]), default=None)
     return {"total": _tree(rows), "today": _tree([r for r in rows if r["day"] == today]), "days": trend,
+            "days_shops": {m: [k or "unknown" for k in SHOPS if k in week[m]] for m in MARKETS},
             "since": first.isoformat() if first else ""}
 
 
