@@ -177,7 +177,7 @@ check(txt([{"product_name": "Man: Ustak | Woman: Roshu"}], PAIR) == [("leather",
 check(txt([{"product_name": "Mr. Joydeb | Mrs. Suparna", "quantity": "1"}], "Couple Passport Cover Combo") == [("leather", ["Mr. Joydeb"]), ("leather", ["Mrs. Suparna"])], "'Mr.' and 'Mrs.' belong to the name")
 check(txt([{"product_name": "Asha | Ravi", "quantity": "2"}], "Name Diary", 2) == [("diary", ["Asha"]), ("diary", ["Ravi"])], "two diaries with two names: each once")
 check(txt([{"product_name": "Asha", "quantity": "2"}], "Name Diary", 2) == [("diary", ["Asha"])] * 2 and txt([{"product_name": "Front: A | Back: B"}], "Metal Keychain") == [("metal#front", ["A"]), ("metal#back", ["B"])],
-      "one name for two; a keychain's front side and its back side go to their own lists")
+      "one name for two; a keychain's front and back are kept as a pair")
 print("Two-sided pieces: a pack of keychains, each with its own front and back")
 FB = " | ".join(f"Front: SP Living / 9000000000, Back: {f}" for f in ("Ground Floor", "1st Floor", "2nd Floor"))
 got = txt([{"product_name": FB}], "Catchy Customized Keychain Metal pack of 5")

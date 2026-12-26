@@ -108,8 +108,16 @@ try:
         E.txt_blocks_for_page([row(product_name="Asha | 9000000001")], MK, 1, "2") + \
         E.txt_blocks_for_page([row(product_name="Front: Ravi, Back: Home")], MK, 1, "3")
     t = E.build_txt(blocks)
-    check(t == "METAL KEYCHAIN (FRONT SIDE) (3)\r\nAsha\r\nRavi\r\nDev\r\n\r\nMETAL KEYCHAIN (BACK SIDE) (2)\r\n9000000001\r\nHome\r\n",
-          "fronts (two-sided ones first) then the same keychains' backs", repr(t))
+    check(t == "METAL KEYCHAIN (3)\r\nFront Name : Asha\r\nBack Name : 9000000001\r\n\r\nFront Name : Ravi\r\nBack Name : Home\r\n\r\nFront Name : Dev\r\n",
+          "each keychain's front name with its back name under it", repr(t))
+    t = E.build_txt(blocks + E.txt_blocks_for_page([row(product_name="Zoya")], WALLET, 1, "4"))
+    check(t.startswith("LEATHER STRIP NAMES (1)\r\nZoya\r\n\r\nMETAL KEYCHAIN (3)\r\nFront Name : Asha"), "other items stay plain names", repr(t))
+    t = E.build_txt(E.txt_blocks_for_page([row(product_name="Front: Asha, Back: Home")], MK, 2, "1"))
+    check(t == "METAL KEYCHAIN (2)\r\n" + "\r\n\r\n".join(["Front Name : Asha\r\nBack Name : Home"] * 2) + "\r\n", "quantity 2: the pair twice", repr(t))
+    page = E.list_html(E.entries_for_page(1, [row(product_name="Asha | 9000000001")], MK, 1, "") +
+                       E.entries_for_page(2, [row(product_name="Dev")], MK, 1, ""), "a.pdf").replace("&nbsp;", " ")
+    check("2 pieces" in page and "Front Name : Asha     Back Name : 9000000001   p.1" in page and "Front Name : Dev   p.2" in page and "SIDE" not in page,
+          "the list page in front of the labels says the same", page)
     box = server.product_stamp([row(product_name="Asha | 9000000001")], MK, 1, {"products_fixed": "Metal Keychain"})[1]
     check(any("Name - Asha  Back side - 9000000001" in x for x in box) and server.EXTRA_NOTE not in box, "the back side is free", box)
 

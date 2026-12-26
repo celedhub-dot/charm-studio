@@ -737,7 +737,7 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
         if sec.split(":")[0] in METAL_SECTIONS or front_back(name) or getattr(name, "back", ""):
             line, back = two_sides(o, name)
         lines = [line] + extra + (caption if item == "passport cover" or (sec == "leather" and not has_combo) else [])
-        if back:  # Rule (Master Prompt): front sides in one list, the same keychains' back sides in the next
+        if back:  # saved as a pair; grouped() prints them together, "Front Name : A" / "Back Name : B"
             out += [(sec + "#front", lines + ([""] if len(lines) > 1 else [])), (sec + "#back", [back])] * n
             continue
         out += [(sec, lines + ([""] if len(lines) > 1 else []))] * n
@@ -773,9 +773,19 @@ def section_heading(key: str, count: int) -> str:
     return f"{TXT_HEADINGS[key]} ({count})" + (f" - {SECTION_NOTE[key]}" if key in SECTION_NOTE else "")
 
 
+def front_and_back(front: Any, back: Any) -> Any:
+    """Rule (owner, 27 Dec 2026): a two-sided keychain's names stay together, the front name above the back name.
+    Lines for the .txt; one line with its page number for the list page."""
+    if isinstance(front, str):
+        return f"Front Name : {re.sub(r'   p[.][0-9]+$', '', front)}     Back Name : {back}" if back else f"Front Name : {front}"
+    names = [x for x in front if x]
+    lines = [f"Front Name : {names[0] if names else ''}"] + ([f"Back Name : {back[0]}"] if back else []) + names[1:]
+    return lines + [""]
+
+
 def grouped(blocks: List[Tuple[str, Any]]) -> List[Tuple[str, str, List[Any]]]:
-    """(heading, note, entries) in the laser's order. Product-named sections sit where their item's section is; a
-    keychain section with back sides becomes "... (FRONT SIDE)" (two-sided ones first) and "... (BACK SIDE)"."""
+    """(heading, note, entries) in the laser's order. Product-named sections sit where their item's section is. In a
+    keychain section with back sides every piece says "Front Name" and "Back Name" (two-sided ones first)."""
     by: Dict[str, List[Any]] = {}
     for sec, x in with_leather(blocks):
         by.setdefault(sec, []).append(x)
@@ -791,8 +801,8 @@ def grouped(blocks: List[Tuple[str, Any]]) -> List[Tuple[str, str, List[Any]]]:
         note = SECTION_NOTE.get(key, "")
         backs = by.get(key + "#back")
         if backs:
-            out.append((f"{head} (FRONT SIDE)", note, by.get(key + "#front", []) + by.get(key, [])))
-            out.append((f"{head} (BACK SIDE)", "", backs))
+            out.append((head, note, [front_and_back(f, b) for f, b in zip(by.get(key + "#front", []), backs)]
+                        + [front_and_back(x, None) for x in by.get(key, [])]))
         else:
             out.append((head, note, by.get(key, [])))
     return out
