@@ -391,6 +391,11 @@ CREATE TABLE IF NOT EXISTS label_customers (
     last_seen    timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE label_customers ENABLE ROW LEVEL SECURITY;
+-- Owner (26 Dec 2026), Dashboard > Orders by label: how the label is paid and whose it is, as printed on it, and whether it
+-- was printed with a name or charm
+ALTER TABLE label_customers ADD COLUMN IF NOT EXISTS payment text NOT NULL DEFAULT '';  -- 'cod', 'prepaid' or '' (not known)
+ALTER TABLE label_customers ADD COLUMN IF NOT EXISTS shop text NOT NULL DEFAULT '';     -- 'celed', 'meestuffs' or ''
+ALTER TABLE label_customers ADD COLUMN IF NOT EXISTS has_details boolean NOT NULL DEFAULT false;
 -- Returns and RTO from the marketplaces' returns reports (proof for the suspicious-customer rule)
 CREATE TABLE IF NOT EXISTS customer_returns (
     order_id   text PRIMARY KEY,

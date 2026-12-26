@@ -148,6 +148,9 @@ export const updateOrder = (id, data) => api.patch(`/orders/${id}`, data).then((
 export const deleteOrder = (id) => api.delete(`/orders/${id}`).then((r) => r.data);
 export const deleteAllOrders = () => api.delete("/orders").then((r) => r.data);
 export const bulkOrders = (orders) => api.post("/orders/bulk", { orders }).then((r) => r.data);
+// Dashboard > Orders by label: the numbers, and the orders behind one of them ({ day, shop, market, kind, pay, limit, offset })
+export const getLabelOrderCounts = () => api.get("/label-orders/counts").then((r) => r.data);
+export const getLabelOrders = (filter) => api.get("/label-orders", { params: filter }).then((r) => r.data);
 export const getStats = () => api.get("/stats").then((r) => r.data);
 
 // AI

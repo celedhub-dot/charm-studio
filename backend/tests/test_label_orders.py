@@ -1,0 +1,183 @@
+"""Dashboard > Orders by label: Real / Fake, COD / Prepaid, shop, last 7 days, the lists and what to do. Made-up names and numbers.
+
+    cd backend
+    .venv/Scripts/python.exe tests/test_label_orders.py
+"""
+import asyncio
+import io
+import json
+import os
+import secrets
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import asyncpg
+from dotenv import load_dotenv
+
+BACKEND = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(BACKEND))
+load_dotenv(BACKEND / ".env")
+SCHEMA = "charm_test_label_orders"
+os.environ.update({"DB_SCHEMA": SCHEMA, "AUTH_SECRET": secrets.token_urlsafe(48), "ADMIN_PASSWORD": "legacy-pass-123",
+                   "RESET_PASSWORD": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": "", "AI_PROVIDER": "anthropic", "OCR_URL": "",
+                   "OCR_KEY": "", "NAME_READ_START_SECONDS": "9999"})
+
+
+async def drop():
+    conn = await asyncpg.connect(os.environ["DATABASE_URL"], statement_cache_size=0)
+    try:
+        await conn.execute(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE')
+    finally:
+        await conn.close()
+
+
+asyncio.run(drop())
+
+import label_orders as L  # noqa: E402
+import pymupdf  # noqa: E402
+import server  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+passed = 0
+
+
+def check(cond, label, extra=""):
+    global passed
+    if not cond:
+        raise AssertionError(f"FAILED: {label} {extra}")
+    passed += 1
+    print(f"  ok  {label}")
+
+
+print("What a label says")
+check(L.payment_of("x\nOD100000000000000001 COD\ny") == "cod" and L.payment_of("OD100000000000000001 PREPAID") == "prepaid", "Flipkart")
+check(L.payment_of("Prepaid: Do not collect cash") == "prepaid" and L.payment_of("COD: Check the payable amount on the app") == "cod", "Meesho")
+check(L.payment_of("kanpur, 208001\nCheck the payable amount on the app\nValmo") == "cod", "Meesho label without the word COD")
+check(L.payment_of("12 Codman Street\nTotal") == "", "a label that doesn't say")
+check(L.shop_of("Sold By:CELED HUB, 1 Test Road") == "celed" and L.shop_of("If undelivered, return to:\nCELED HUB\nTest Road") == "celed", "CELED HUB")
+check(L.shop_of("Sold by : TEST PERSON\nMeestuffs, House 1") == "meestuffs" and L.shop_of("Sold By:ABHITA ENTERPRISES, Test") == "meestuffs", "Meestuffs")
+
+print("Real or fake")
+now = datetime(2026, 12, 26, 6, 0, tzinfo=timezone.utc)
+today = now.astimezone(L.IST).date()
+
+
+def lab(oid, days=0, needs=True, market="flipkart", pay="cod", batch="a", shop="celed", **kw):
+    return {"order_id": oid, "marketplace": market, "needs_custom": needs, "payment": pay, "batch": batch, "shop": shop,
+            "first_seen": now - timedelta(days=days), "buyer_name": "Test Buyer", "address": "1 Test Road", "product": "wallet", "qty": 1, **kw}
+
+
+def order(oid, name="", charm="", channel="CELED HUB Flipkart"):
+    return {"order_id": oid, "product_name": name, "charm": charm, "channel": channel, "customer_phone": "910000000001"}
+
+
+def real(label, *orders):
+    return L.build([label], orders)[0]["real"]
+
+
+OD = "OD100000000000000001"
+check(real(lab(OD), order(OD, name="Asha")) and real(lab(OD), order(OD, charm="11")), "a name, or only a charm: real")
+check(not real(lab(OD)) and not real(lab(OD), order(OD)), "nothing given, or only the Order ID: fake")
+check(real(lab(OD, needs=False)), "no name and no charm required: real")
+check(real(lab(OD, has_details=True)), "printed on the label by the team: real")
+check(real(lab(OD), order(OD), order(OD, name="Asha")) and real(lab(OD), order(OD, name="Asha"), order(OD)), "details in one of two saved rows")
+M = "300000000000000001_1"
+check(real(lab(M, market="meesho"), order("300000000000000001", name="Asha")), "Meesho number saved without _1")
+check(real(lab(M, market="meesho"), order("3000000000000", name="Asha")), "Meesho number cut off")
+check(not real(lab(OD), order("OD1000000000", name="Asha")), "a cut-off Flipkart number never counts")
+check(not real(lab(M, market="meesho"), order("300000000000000002", name="Asha")), "another complete number")
+
+print("Shops, days and numbers")
+rows = L.build([lab(OD, shop="", batch="p"), lab("OD100000000000000002", shop="", batch="p"), lab("OD100000000000000003", pay="prepaid", shop="meestuffs"),
+                lab("OD100000000000000004", pay="", days=3), lab(M, market="meesho", days=7), lab("OD100000000000000005", shop="", batch="q", marketplace="")],
+               [order(OD, name="Asha", channel="Meestuffs Flipkart")])
+check([r["shop"] for r in rows if r["batch"] == "p"] == ["meestuffs"] * 2, "an old label's shop comes from its PDF's chats")
+s = L.summary(rows, today)
+check(s["total"]["total"] == 6 and s["total"]["real"] == 1 and s["total"]["fake"] == 5, "all", s["total"])
+check(s["total"]["cod"] + s["total"]["prepaid"] + s["total"]["unknown"] == s["total"]["fake"], "COD + Prepaid + not known = fake")
+check(sum(x["total"] for x in s["total"]["shops"]) == 6 and all(sum(m["total"] for m in x["markets"].values()) == x["total"] for x in s["total"]["shops"]), "the parts add up")
+check(s["today"]["total"] == 4 and len(s["days"]) == 7 and s["days"][-1]["flipkart"]["total"] == 4 and s["days"][3]["flipkart"]["fake"] == 1, "today and 7 days")
+check(sum(d[m]["total"] for d in s["days"] for m in L.MARKETS) == 5, "a label of 7 days ago isn't in the last 7 days")
+check(L.build([{**lab(OD), "first_seen": datetime(2026, 12, 25, 19, 0, tzinfo=timezone.utc)}], [])[0]["day"] == today, "12:30 at night in India is the new day")
+for day, shop, market in (("", "", ""), ("today", "", ""), ("", "celed", ""), ("", "meestuffs", "flipkart")):
+    src = s["today" if day else "total"]
+    if shop:
+        src = next(x for x in src["shops"] if x["key"] == shop)
+    if market:
+        src = src["markets"][market]
+    for kind, pay, n in (("real", "", "real"), ("fake", "", "fake"), ("fake", "cod", "cod"), ("fake", "prepaid", "prepaid"), ("fake", "unknown", "unknown")):
+        assert len(L.pick(rows, today, day, shop, market, kind, pay)) == src[n], (day, shop, market, kind, pay)
+check(True, "every number opens a list of that many orders")
+
+print("What to do")
+fake = L.build([lab(OD)], [])[0]
+need = {"name": True, "charm": True}
+tell = lambda r=fake, person=None, back="", chat=False, before=0: L.advice(r, today, need, person, back, chat, before)  # noqa: E731
+check(tell(chat=True)[0] == "ask" and "Open the chat" in tell(chat=True)[1] and "name and charm" in tell(chat=True)[1], "COD with a chat")
+check("seller panel" in tell()[1] and "Flipkart" in tell()[1], "COD without a chat")
+check(tell(person={"rto": 1})[0] == "stop" and tell(before=2)[0] == "stop" and tell(person={"suspicious": True})[0] == "stop", "earlier RTO, repeated or suspicious: hold")
+check(tell(back="rto")[0] == "watch", "already came back")
+check(tell({**fake, "payment": "prepaid"})[0] == "ask" and "Already paid" in tell({**fake, "payment": "prepaid"})[1], "prepaid")
+check(tell({**fake, "day": today - timedelta(days=5)})[0] == "watch", "an old label: the parcel has left")
+check(L.advice(L.build([lab(OD, needs=False)], [])[0], today, need, None, "", False, 0)[0] == "ok", "real")
+
+
+def pdf(*labels):
+    doc = pymupdf.open()
+    for text in labels:
+        page = doc.new_page(width=600, height=800)
+        for i, line in enumerate(text.splitlines()):
+            page.insert_text((20, 30 + i * 13), line, fontsize=9)
+    return doc.tobytes()
+
+
+def meesho(oid, name, pay, shop="CELED HUB"):
+    return (f"Customer Address\n{name}\n1 Test Road\nKanpur, Uttar Pradesh, 208001\nIf undelivered, return to:\n{shop}\nTest Road\n{pay}\nProduct Details\n"
+            f"SKU\nSize\nQty\nColor\nOrder No.\nTestWallet\nFree Size\n1\nBlack\n{oid}\nTAX INVOICE\nDescription\nTotal\nPersonalized Men Wallet with Name and Charm")
+
+
+print("The app")
+with TestClient(server.app) as client:
+    tok = client.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]
+    tok = client.post("/api/account/setup", headers={"Authorization": f"Bearer {tok}"},
+                      json={"name": "Owner", "email": "o@x.test", "password": "mango-river-42"}).json()["token"]
+    head = {"Authorization": f"Bearer {tok}"}
+    get = lambda u, **p: client.get(f"/api{u}", headers=head, params=p)  # noqa: E731
+    A, B = "300000000000000011_1", "300000000000000012_1"
+    r = client.post("/api/orders", headers=head, json={"order_id": A, "product_name": "Asha", "charm": "11"})
+    check(r.status_code < 300, "an order with details", r.text[:200])
+    data = pdf(meesho(A, "Test One", "Prepaid: Do not collect cash"), meesho(B, "Test Two", "Check the payable amount on the app"))
+    up = lambda path, d=data: client.post(f"/api/pdf/{path}", headers=head, files={"file": ("t.pdf", io.BytesIO(d), "application/pdf")})  # noqa: E731
+    check(get("/label-orders/counts").json()["total"]["total"] == 0, "no labels yet")
+    check(up("annotate").status_code == 200, "labels made")
+    c = get("/label-orders/counts").json()
+    check((c["today"]["real"], c["today"]["fake"], c["today"]["cod"]) == (1, 1, 1), "counted at once: 1 real, 1 fake COD", c["today"])
+    got = get("/label-orders", day="today", kind="fake", pay="cod").json()
+    check(got["total"] == 1 and got["orders"][0]["order_id"] == B and got["orders"][0]["buyer"] == "Test Two" and got["orders"][0]["shop"] == "celed"
+          and "seller panel" in got["orders"][0]["action"], "the COD list has the customer, Order ID and what to do", json.dumps(got)[:400])
+    check(get("/label-orders", day="nonsense").status_code == 400 and get("/label-orders", kind="other").status_code == 422, "wrong filters are refused")
+
+    async def sql(q, *a):
+        conn = await asyncpg.connect(os.environ["DATABASE_URL"], statement_cache_size=0, server_settings={"search_path": SCHEMA})
+        try:
+            return await conn.fetch(q, *a)
+        finally:
+            await conn.close()
+
+    asyncio.run(sql("UPDATE label_customers SET payment='', shop=''"))
+    server.labels_changed()
+    check(get("/label-orders/counts").json()["total"]["unknown"] == 1, "a label from before: not known")
+    check(up("analyze").status_code == 200, "its PDF opened again in Label Studio")
+    c = get("/label-orders/counts").json()["total"]
+    check(c["unknown"] == 0 and c["cod"] == 1 and c["total"] == 2, "COD is filled in, nothing counted twice", c)
+    n = lambda **p: int(client.get("/api/orders", headers=head, params={"limit": 5, **p}).headers["x-total"])  # noqa: E731
+    check((n(), n(source="whatsapp"), n(source="other"), n(source="other", added="today")) == (1, 0, 1, 1), "the Orders page shows the same orders")
+    asyncio.run(sql("DELETE FROM orders"))
+    server.labels_changed()
+    check(get("/label-orders/counts").json()["total"]["real"] == 1, "a label printed with details stays real")
+    st = get("/stats").json()
+    check(st["total_orders"] == 0 and sum(st["today_by_source"].values()) == 0, "orders by chat")
+    check(client.get("/api/label-orders/counts").status_code == 401, "only after login")
+asyncio.run(drop())
+print(f"\nALL {passed} CHECKS PASSED")

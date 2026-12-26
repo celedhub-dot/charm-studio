@@ -13,6 +13,7 @@ import catalogue as cat
 import charms
 import customers
 import engraving
+import label_orders
 import bot_rule
 import order_form
 import query_form
@@ -1294,10 +1295,17 @@ def order_filters(
     start: Optional[str] = None,
     end: Optional[str] = None,
     tz: int = 330,
+    source: str = "",
+    added: str = "",
 ) -> tuple:
     """SQL WHERE clause and args for the Orders filters (all optional, combined with AND)."""
     conds: List[str] = []
     args: List[Any] = []
+    if source in ("whatsapp", "other"):  # the dashboard's Orders by chat: From WhatsApp / Other sources
+        conds.append(f"source {'=' if source == 'whatsapp' else '<>'} 'whatsapp'")
+    if added == "today":  # saved today (Indian time), as the dashboard counts it
+        args.append(datetime.now(label_orders.IST).replace(hour=0, minute=0, second=0, microsecond=0))
+        conds.append(f"created_at >= ${len(args)}")
     if q and q.strip():
         args.append(_like(q.strip()))
         i = len(args)
@@ -1357,12 +1365,14 @@ async def list_orders(
     start: Optional[str] = None,
     end: Optional[str] = None,
     tz: int = 330,
+    source: str = "",
+    added: str = "",
     limit: Optional[int] = None,
     offset: int = 0,
     response: Response = None,
 ):
     """With `limit`: one page of orders, and how many match in all under X-Total."""
-    where, args = order_filters(q, phone, order_id, start, end, tz)
+    where, args = order_filters(q, phone, order_id, start, end, tz, source, added)
     if limit is not None:
         response.headers["X-Total"] = str(await db().fetchval(f"SELECT count(*) FROM orders{where}", *args))
     order = "created_at DESC"
@@ -1388,8 +1398,10 @@ async def export_orders_csv(
     start: Optional[str] = None,
     end: Optional[str] = None,
     tz: int = 330,
+    source: str = "",
+    added: str = "",
 ):
-    where, args = order_filters(q, phone, order_id, start, end, tz)
+    where, args = order_filters(q, phone, order_id, start, end, tz, source, added)
     orders = [row_dict(r) for r in await db().fetch(f"SELECT {ORDER_SELECT} FROM orders{where} ORDER BY created_at DESC", *args)]
     buf = io.StringIO()
     cols = ["order_id", "order_date", "product_name", "colour", "charm", "quantity", "notes", "buyer_name", "customer_phone", "source", "created_at"]
@@ -1772,20 +1784,87 @@ async def delete_all_orders():
 
 @api.get("/stats")
 async def stats():
-    today_start = now_utc().replace(hour=0, minute=0, second=0, microsecond=0)
-    async with db().acquire() as conn:
-        total = await conn.fetchval("SELECT count(*) FROM orders")
-        today = await conn.fetchval("SELECT count(*) FROM orders WHERE created_at >= $1", today_start)
-        rows = await conn.fetch("SELECT source, count(*) AS n FROM orders GROUP BY source")
-    by_source = {s: 0 for s in SOURCES}
+    today_start = datetime.now(label_orders.IST).replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = await db().fetch("SELECT source, count(*) AS n, count(*) FILTER (WHERE created_at >= $1) AS today FROM orders GROUP BY source",
+                            today_start)
+    by_source, today_by_source = {s: 0 for s in SOURCES}, {s: 0 for s in SOURCES}
     for r in rows:
-        by_source[r["source"] or "manual"] = r["n"]
+        by_source[r["source"] or "manual"] = by_source.get(r["source"] or "manual", 0) + r["n"]
+        today_by_source[r["source"] or "manual"] = today_by_source.get(r["source"] or "manual", 0) + r["today"]
     return {
-        "total_orders": total,
-        "today_orders": today,
-        "whatsapp_orders": by_source.get("whatsapp", 0),
+        "total_orders": sum(by_source.values()),
+        "today_orders": sum(today_by_source.values()),
+        "whatsapp_orders": by_source["whatsapp"],
         "by_source": by_source,
+        "today_by_source": today_by_source,
     }
+
+
+LABEL_ORDERS_S = 60  # the dashboard's label counts may be this old; a new label PDF shows straight away
+_label_orders: Dict[str, Any] = {"at": 0.0, "rows": None, "version": 0}
+_label_orders_lock = asyncio.Lock()
+
+
+def labels_changed() -> None:
+    _label_orders.update(rows=None, version=_label_orders["version"] + 1)
+
+
+async def label_order_rows() -> List[Dict[str, Any]]:
+    async with _label_orders_lock:
+        if _label_orders["rows"] is None or time.monotonic() - _label_orders["at"] > LABEL_ORDERS_S:
+            started = time.monotonic()
+            version = _label_orders["version"]
+            labels, orders = await asyncio.gather(
+                db().fetch("SELECT * FROM label_customers"),
+                db().fetch("SELECT order_id, product_name, charm, channel, customer_phone FROM orders ORDER BY created_at DESC"))
+            rows = await asyncio.to_thread(label_orders.build, [dict(r) for r in labels], [dict(r) for r in orders])
+            if version != _label_orders["version"]:
+                return rows  # a label PDF finished meanwhile: the next look reads again
+            _label_orders.update(at=started, rows=rows)
+        return _label_orders["rows"]
+
+
+@api.get("/label-orders/counts")
+async def label_order_counts():
+    """Dashboard > Orders by label: Real and Fake, all and today, per shop and marketplace, and the last 7 days."""
+    return {**label_orders.summary(await label_order_rows(), datetime.now(label_orders.IST).date()), "can_list": permitted("customers")}
+
+
+@api.get("/label-orders")
+async def label_order_list(day: str = "", shop: Literal["", "celed", "meestuffs", "unknown"] = "",
+                           market: Literal["", "flipkart", "meesho"] = "", kind: Literal["", "real", "fake"] = "",
+                           pay: Literal["", "cod", "prepaid", "unknown"] = "", limit: int = 50, offset: int = 0):
+    """The label orders behind one number of the dashboard, with the customer and what to do."""
+    today = datetime.now(label_orders.IST).date()
+    rows, people, back = await asyncio.gather(
+        label_order_rows(), shown_customers(), db().fetch("SELECT order_id, kind FROM customer_returns"))
+    try:
+        found = label_orders.pick(rows, today, day, shop, market, kind, pay)
+    except ValueError:
+        raise HTTPException(400, "day must be 'today' or a date like 2026-12-26.")
+    page = found[max(0, offset): max(0, offset) + max(1, min(limit, 100))]
+    person = {p["key"]: p for p in people}
+    came_back = {customers.base_order(r["order_id"]): r["kind"] for r in back}
+    blank: Dict[str, int] = {}
+    for r in rows:
+        if not r["real"]:
+            k = customers.customer_key(r["buyer"], r["address"])
+            blank[k] = blank.get(k, 0) + 1
+    spots = [{"page": i, "matches": [r["order"]] if r["order"] else [], "detected_ids": [r["order_id"]]} for i, r in enumerate(page)]
+    await label_chats(spots)
+    out = []
+    for r, spot in zip(page, spots):
+        k = customers.customer_key(r["buyer"], r["address"])
+        who, order, chat = person.get(k) if k else None, r["order"] or {}, spot.get("chat")
+        level, action = label_orders.advice(r, today, cat.needs_for(r["product"]), who, came_back.get(customers.base_order(r["order_id"]), ""),
+                                            bool(chat), blank.get(k, 1) - 1 if k and not r["real"] else 0)
+        out.append({**{x: r[x] for x in ("order_id", "market", "payment", "real", "buyer", "address", "city", "state", "pincode",
+                                         "sku", "qty")},
+                    "shop": r["shop"] or "unknown", "day": r["day"].isoformat() if r["day"] else "",
+                    "product": re.sub(r"\s*\[set:[^\]]*\]\s*", " ", r["product"], flags=re.I).strip(),
+                    "phone": order.get("customer_phone") or (chat or {}).get("phone") or (who or {}).get("phone") or "",
+                    "name": order.get("product_name") or "", "charm": order.get("charm") or "", "chat": chat, "level": level, "action": action})
+    return {"total": len(found), "orders": out}
 
 
 # ---------------------------------------------------------------------------
@@ -2425,13 +2504,14 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
     data = await file.read()
     doc = open_pdf(data)
     orders = await load_all_orders()
-    pages, read = [], []
+    pages, read, facts = [], [], []
     new_skus: Dict[Tuple[str, str], Dict[str, Any]] = {}  # SKUs not in Products yet, with the labels they are on
     summary = {"total_pages": doc.page_count, "matched": 0, "not_found": 0, "no_id": 0, "needs_review": 0}
     try:
         for i, page in enumerate(doc):
             text = page.get_text()
             detected = detect_ids(text)
+            facts.append((detected[0] if detected else "", label_orders.payment_of(text), label_orders.shop_of(text)))
             if use_ai:
                 # Send the printed label to the selected model, including image-only PDFs.
                 picture = page.get_pixmap(matrix=fitz.Matrix(1.5, 1.5), alpha=False)
@@ -2477,6 +2557,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
             match_order_id=matches[0]["order_id"] if matches and shown else "",
         )
     await label_chats(pages)
+    await note_label_facts(facts)
     return {"filename": file.filename, "summary": summary, "pages": pages, "new_skus": list(new_skus.values())}
 
 
@@ -3104,6 +3185,7 @@ async def pdf_annotate(
     asks: List[Dict[str, Any]] = []  # orders whose SKU items still lack a name / charm: the bot asks the customer
     new_skus: Dict[Tuple[str, str], str] = {}  # (marketplace, SKU) -> description, for Products > New from labels
     seen_customers: List[Dict[str, Any]] = []  # each label's customer, for the customer database
+    detailed: set = set()  # order IDs of the labels printed with a name or charm: real orders on the dashboard
     try:
         labels = []  # (text, order IDs, product, quantity) of each label
         label_new = []  # each label's SKU when it isn't in Products yet
@@ -3167,6 +3249,8 @@ async def pdf_annotate(
                     order, items = {**order, "_shared": True}, [{**o, "_shared": True} for o in items]
                 page_names[i] = (items or [order], title, qty, "")
                 page_rows[i] = items or [order]
+                if any(customers.has_details(o) for o in items or [order]):
+                    detailed.update(detected[:1])
                 box = None if check else product_stamp(items or [order], title, qty, listings[i])
                 if not check:
                     found_x = label_missing(items or [order], title, qty, listings[i])
@@ -3216,6 +3300,7 @@ async def pdf_annotate(
                 txt_blocks += engraving.txt_blocks_for_page(rows, title, qty, det, products)
     finally:
         doc.close()
+    await note_label_details(detailed)
     stem = Path(file.filename or "labels.pdf").stem
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", stem) or "labels"
     if output == "txt":
@@ -10787,22 +10872,54 @@ def label_customer(text: str, title: str, qty: int, hit: Optional[Dict[str, Any]
     return {"order_id": ids[0] if ids else "", "marketplace": market, "buyer_name": clean_buyer_name(addr["name"]) or addr["name"],
             "address": addr["address"], "city": addr["city"], "state": addr["state"], "pincode": addr["pincode"],
             "sku": sku, "product": (title or product)[:300], "qty": max(1, int(qty or 1)),
+            "payment": label_orders.payment_of(text), "shop": label_orders.shop_of(text),
             "needs_custom": customers.label_needs(product, cat.items_in, cat.needs_for)}
 
 
 async def save_label_customers(rows: List[Dict[str, Any]], batch: str) -> int:
     args = [(r["order_id"].strip().upper().replace("-", "_"), r["order_id"], r.get("marketplace") or "", r["buyer_name"],
              r.get("address") or "", r.get("city") or "", r.get("state") or "", r.get("pincode") or "", r.get("sku") or "",
-             r.get("product") or "", r.get("qty") or 1, r.get("needs_custom"), batch)
+             r.get("product") or "", r.get("qty") or 1, r.get("needs_custom"), batch, r.get("payment") or "", r.get("shop") or "")
             for r in rows if r.get("order_id") and r.get("buyer_name")]
     if args:  # one round trip for the whole upload
         await db().executemany(
             "INSERT INTO label_customers (order_key, order_id, marketplace, buyer_name, address, city, state, pincode, sku, product, "
-            "qty, needs_custom, batch) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT (order_key) DO UPDATE SET "
+            "qty, needs_custom, batch, payment, shop) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (order_key) DO UPDATE SET "
             "buyer_name=EXCLUDED.buyer_name, address=CASE WHEN EXCLUDED.address<>'' THEN EXCLUDED.address ELSE label_customers.address END, "
             "city=EXCLUDED.city, state=EXCLUDED.state, pincode=EXCLUDED.pincode, sku=EXCLUDED.sku, product=EXCLUDED.product, qty=EXCLUDED.qty, "
-            "needs_custom=COALESCE(EXCLUDED.needs_custom, label_customers.needs_custom), last_seen=now()", args)
+            "needs_custom=COALESCE(EXCLUDED.needs_custom, label_customers.needs_custom), "
+            "payment=COALESCE(NULLIF(EXCLUDED.payment, ''), label_customers.payment), "
+            "shop=COALESCE(NULLIF(EXCLUDED.shop, ''), label_customers.shop), last_seen=now()", args)
+        labels_changed()
     return len(args)
+
+
+async def note_label_facts(facts: List[Tuple[str, str, str]]) -> None:
+    """Labels made before 26 Dec 2026 have no COD / Prepaid saved: opening their PDF in Label Studio fills it in. Only what is
+    empty is written, and never stops the upload."""
+    facts = [(i.strip().upper().replace("-", "_"), p, s) for i, p, s in facts if i and (p or s)]
+    if not facts:
+        return
+    try:
+        res = await db().execute(
+            "UPDATE label_customers l SET payment=COALESCE(NULLIF(l.payment, ''), f.p), shop=COALESCE(NULLIF(l.shop, ''), f.s) "
+            "FROM unnest($1::text[], $2::text[], $3::text[]) AS f(k, p, s) "
+            "WHERE l.order_key = f.k AND ((l.payment = '' AND f.p <> '') OR (l.shop = '' AND f.s <> ''))", *(list(x) for x in zip(*facts)))
+        if res != "UPDATE 0":
+            labels_changed()
+    except Exception:  # noqa: BLE001
+        log.exception("Saving COD / Prepaid of the labels failed")
+
+
+async def note_label_details(order_ids) -> None:
+    if not order_ids:
+        return
+    try:
+        await db().execute("UPDATE label_customers SET has_details = true WHERE order_key = ANY($1::text[]) AND NOT has_details",
+                           [i.strip().upper().replace("-", "_") for i in order_ids])
+        labels_changed()
+    except Exception:  # noqa: BLE001
+        log.exception("Marking the labels with details failed")
 
 
 async def record_label_customers(rows: List[Dict[str, Any]], filename: str) -> List[str]:

@@ -3,9 +3,7 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 import {
   Package,
-  CalendarCheck,
   WhatsappLogo,
-  ChartPieSlice,
   ArrowRight,
   ChatsCircle,
   Tag,
@@ -13,14 +11,15 @@ import {
   PencilSimple,
   Plus,
 } from "@phosphor-icons/react";
-import { getOrders, getStats, errorMessage } from "../lib/api";
+import { getOrders, getStats, getLabelOrderCounts, errorMessage } from "../lib/api";
 import { useSession } from "../lib/session";
-import { PageHeader, StatCard, SourceBadge, EmptyState } from "../components/common";
+import { PageHeader, SourceBadge, EmptyState } from "../components/common";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/primitives";
 import { Button } from "../components/ui/button";
-import { timeAgo } from "../lib/utils";
+import { cn, timeAgo } from "../lib/utils";
 import ProductListingDialog from "../components/ProductListingDialog";
 import LabelOrderCard from "../components/LabelOrderCard";
+import LabelOrders from "../components/LabelOrders";
 
 const ACTIONS = [
   { to: "/orders", label: "Add an order", text: "Record a customisation by hand", icon: PencilSimple, id: "orders" },
@@ -29,6 +28,41 @@ const ACTIONS = [
   { to: "/bot", label: "WhatsApp bot", text: "Collect details automatically", icon: Robot, id: "bot" },
 ];
 
+const SOURCE_NAMES = { manual: "added by hand", ai: "AI", csv: "CSV file", screenshot: "from screenshots", pending: "details still to come" };
+
+// Orders saved from chats: the total, WhatsApp and the other sources, each opening its orders.
+function ChatOrders({ title, bySource, added, open, testId }) {
+  const all = Object.entries(bySource || {});
+  const sum = (list) => list.reduce((a, [, n]) => a + n, 0);
+  const others = all.filter(([k, n]) => k !== "whatsapp" && n > 0);
+  const part = (name, n, source, style, hint, id, Icon) => {
+    const css = cn("block rounded-xl border p-3", style);
+    const inside = (
+      <>
+        <span className="flex items-center gap-1.5 text-xs font-semibold"><Icon size={16} weight="duotone" /> {name}</span>
+        <span className="mt-0.5 block font-heading text-2xl font-extrabold tabular-nums text-ink">{bySource ? n.toLocaleString("en-IN") : "–"}</span>
+        <span className="block min-h-4 text-xs text-muted">{hint}</span>
+      </>
+    );
+    return open && n ? <Link to={`/orders?${new URLSearchParams({ source, ...(added ? { added } : {}) })}`} className={cn(css, "hover-lift")} data-testid={id}>{inside}</Link>
+      : <div className={css} data-testid={id}>{inside}</div>;
+  };
+  const total = <span className="font-heading text-3xl font-extrabold tabular-nums text-ink">{bySource ? sum(all).toLocaleString("en-IN") : "–"}</span>;
+  return (
+    <Card data-testid={testId}>
+      <CardHeader className="flex-row items-baseline justify-between">
+        <CardTitle>{title}</CardTitle>
+        {open && sum(all) ? <Link to={added ? `/orders?added=${added}` : "/orders"} className="rounded-md px-1.5 underline decoration-dotted decoration-1 underline-offset-4 hover:bg-sand">{total}</Link> : total}
+      </CardHeader>
+      <CardContent className="grid grid-cols-2 gap-3">
+        {part("WhatsApp", bySource?.whatsapp || 0, "whatsapp", "border-emerald-200 bg-emerald-50 text-emerald-800", "Details complete", `${testId}-whatsapp`, WhatsappLogo)}
+        {part("Other sources", sum(others), "other", "border-amber-200 bg-amber-50 text-amber-900",
+          others.map(([k, n]) => `${n} ${SOURCE_NAMES[k] || k}`).join(", "), `${testId}-other`, Package)}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function Dashboard() {
   const { me } = useSession();
   const owner = me?.role !== "employee";
@@ -36,6 +70,8 @@ export default function Dashboard() {
   const canAddSku = owner || me.permissions.includes("create");
   const [skuOpen, setSkuOpen] = useState(false);
   const [stats, setStats] = useState(null);
+  const [labels, setLabels] = useState(null); // orders by label
+  const [labelsFailed, setLabelsFailed] = useState(false);
   const [recent, setRecent] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -49,11 +85,9 @@ export default function Dashboard() {
       .finally(() => setLoading(false));
   }, [viewOrders]);
 
-  const bySource = stats?.by_source || {};
-  const sourceSummary = Object.entries(bySource)
-    .filter(([, n]) => n > 0)
-    .map(([k, n]) => `${k === "ai" ? "AI" : k} ${n}`)
-    .join(" · ");
+  useEffect(() => {
+    getLabelOrderCounts().then(setLabels).catch(() => setLabelsFailed(true));
+  }, []);
 
   return (
     <div>
@@ -70,19 +104,15 @@ export default function Dashboard() {
       />
       <ProductListingDialog open={skuOpen} onOpenChange={setSkuOpen} />
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard testId="stat-total" label="Total orders" value={stats?.total_orders} icon={Package} />
-        <StatCard testId="stat-today" label="Today" value={stats?.today_orders} icon={CalendarCheck} tone="terracotta" />
-        <StatCard testId="stat-whatsapp" label="From WhatsApp" value={stats?.whatsapp_orders} icon={WhatsappLogo} />
-        <StatCard
-          testId="stat-by-source"
-          label="By source"
-          value={Object.values(bySource).filter((n) => n > 0).length || 0}
-          hint={sourceSummary || "No orders yet"}
-          icon={ChartPieSlice}
-          tone="neutral"
-        />
+      <h2 className="font-heading text-xl font-extrabold text-ink">Orders by chat</h2>
+      <p className="mb-4 text-sm text-muted">Orders saved from WhatsApp chats and from other sources.{viewOrders && " Click any number to see its orders."}</p>
+      <div className="grid gap-4 xl:grid-cols-2">
+        <ChatOrders title="Total orders" bySource={stats?.by_source} open={viewOrders} testId="stat-total" />
+        <ChatOrders title="Today's orders" bySource={stats?.today_by_source} added="today" open={viewOrders} testId="stat-today" />
       </div>
+      {labels ? <LabelOrders counts={labels} /> : labelsFailed ? (
+        <p className="mt-8 text-sm text-muted">Orders by label could not be loaded. Open the Dashboard again in a minute.</p>
+      ) : <div className="mt-8 h-64 animate-pulse rounded-2xl bg-sand" />}
 
       <div className="mt-8 grid gap-6 lg:grid-cols-5">
         <Card className="lg:col-span-3">

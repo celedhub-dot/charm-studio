@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useSession } from "../lib/session";
 import Papa from "papaparse";
 import { toast } from "sonner";
@@ -206,9 +206,12 @@ export default function Orders() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [params, setParams] = useSearchParams(); // opened from a number on the Dashboard: ?source=whatsapp|other & added=today
+  const source = params.get("source") || "";
+  const added = params.get("added") || "";
   const setFilter = (k) => (e) => setFilters((cur) => ({ ...cur, [k]: typeof e === "string" ? e : e.target.value }));
   const range = dateRange(filters.date, filters.from, filters.to);
-  const filtered = !!(query.trim() || filters.phone.trim() || filters.orderId.trim() || range);
+  const filtered = !!(query.trim() || filters.phone.trim() || filters.orderId.trim() || range || source || added);
   const [form, setForm] = useState(emptyOrder());
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState(null);
@@ -223,7 +226,7 @@ export default function Orders() {
   const exportCsv = async () => {
     setExporting(true);
     try {
-      await exportOrdersCsv(filtered && !range?.error ? { q: query, phone: filters.phone, order_id: filters.orderId, start: range?.start, end: range?.end } : undefined);
+      await exportOrdersCsv(filtered && !range?.error ? { q: query, phone: filters.phone, order_id: filters.orderId, start: range?.start, end: range?.end, source, added } : undefined);
     } catch (err) {
       toast.error(errorMessage(err, "Could not export CSV"));
     } finally {
@@ -248,7 +251,7 @@ export default function Orders() {
     }
   }, []);
 
-  const search = { q: query, phone: filters.phone, order_id: filters.orderId, start: range?.start, end: range?.end };
+  const search = { q: query, phone: filters.phone, order_id: filters.orderId, start: range?.start, end: range?.end, source, added };
   const loadMore = async () => {
     const ticket = latest.current;
     setLoadingMore(true);
@@ -269,7 +272,7 @@ export default function Orders() {
     const t = setTimeout(() => load(search), 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, filters, load]);
+  }, [query, filters, source, added, load]);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -438,6 +441,11 @@ export default function Orders() {
         <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle>
             {filtered ? "Matching orders" : "All orders"} <span className="ml-1 text-sm font-medium text-muted">({total})</span>
+            {(source || added) && (
+              <span className="ml-2 rounded-full bg-forest-50 px-2.5 py-1 text-xs font-semibold text-forest" data-testid="orders-from-dashboard">
+                {[{ whatsapp: "From WhatsApp", other: "From other sources" }[source], added === "today" && "Added today"].filter(Boolean).join(" · ")}
+              </span>
+            )}
           </CardTitle>
           <div className="relative w-full sm:w-72">
             <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
@@ -482,6 +490,7 @@ export default function Orders() {
                 size="sm"
                 onClick={() => {
                   setFilters(EMPTY_FILTERS);
+                  setParams({}, { replace: true });
                   setQuery("");
                 }}
                 data-testid="filters-clear-btn"

@@ -28,7 +28,7 @@ ENDPOINTS = {
     "list_orders": ("orders",), "create_order": ("create",), "bulk_orders": ("create",),
     "update_order": ("edit",), "confirm_extra_charms": ("edit",), "export_orders_csv": ("exports", "orders"),
     "orders_sheet": ("exports", "orders"), "inbox_export_chat": ("exports", "chats"),
-    "stats": ("dashboard",), "extract": ("extract",), "extract_bulk_file": ("extract",),
+    "stats": ("dashboard",), "label_order_counts": ("dashboard",), "label_order_list": ("dashboard", "customers"), "extract": ("extract",), "extract_bulk_file": ("extract",),
     "pdf_analyze": ("labels",), "pdf_annotate": ("labels",), "engraving_txt_from_filled": ("labels",), "pdf_preview": ("labels",),
     "list_wa_numbers": ("chats",), "team_post": ("chats", "team"), "team_file": ("chats", "team"), "get_settings": (), "extract_options": (),
     "product_names": (), "item_colours": (), "save_item_colours": ("create",), "add_main_category": ("create",), "add_product_name": ("create",), "catalogue_listings": (), "save_listing": ("create",), "new_skus_list": (), "dismiss_new_sku": ("create",), "customer_database": ("customers",), "export_customer_database": ("customers", "exports"), "upload_customer_returns": ("customers", "create"),
