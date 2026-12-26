@@ -2505,7 +2505,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
     data = await file.read()
     doc = open_pdf(data)
     orders = await load_all_orders()
-    pages, read, facts, sync = [], [], [], []
+    pages, read, facts, sync, texts = [], [], [], [], []
     new_skus: Dict[Tuple[str, str], Dict[str, Any]] = {}  # SKUs not in Products yet, with the labels they are on
     summary = {"total_pages": doc.page_count, "matched": 0, "not_found": 0, "no_id": 0, "needs_review": 0}
     try:
@@ -2534,7 +2534,8 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
             read.append((detected, n, title))
             label_date = detect_label_date(text)
             pix = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5))
-            sync.append(label_sync_row(i + 1, text, detected, title, n, hit, label_date, pix))
+            sync.append(label_sync_row(i + 1, text, detected, title, n, hit, label_date, pix, "" if text.strip() else label_sync.barcode_of(page)))
+            texts.append(text)
             pages.append(
                 {
                     "page": i + 1,
@@ -2564,7 +2565,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
         shown = page["status"] == "matched" or page["check_names"]
         row["custom"] = label_sync.custom_text([page["printed"]] if len(page["matches"]) == 1 and page["printed"] else page["matches"] if shown else [])
     return {"filename": file.filename, "summary": summary, "pages": pages, "new_skus": list(new_skus.values()),
-            "saved_id": await queue_labels("labels", sync, file.filename or "labels.pdf", data)}
+            "saved_id": await queue_labels("labels", label_sync.join_amazon(sync, texts), file.filename or "labels.pdf", data)}
 
 
 def caption_lines(order: Dict[str, Any]) -> List[str]:
@@ -3126,12 +3127,12 @@ async def business_os() -> Optional[Dict[str, str]]:
 
 
 def label_sync_row(page: int, text: str, detected: List[str], title: str, qty: int, hit: Optional[Dict[str, Any]],
-                   ordered: Optional[date], pix: Any) -> Dict[str, Any]:
-    code = label_sync.tracking_of(text)
+                   ordered: Optional[date], pix: Any, barcode: str = "") -> Dict[str, Any]:
+    code = label_sync.tracking_of(text) or barcode
     who = label_customer(text, title, qty, hit)
     order_id = label_sync.order_of(detected, text, code)
     return {"page": page, "order_id": order_id, "code": code, "channel": label_sync.market_of(who["marketplace"], order_id, text),
-            "mark": "" if order_id or code else hashlib.sha256(pix.samples).hexdigest(), "sku": who["sku"], "title": who["product"],
+            "mark": "" if order_id or code else hashlib.sha256(pix.samples).hexdigest(), "sku": who["sku"] or label_sync.long_sku(text), "title": who["product"],
             "qty": who["qty"], "shop": who["shop"], "pay": who["payment"], "buyer": who["buyer_name"], "address": who["address"],
             "city": who["city"], "state": who["state"], "pincode": who["pincode"], "order_day": ordered.isoformat() if ordered else None,
             "at": now_utc().isoformat()}

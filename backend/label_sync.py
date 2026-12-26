@@ -11,6 +11,13 @@ _MEESHO_ID = re.compile(r"\d{12,}_\d{1,3}$")
 _FK_CODE = re.compile(r"\bFMP[A-Z]\d{10}\b")
 _AWB = re.compile(r"\b(?:AWB|tracking|waybill)\b\s*(?:no|number|id|#)?\s*[.:#]*\s*([A-Z0-9]{9,25})\b", re.I)
 _CODE_LINE = re.compile(r"[A-Z]{0,5}\d{8,22}[A-Z]{0,3}")
+_BARCODE = re.compile(r"[A-Z]{0,5}\d{8,22}[A-Z]{0,3}")
+# Amazon.in: the shipping label is a picture without text, and the pages after it are its invoice (seen 26 Dec 2026)
+_AMAZON_ITEM = re.compile(r"\|\s*(B0[A-Z0-9]{8}|\d{9}[\dX])\s*\(\s*(.+?)\s*\)", re.S)
+_AMAZON_QTY = re.compile(r"₹\s*[\d,.]+\s+(\d{1,3})\s+₹")
+_AMAZON_DATE = re.compile(r"Order Date\s*:\s*(\d{1,2})[./-](\d{1,2})[./-](\d{4})")
+_AMAZON_PAID = re.compile(r"Mode of Payment\s*:\s*([^\n]+)", re.I)
+AMAZON_SHOPS = {"09EUGPR1116A1ZY": "celed"}  # the seller's GST number, because the invoice names the owner, not the shop
 PIECE = 2_500_000  # letters of PDF in one message: the Business OS takes 6 MB
 ROWS = 100
 PAGE_MAX = 1_500_000  # a heavier page is sent as a picture
@@ -49,6 +56,73 @@ def tracking_of(text: str) -> str:
             if _CODE_LINE.fullmatch(ln.upper()):
                 return ln.upper()
     return ""
+
+
+def long_sku(text: str) -> str:
+    """A Flipkart SKU so long that it goes on in the second line of the label's "SKU ID | Description" table."""
+    m = re.search(r"SKU ID \| Description\s*\n\s*QTY\s*\n\s*1 ([^|\n]+)\n([^|\n]*)\|", text or "")
+    return " ".join(f"{m.group(1)} {m.group(2)}".split())[:120] if m else ""
+
+
+def barcode_of(page: fitz.Page) -> str:
+    """The tracking number in the barcode at the top of a label that is only a picture. '' when there is none."""
+    r = page.rect
+    try:
+        for low in (0.25, 0.5):  # the square codes further down hold something else
+            pix = page.get_pixmap(dpi=200, colorspace=fitz.csGRAY, alpha=False, clip=fitz.Rect(r.x0, r.y0, r.x1, r.y0 + r.height * low))
+            got = fitz.mupdf.fz_decode_barcode_from_pixmap(pix.this, 0)
+            said = str(got[0] if isinstance(got, (tuple, list)) else got or "").strip().upper()
+            if _BARCODE.fullmatch(said):
+                return said
+    except Exception:  # noqa: BLE001 (no barcode found, or a PyMuPDF without barcodes)
+        pass
+    return ""
+
+
+def amazon_invoice(text: str) -> Dict[str, Any]:
+    """What an Amazon invoice page says about its order. {} when the page isn't one."""
+    text = text or ""
+    order = re.search(r"Order Number\s*:\s*(\d{3}-\d{7}-\d{7})", text)
+    if not order or "Invoice Number" not in text:
+        return {}
+    items, end = [], text.find("Description")
+    for m in _AMAZON_ITEM.finditer(text):
+        title = re.sub(r"^.*?(?:Total\s+Amount\s+|HSN:\s*\d+)", "", " ".join(text[max(end, 0): m.start()].split()))
+        title = re.sub(r"^(?:[^A-Za-z]*₹[\d,.]+|\d{1,2}(?:\.\d+)?%|[CSI]GST|UTGST|\s)+", "", title)
+        qty = _AMAZON_QTY.search(text, m.end())
+        items.append((" ".join(m.group(2).split()), re.sub(r"^\d{1,2}\s+", "", title).strip(), int(qty.group(1)) if qty else 1))
+        end = m.end()
+    ship = re.search(r"Shipping Address\s*:\s*\n(.*?)\n\s*(?:IN\s*\n|State/UT Code)", text, re.S)
+    lines = [" ".join(x.split()) for x in (ship.group(1) if ship else "").splitlines() if x.strip()]
+    place = re.fullmatch(r"(.+?),\s*(.+?),\s*(\d{6})", lines[-1]) if lines else None
+    who = lines[:-1] if place else lines
+    buyer = who[1] if len(who) > 2 else who[0] if who else ""  # the second line is the name on the label
+    day, paid = _AMAZON_DATE.search(text), _AMAZON_PAID.search(text)
+    pay = "" if not paid else "cod" if re.search(r"cash|cod|pay on delivery", paid.group(1), re.I) else "prepaid"
+    return {"order_id": order.group(1), "channel": "amazon", "sku": items[0][0][:120] if items else "",
+            "title": " + ".join(dict.fromkeys(x[1] for x in items if x[1]))[:300], "qty": sum(x[2] for x in items) or 1,
+            "shop": next((shop for gst, shop in AMAZON_SHOPS.items() if f"GST Registration No: {gst}" in text), ""), "pay": pay,
+            "buyer": buyer, "address": ", ".join(who[2:] if len(who) > 2 else who[1:]), "city": place.group(1) if place else "",
+            "state": place.group(2) if place else "", "pincode": place.group(3) if place else "",
+            "order_day": f"{day.group(3)}-{int(day.group(2)):02d}-{int(day.group(1)):02d}" if day else None}
+
+
+def join_amazon(rows: List[Dict[str, Any]], texts: List[str]) -> List[Dict[str, Any]]:
+    """Amazon's picture labels get what the invoice after them says, and an invoice alone is not a label."""
+    out: List[Dict[str, Any]] = []
+    label = None  # the picture page that still waits for its invoice
+    for row, text in zip(rows, texts):
+        said = amazon_invoice(text)
+        if said:
+            if label:
+                label.update(said, mark="", custom=row.get("custom") or "")
+                label = None
+            continue
+        if "Amazon Seller Services" in text:  # a further page of the same invoice
+            continue
+        out.append(row)
+        label = row if not text.strip() else None
+    return out
 
 
 def custom_text(orders: Iterable[Dict[str, Any]]) -> str:

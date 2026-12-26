@@ -108,6 +108,67 @@ def label_pdf(*texts):
             page.insert_text((30, 30 + i * 14), ln, fontsize=9)
     return doc.tobytes()
 
+check(S.long_sku("SKU ID | Description\nQTY\n1 Test Clutch, cover & Keychain\nCombo | Test Artificial\n1\nFMPP0000000001") == "Test Clutch, cover & Keychain Combo"
+      and S.long_sku(FLIPKART) == "", "a long Flipkart SKU over two lines")
+
+AMAZON = """Tax Invoice/Bill of Supply/Cash Memo
+*ASSPL-Amazon Seller Services Pvt. Ltd.
+Page 1 of 1
+Order Number: {order}
+Invoice Number : IN-1
+Order Date: 24.12.2026
+Sl.
+No Description
+Tax
+Amount
+Total
+Amount
+1 CELED Test Cover for Unisex|
+Travel Accessories Green | B0TEST0001 ( Test-Cover 1-6 )
+HSN:42023120
+₹211.86 1 ₹211.86 9% CGST ₹19.07 ₹250.00
+9% SGST ₹19.07
+2 CELED Test Pen | B0TEST0002 ( Test-Pen )
+HSN:42023120
+₹100.00 2 ₹200.00 18% IGST ₹36.00 ₹236.00
+TOTAL:
+Mode of Payment:
+{pay}
+Sold By :
+TEST OWNER
+GST Registration No: 09EUGPR1116A1ZY
+Billing Address :
+Test Company
+1 Test Road
+KANPUR, UTTAR PRADESH, 208001
+IN
+Shipping Address :
+Test Company
+Third Buyer
+3 Test Road, Block C
+GHAZIABAD, UTTAR PRADESH, 201009
+IN
+State/UT Code: 09"""
+A1 = "403-0000001-0000001"
+a = S.amazon_invoice(AMAZON.format(order=A1, pay="UPI"))
+check([a["order_id"], a["sku"], a["qty"], a["shop"], a["pay"], a["order_day"]] == [A1, "Test-Cover 1-6", 3, "celed", "prepaid", "2026-12-24"], "Amazon invoice", a)
+check(a["title"] == "CELED Test Cover for Unisex| Travel Accessories Green + CELED Test Pen", "with the names of its products", a["title"])
+check([a["buyer"], a["address"], a["city"], a["state"], a["pincode"]] == ["Third Buyer", "3 Test Road, Block C", "GHAZIABAD", "UTTAR PRADESH", "201009"], "and the delivery address", a)
+check(S.amazon_invoice(AMAZON.format(order=A1, pay="Cash on Delivery"))["pay"] == "cod" and S.amazon_invoice(MEESHO.format(code="VL0000000000001", order=M1)) == {}, "COD; a Meesho page is no Amazon invoice")
+
+
+def amazon_pdf(*labels):
+    """As Amazon makes them: a page that is only a picture, then its invoice."""
+    doc = pymupdf.open()
+    for code, order in labels:
+        page = doc.new_page(width=595, height=842)
+        if code:
+            bars = pymupdf.mupdf.fz_new_barcode_pixmap(pymupdf.mupdf.FZ_BARCODE_CODE128, code, 300, 0, 1, 0)
+            page.insert_image(pymupdf.Rect(60, 60, 300, 150), pixmap=pymupdf.Pixmap(bars), keep_proportion=False)
+        if order:
+            doc.new_page(width=595, height=842).insert_htmlbox(pymupdf.Rect(20, 20, 575, 822), "<br>".join(AMAZON.format(order=order, pay="UPI").splitlines()))
+    return doc.tobytes()
+
 
 class Fake(BaseHTTPRequestHandler):
     got, answer = [], 200
@@ -187,6 +248,19 @@ with TestClient(server.app) as client:
     check(up("annotate").status_code == 200, "the PDF is made")
     until(lambda: Fake.got, "the printed names")
     check(Fake.got[0]["printed"] and Fake.got[0]["rows"] == [{"order_id": M1, "channel": "meesho", "custom": "Asha, Charm: Heart"}], "names as printed", Fake.got)
+
+    print("Amazon")
+    Fake.got.clear()
+    data, day = amazon_pdf(("376400000001", A1), ("", "403-0000002-0000002"), ("13370000000003", "")), data
+    r = up("analyze")
+    i = r.json()["saved_id"]
+    until(lambda: box(i)["done"], "the Amazon labels to be sent")
+    a, b, c = Fake.got[0]["rows"]
+    check([a["page"], a["order_id"], a["code"], a["channel"], a["buyer"], a["mark"]] == [1, A1, "376400000001", "amazon", "Third Buyer", ""], "the barcode of the label, with the invoice's details", a)
+    check([b["page"], b["order_id"], b["code"]] == [3, "403-0000002-0000002", ""], "a barcode that can't be read is left empty", b)
+    check([c["page"], c["order_id"], c["code"]] == [5, "", "13370000000003"], "a label without its invoice", c)
+    check(len(r.json()["pages"]) == 5, "Label Studio still shows every page")
+    data = day
 
     print("The Business OS is away")
     Fake.got.clear()
