@@ -261,7 +261,8 @@ with TestClient(server.app) as client:
     Fake.photos = {"test-wallet": PIC}
     asyncio.run(on_db(f"""INSERT INTO "{SCHEMA}".label_record (order_key, order_id, channel, sku) VALUES ('{OLD}', '{OLD}', 'meesho', 'Old-SKU'), ('{F2}', '{F2}', 'flipkart', 'Old-SKU')"""))
     asyncio.run(on_db(f"""INSERT INTO "{SCHEMA}".catalogue_products (shop, marketplace, product_id, sku, title) VALUES ('CELED HUB', 'flipkart', 'P1', 'Test-Wallet', 'Wallet'), ('CELED HUB', 'meesho', 'P2', 'No-Photo', 'Pen')"""))
-    server._photos["at"] = None
+    asyncio.run(on_db(f"""DELETE FROM "{SCHEMA}".app_settings WHERE key = 'business_os_next'"""))
+    server._photos.update(next=0.0, map=None)
     r = record(sku="test-wallet", channel="flipkart")
     check(r["found"] == 1 and [r["labels"][0][k] for k in ("code", "order_id", "sku", "buyer", "photo")] == ["FMPP0000000001", F1, "Test-Wallet", "Second Buyer", PIC], "the labels of one SKU", r)
     check(record(q="VL0000000000001")["labels"][0]["custom"] == "Asha, Charm: Heart", "found by its barcode number, with the customisation")
@@ -303,6 +304,24 @@ with TestClient(server.app) as client:
     check(number() == before, "the next sync brings neither back")
     after = sorted(tuple(r) for r in asyncio.run(on_db(f'SELECT shop, marketplace, product_id, sku, title, products_fixed FROM "{SCHEMA}".catalogue_products')))
     check([r for r in after if r[3] != "new-one"] == products, "nothing saved in Products was changed")
+
+    print("Photos and SKUs from the app on the PC")
+    n, pic, big = len(Fake.asked), "c" * 24 + ".png", pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 1200, 800))
+    big.clear_with(90)
+    share = lambda **k: client.post("/api/business-os/share", headers=head, json=k).json()  # noqa: E731
+    r = share(photos={"pc-one": pic, "bad": "../x"}, skus=[["meesho", "PC-One", "From the PC"]])
+    check(pic in r["photos"] and F2 in r["orders"] and "../x" not in r["photos"], "it says which pictures and barcode numbers are missing", r)
+    sent = client.post("/api/business-os/photos", headers=head, json={"files": {pic: base64.b64encode(big.tobytes("png")).decode(), "d" * 24 + ".png": "AAAA"}}).json()
+    got = client.get(f"/api/catalogue/photo/{pic}", headers=head)
+    small = pymupdf.Pixmap(got.content)
+    check(sent == {"saved": 1} and got.status_code == 200 and (small.width, small.height) == (480, 320), "a picture is kept here, small", (sent, got.status_code))
+    check(pic not in share(photos={"pc-one": pic})["photos"] and fresh()["PC-One"]["photo"] == pic, "it is asked for once, and shown with the new SKU")
+    share(codes=[[F2, "fmpp0000000099"]])
+    check(record(q=F2)["labels"][0]["code"] == "FMPP0000000099", "an old label gets its barcode number")
+    check(fresh()["PC-One"]["source"] == "bos" and server._photos["map"].get("new-one") == PIC, "photos that only the online app knows stay")
+    check(len(Fake.asked) == n, "all without a question to the online app", Fake.asked[n:])
+    check(client.post("/api/business-os/share", json={}).status_code == 401 and client.post("/api/business-os/photos", json={"files": {}}).status_code == 401, "only after login")
+    check(client.post("/api/catalogue/new-skus/dismiss", headers=head, json={"marketplace": "meesho", "sku": "PC-One"}).status_code == 200, "taken off the list")
 
     print("Printing")
     Fake.got.clear()

@@ -290,6 +290,13 @@ CREATE TABLE IF NOT EXISTS team_files (
     size       integer NOT NULL DEFAULT 0,
     created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Product photos of the Business OS, small, so that nobody has to ask it for them again. The name is made from the picture.
+CREATE TABLE IF NOT EXISTS product_photo_files (
+    name text PRIMARY KEY,
+    data bytea NOT NULL,
+    at   timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE product_photo_files ENABLE ROW LEVEL SECURITY;
 ALTER TABLE team_files ENABLE ROW LEVEL SECURITY;
 CREATE TABLE IF NOT EXISTS team_reads (
     username       text NOT NULL,
