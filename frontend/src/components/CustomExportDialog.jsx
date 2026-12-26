@@ -19,7 +19,7 @@ const PRODUCTS = [
   ["wallet", "Wallet"], ["purse", "Purse"], ["clutch", "Clutch"], ["passport cover", "Passport cover"],
   ["leather keychain", "Leather keychain"], ["keychain", "Keychain (metal)"], ["pen", "Pen"], ["bottle", "Bottle"],
   ["bracelet", "Bracelet"], ["kada", "Kada"], ["rakhi", "Rakhi"], ["chain", "Neck chain"],
-  ["luggage tag", "Luggage tag"], ["sunglasses cover", "Sunglasses cover"], ["other", "Other / not known"],
+  ["luggage tag", "Luggage tag"], ["sunglasses cover", "Sunglasses cover"], ["card holder", "Card holder"], ["other", "Other / not known"],
 ];
 const MEMORY = "customer-data-export";
 

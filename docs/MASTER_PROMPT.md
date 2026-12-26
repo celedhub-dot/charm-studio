@@ -31,6 +31,7 @@ For customer chat, the bot asks: "Place Order & share Order ID, Name and Charm (
 | Sunglasses / specs cover | 1 | 1 | Extra name Rs 20, extra charm Rs 20 |
 | Necklace chain / name chain | 1 | 0 | No extra name or charm |
 | Luggage tag | 1 | 1 | No extra name or charm |
+| Card holder | 1 | 0 | No extra name or charm. The name goes with the leather strip names (owner, 26 Dec 2026) |
 | Belt, Rose, Card, Heart Box | 0 | 0 | Nothing to fill |
 
 After the details are filled, the bot tells the customer their customisation details are saved, will be checked with the order, and the name will be printed on the product.

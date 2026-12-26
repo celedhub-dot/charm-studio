@@ -779,7 +779,7 @@ function OrderEditor({ order, onSaved, onConfirm, onRemove, comboItem }) {
 }
 
 const COMBO_TYPES = ["Wallet", "Purse", "Clutch", "Passport cover", "Leather keychain", "Metal keychain",
-  "Luggage tag", "Sunglasses cover", "Pen", "Metal pen", "Glitter pen", "Diary", "Bottle", "Bracelet", "Kada",
+  "Luggage tag", "Sunglasses cover", "Card holder", "Pen", "Metal pen", "Glitter pen", "Diary", "Bottle", "Bracelet", "Kada",
   "Neck chain", "Rakhi", "Other"];
 const EMPTY_COMBO_ITEM = { item: "", product_name: "", charm: "", colour: "", quantity: "", caption: "", notes: "" };
 

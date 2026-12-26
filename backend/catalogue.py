@@ -16,14 +16,14 @@ ITEM_ORDER = ["wallet", "purse", "clutch", "passport cover", "leather keychain",
 
 # what each item type needs (wallet/purse/clutch/passport/leather keychain take a charm number;
 # a metal keychain takes a name and/or a logo image; pens, bracelets, rakhis and chains only a name;
-# belts and card holders aren't personalised)
+# a card holder takes one name on its plate, no charm (owner, 26 Dec 2026); belts aren't personalised)
 NEEDS: Dict[str, Tuple[bool, bool]] = {  # item -> (name, charm)
     "wallet": (True, True), "purse": (True, True), "clutch": (True, True), "passport cover": (True, True),
     "leather keychain": (True, True), "metal keychain": (True, False), "keychain": (True, False),
     "luggage tag": (True, True), "sunglasses cover": (True, True), "bottle": (True, False),
     "pen": (True, False), "metal pen": (True, False), "glitter pen": (True, False), "diary": (True, True),
     "bracelet": (True, False), "kada": (True, False), "rakhi": (True, False), "chain": (True, False),
-    "card holder": (False, False), "belt": (False, False),
+    "card holder": (True, False), "belt": (False, False),
     "rose": (False, False), "card": (False, False), "heart box": (False, False),  # gifts packed with a set: no name
     "plain item": (False, False),  # sold plain ("Plain Ladies Wallet", "Plain 3 Fold Clutch"): no name, charm or engraving
 }
@@ -119,7 +119,7 @@ def items_from_products(products: List[Tuple[str, int]], table: Dict[str, Tuple[
     return ", ".join(f"{counts[i]} {i}" if counts[i] > 1 else i for i in ITEM_ORDER if i in counts)
 LOGO_OK = {"metal keychain", "keychain", "leather keychain"}
 # Rule (BOT Rule sheet): items with no extra name or charm option. A customer who gives more gets the first one used.
-NO_EXTRA = {"pen", "glitter pen", "metal pen", "leather keychain", "bracelet", "kada", "rakhi", "chain", "luggage tag"}
+NO_EXTRA = {"pen", "glitter pen", "metal pen", "leather keychain", "bracelet", "kada", "rakhi", "chain", "luggage tag", "card holder"}
 COLOUR_CHANGE_OK = {"wallet", "purse", "clutch", "passport cover"}
 
 _RX = [
@@ -222,8 +222,8 @@ def items_in(title: str) -> List[str]:
             continue  # a women's clutch/purse wallet is one item; "wallet & ladies clutch combo" is two
         if item == "chain" and re.search(r"key\s*-?\s*chain", t[max(0, m.start() - 6): m.end() + 1]):
             continue  # the "chain" in "key chain"
-        if item == "card holder" and "wallet" in found:
-            continue  # "wallet & card holder" is a wallet feature, not a separate item
+        if item == "card holder" and ("wallet" in found or "passport cover" in found):
+            continue  # the card slots of a wallet or passport cover, not a separate item
         found.append(item)
     if not found and t.strip() in KNOWN_NAMES:
         return [KNOWN_NAMES[t.strip()]]

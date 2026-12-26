@@ -2,7 +2,7 @@
 
 Both use the same sections (TXT_SECTIONS), so their headings and counts always agree:
   LEATHER STRIP NAMES - every leather item (wallet, purse, clutch, passport cover, sunglasses cover, leather keychain,
-                        luggage tag), also from combos, plus the diaries
+                        luggage tag, card holder), also from combos, plus the diaries
   then one section per other product; a combo's keychain or pen is listed with the other keychains or pens
   NAME MISSING lists Order IDs that must not be engraved.
 One line is one piece. The list page also shows the label's page number.
@@ -661,7 +661,8 @@ TXT_SECTIONS = [
     ("missing", "NAME MISSING"),
 ]
 SECTION_NOTE = {"diary": "ALREADY IN LEATHER STRIP NAMES", "missing": "DO NOT ENGRAVE, ASK CUSTOMER"}
-LEATHER_ITEMS = {"wallet", "purse", "clutch", "passport cover", "leather keychain", "luggage tag", "sunglasses cover"}
+LEATHER_ITEMS = {"wallet", "purse", "clutch", "passport cover", "leather keychain", "luggage tag", "sunglasses cover",
+                 "card holder"}
 TXT_ITEM = {item: item for item in ("pen", "metal pen", "glitter pen", "bottle", "bracelet", "kada", "chain", "rakhi", "diary")}
 TXT_HEADINGS = dict(TXT_SECTIONS)
 METAL_SECTIONS = ("metal", "doctor", "advocate", "ca", "home")
@@ -725,7 +726,7 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
     for item, o, name, n in label_pieces(orders, title, qty):
         sec = txt_section(item, title, products) if item else "unknown"
         if not sec:
-            continue  # belt / card holder: nothing to engrave
+            continue  # belt: nothing to engrave
         if not name:
             out.append(("missing", [(o.get("order_id") or detected or "no order ID") + (f" ({item})" if has_combo and item else "")]))
             continue

@@ -160,7 +160,11 @@ try:
           "metal keychain: name or logo, no charm number")
     check(n("Personalised leather keychain")["charm"], "leather keychain: charm number")
     check(n("Customised Wallet, Pen & Metal Keychain Combo")["items"] == ["wallet", "metal keychain", "pen"], "combo items")
-    check(not n("Mens Leather Belt")["name"] and not n("Card holder for men")["name"], "belts and card holders: nothing")
+    check(not n("Mens Leather Belt")["name"] and not n("Mens Leather Belt")["charm"], "belts: nothing")
+    check(n("Card holder for men")["name"] and not n("Card holder for men")["charm"], "card holder: one name, no charm")
+    check(cat.items_in("Mens Leather Passport Cover with Card Holder") == ["passport cover"], "a passport cover's card slots are not a second item")
+    import engraving
+    check(engraving.txt_section("card holder", "Card Holder") == "leather", "a card holder's name goes with the leather strip names")
     check(not n("Customised Name Bracelet")["charm"] and not n("pack of 6 rakhi")["charm"], "bracelet / rakhi: name only")
     check(n("Silver Glitter passport cover")["charm"], "passport cover: charm")
     check(not n("Neck chain with name")["charm"] and n("Neck chain with name")["name"], "chain: name only")

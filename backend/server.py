@@ -5496,7 +5496,7 @@ def step_filled(fields: Dict[str, str], key: str) -> bool:
     if key == "charm" and fields.get("_no_charm"):
         return True  # pens, bracelets, rakhis, chains, metal keychains: no charm number
     if key == "product_name" and fields.get("_no_name"):
-        return True  # belts, card holders: nothing to personalise
+        return True  # belts: nothing to personalise
     if key == "product_name" and fields.get("_items"):
         names = combo_names(fields)
         return all(names.get(i) for i in fields["_items"].split(","))  # combos: a name for every item
@@ -9783,7 +9783,7 @@ EXPORT_STATUSES = {"saved": "Saved order", "in_progress": "In progress", "collec
                    "waiting": "Waiting", "chat": "Chat only"}
 # product types for the filter (from the item each order is for)
 EXPORT_PRODUCTS = ["wallet", "purse", "clutch", "passport cover", "leather keychain", "keychain", "pen", "bottle",
-                   "bracelet", "kada", "rakhi", "chain", "luggage tag", "sunglasses cover", "other"]
+                   "bracelet", "kada", "rakhi", "chain", "luggage tag", "sunglasses cover", "card holder", "other"]
 
 
 def export_status(r, d) -> str:
