@@ -72,7 +72,8 @@ Owner's update of the BOT Rule sheet and Charm List (18 Dec 2026):
 - A message that only says the customer has a query ("query hai", "Query thi kuch", "kuch puchna hai", "mujhe kuch batana hai") gets the Query form.
 - The bot never asks the same question a third time when the customer is saying something else: the chat goes to the team ("Our team will read your message and reply here soon"), said once.
 - Delivery date ("kab aayega"), typed or in the form: "Please check your delivery date in the Flipkart app" on Flipkart numbers, the Meesho app on Meesho numbers. A needed-by date or faster dispatch also goes to the team.
-- "Send photo before dispatch", typed or in the form: the bot says "We will try." and the label says SEND PHOTO BEFORE DISPATCH.
+- "Send photo before dispatch", typed or in the form: the bot says "We will try to share the photo with you." (owner, 27 Dec 2026) and the label says SEND PHOTO BEFORE DISPATCH.
+- Shipping on direct orders (owner, 27 Dec 2026), by the parcel's total weight: below 500 g Rs 100 (usually 1 or 2 small items), 500 to 700 g Rs 200, above 700 g to 1 kg Rs 300. Above 1 kg the team confirms. Never added to a Meesho or Flipkart order; the bot tells it only when asked. An extra charm is always Rs 20, for direct orders too.
 - Cancel or return: the bot tells the customer to do it in the Flipkart / Meesho app, and it also goes to the team.
 - Gift wrap: the bot says it is Rs 40 with Yes / No buttons. On Yes it sends the payment QR (Settings > Bot setting > Gift wrap payment QR) and asks for the payment screenshot; the order's notes and label say GIFT WRAP Rs 40 - check payment screenshot in chat.
 - A new Order ID still gets a new order form. Old chats (no message in 24 hours) are sent nothing; they get the forms when they next write.

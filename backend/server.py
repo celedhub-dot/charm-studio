@@ -6807,7 +6807,7 @@ async def answer_query_form(cfg: Dict[str, Any], customer: str, q: Dict[str, Any
         return
     await flag_query(biz, customer, q, order_id, message)
     if topic == "photo":
-        reply = "We will try."
+        reply = PHOTO_REPLY
     elif topic == "delivery":
         reply = "Thank you! We've noted the date for our team. " + portal_reply(biz)
     elif topic == "cancel":
@@ -7340,6 +7340,16 @@ def sets_text(shown: Dict[str, Any]) -> str:
         for i, n in enumerate(names))
 
 
+# Owner (27 Dec 2026)
+PHOTO_REPLY = "We will try to share the photo with you."
+SHIPPING_FACTS = (
+    "Shipping charge on direct orders only (paid straight to the shop, not placed on Meesho or Flipkart), by the parcel's "
+    "total weight: below 500 g Rs 100 (1 or 2 small items such as wallets, diaries, keychains or pens: say Rs 100), 500 to 700 g Rs 200, above 700 g to 1 kg Rs 300. "
+    "Above 1 kg, or for 3 or more items without a weight, say only that the team will confirm the shipping charge. "
+    "On a Meesho or Flipkart order the customer pays the price shown there: never add this shipping charge. "
+    "Mention shipping charges only when the customer asks, and never tell the customer where to order or not to order.")
+
+
 async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
                       history: Optional[List[Dict[str, Any]]] = None, language: str = "", product: str = ""):
     """Return extracted details, reply action and customer-facing text in a single model turn."""
@@ -7367,6 +7377,7 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
         f"Shop policy facts (if a policy question isn't covered, say the team will confirm): "
         f"{((SETTINGS.get('bot') or {}).get('knowledge') or 'none given').strip()[:3000]}\n"
         + (f"More answers the shop approved (use them like the facts above):\n{LEARNED['facts']}\n" if LEARNED["facts"] else "")
+        + f"{SHIPPING_FACTS}\n"
         + f"{bot_rule.ai_text(BOT_RULE)[:8000]}\n"  # Rule (BOT Rule, Settings > Bot setting)
         + (f"Colours out of stock now, never offer them: {'; '.join(f'{n}: ' + ', '.join(c) for n, c in COLOURS_OUT.items())[:1500]}. "
            "Still return the colour the customer asks for.\n" if COLOURS_OUT else "")
@@ -8362,9 +8373,9 @@ async def _handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
             await send_wa(cfg, customer, await localize_reply(portal_reply(biz), language))
             return
         if PHOTO_ASK_RE.search(cleaned) and known:
-            # Owner: "send photo before dispatch": "We will try", and the label tells the packer
+            # Owner: "send photo before dispatch": PHOTO_REPLY, and the label tells the packer
             await flag_query(biz, customer, {"topic": "photo"}, known["order_id"], cleaned)
-            await send_wa(cfg, customer, await localize_reply("We will try.", language))
+            await send_wa(cfg, customer, await localize_reply(PHOTO_REPLY, language))
             return
     if cleaned and not courtesy and not photo_only and await chase_open_query(cfg, customer, cleaned, language):
         return

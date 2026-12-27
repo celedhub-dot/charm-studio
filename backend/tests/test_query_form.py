@@ -337,12 +337,12 @@ try:
         alerts = c.portal.call(server.query_alerts, [{"order_id": "357900002222000033", "channel": FLIP, "customer_phone": "919000001004"}])
         check(alerts == ["NEEDED BY 24 DEC"], "the label says NEEDED BY", alerts)
 
-        print("Photo before dispatch: 'We will try' and the label note")
+        print("Photo before dispatch: we will try to share it, and the label note")
         contact("919000001005")
         order("357900002222000044", "919000001005")
         n = len(sent)
         c.portal.call(server.handle_bot_message, CFG, "919000001005", "Please send me photo before dispatch")
-        check(texts(n) == ["We will try."] and inquiry("919000001005")["inquiry_topic"] == "photo", "typed: We will try", texts(n))
+        check(texts(n) == ["We will try to share the photo with you."] and inquiry("919000001005")["inquiry_topic"] == "photo", "typed: We will try", texts(n))
         stamp = server.add_alerts(server.order_stamp({"order_id": "357900002222000044", "product_name": "Asha"}),
                                   c.portal.call(server.query_alerts, [{"order_id": "357900002222000044"}]))
         check(isinstance(stamp[1][1], server.Alert) and stamp[1][1] == "SEND PHOTO BEFORE DISPATCH", "printed in red on the label", stamp[1][:3])

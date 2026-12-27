@@ -103,7 +103,7 @@ Older chats need a Meta template message (paid, needs approval). See the open qu
 
 **Bot replies to typed questions**
 - "Kab aayega" / delivery time: "Please check in the Flipkart app" on Flipkart numbers, "Meesho app" on Meesho numbers.
-- "Send photo": "We will try." The label gets the red photo note.
+- "Send photo": "We will try to share the photo with you." The label gets the red photo note.
 - Cancel or return: "Please cancel or return in the Flipkart/Meesho app." It also goes to the team, and the label gets the red CANCEL note.
 - Gift wrap: the bot asks for Rs 40. If the customer agrees, it sends the UPI QR (one QR, uploaded in BOT Rule) and "Please share the screenshot after payment".
   Label: "GIFT WRAP Rs 40 · check payment screenshot in chat".
