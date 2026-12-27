@@ -26,6 +26,7 @@ const loaders = {
   CustomerData: pageLoader(() => import("./pages/CustomerData")),
   CustomerDatabase: pageLoader(() => import("./pages/CustomerDatabase")),
   Products: pageLoader(() => import("./pages/Products")),
+  DirectPrice: pageLoader(() => import("./pages/DirectPrice")),
   WhatsAppExtract: pageLoader(() => import("./pages/WhatsAppExtract")),
   WhatsAppBot: pageLoader(() => import("./pages/WhatsAppBot")),
   Settings: pageLoader(() => import("./pages/Settings")),
@@ -38,6 +39,7 @@ const StaffInquiries = lazy(loaders.StaffInquiries);
 const CustomerData = lazy(loaders.CustomerData);
 const CustomerDatabase = lazy(loaders.CustomerDatabase);
 const Products = lazy(loaders.Products);
+const DirectPrice = lazy(loaders.DirectPrice);
 const WhatsAppExtract = lazy(loaders.WhatsAppExtract);
 const WhatsAppBot = lazy(loaders.WhatsAppBot);
 const Settings = lazy(loaders.Settings);
@@ -173,6 +175,7 @@ function AppRoutes() {
           <Route path="extract" element={<WhatsAppExtract />} />
           <Route path="labels" element={<LabelStudio />} />
           <Route path="products" element={<Products />} />
+          <Route path="direct-price" element={<DirectPrice />} />
           <Route path="bot" element={<WhatsAppBot />} />
           <Route path="settings" element={<Settings />} />
           <Route path="*" element={<Navigate to="/" replace />} />

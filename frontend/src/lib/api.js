@@ -352,6 +352,17 @@ export const addItem = (item) => api.post("/catalogue/items", item).then((r) => 
 export const getListings = (q = "", limit = 50, offset = 0, filters = {}) =>
   api.get("/catalogue/listings", { params: { q, limit, offset, ...filters } }).then((r) => r.data);
 export const getNewSkus = (q = "", marketplace = "") => api.get("/catalogue/new-skus", { params: { q, marketplace } }).then((r) => r.data);
+// Direct Order Price; the costs are only for the owner
+export const getPriceItems = () => api.get("/direct-price/items").then((r) => r.data);
+export const getPriceSkus = (q) => api.get("/direct-price/skus", { params: { q } }).then((r) => r.data.skus);
+export const quoteDirectPrice = (data) => api.post("/direct-price/quote", data).then((r) => r.data);
+export const getPriceCosts = () => api.get("/direct-price/costs").then((r) => r.data);
+export const savePriceCosts = (data) => api.put("/direct-price/costs", data).then((r) => r.data);
+export const importPriceCosts = (file) => {
+  const form = new FormData();
+  form.append("file", file);
+  return api.post("/direct-price/import", form).then((r) => r.data);
+};
 export const getNewSkuCount = () => api.get("/catalogue/new-skus/count").then((r) => r.data.count);
 export const dismissNewSku = (marketplace, sku) => api.post("/catalogue/new-skus/dismiss", { marketplace, sku }).then((r) => r.data);
 export const saveListing = (data) => api.put("/catalogue/listing", data).then((r) => r.data);

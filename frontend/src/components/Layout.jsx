@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
-import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode, Star, AddressBook } from "@phosphor-icons/react";
+import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode, Star, AddressBook, Calculator } from "@phosphor-icons/react";
 import ChatAlerts from "./ChatAlerts";
 import BrandMark, { useBrandLogo } from "./BrandMark";
 import { cn } from "../lib/utils";
@@ -19,6 +19,7 @@ export const NAV = [
   { to: "/extract", label: "WhatsApp Extract", icon: ChatsCircle, id: "extract" },
   { to: "/labels", label: "Label Studio", icon: Tag, id: "labels" },
   { to: "/products", label: "Products & SKUs", icon: Barcode, id: "products", badge: "new_skus" },
+  { to: "/direct-price", label: "Direct Order Price", icon: Calculator, id: "direct-price" },
   { to: "/bot", label: "WhatsApp Bot", icon: Robot, id: "bot" },
 ];
 // Pages with wide tables use the whole screen width (no horizontal scrolling)
@@ -30,7 +31,7 @@ function allowed(me, path) {
   if (path === "/settings") return true; // at least "Account": their own password and phone
   const id = NAV.find((item) => item.to === path)?.id;
   if (me?.hidden?.includes(id)) return false; // switched off by the owner for this login
-  return me?.role !== "employee" || id === "bot" || me.permissions.includes(pagePermissions[path]);
+  return me?.role !== "employee" || id === "bot" || id === "direct-price" || me.permissions.includes(pagePermissions[path]);
 }
 
 function Logo({ shopName }) {

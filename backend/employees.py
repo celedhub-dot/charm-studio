@@ -32,7 +32,7 @@ ENDPOINTS = {
     "pdf_analyze": ("labels",), "pdf_annotate": ("labels",), "engraving_txt_from_filled": ("labels",), "pdf_preview": ("labels",), "label_saved_state": ("labels",), "label_record": ("labels", "customers"), "product_photo": (),
     "list_wa_numbers": ("chats",), "team_post": ("chats", "team"), "team_file": ("chats", "team"), "get_settings": (), "extract_options": (),
     "product_names": (), "item_colours": (), "save_item_colours": ("create",), "add_main_category": ("create",), "add_product_name": ("create",), "catalogue_listings": (), "save_listing": ("create",), "new_skus_list": (), "new_skus_count": (), "dismiss_new_sku": ("create",), "customer_database": ("customers",), "export_customer_database": ("customers", "exports"), "upload_customer_returns": ("customers", "create"),
-    "get_bot_rule": ("bot_rule",), "save_bot_rule": ("bot_rule",), "publish_order_form": ("bot_rule",),
+    "direct_price_items": (), "direct_price_skus": (), "direct_price_quote": (), "get_bot_rule": ("bot_rule",), "save_bot_rule": ("bot_rule",), "publish_order_form": ("bot_rule",),
 }
 
 # ---------------------------------------------------------------------------
@@ -43,7 +43,8 @@ ENDPOINTS = {
 PAGES = {
     "dashboard": "Dashboard", "chats": "Chats", "important": "Important Chat/Order", "staff-inquiries": "Team Inquiry Chat",
     "customer-data": "Customer Order Data", "customer-database": "Customer Database", "orders": "Orders",
-    "extract": "WhatsApp Extract", "labels": "Label Studio", "products": "Products & SKUs", "bot": "WhatsApp Bot",
+    "extract": "WhatsApp Extract", "labels": "Label Studio", "products": "Products & SKUs",
+    "direct-price": "Direct Order Price", "bot": "WhatsApp Bot",
 }
 SETTINGS_PAGES = {
     "set-employee": "Employee access", "set-whatsapp": "WhatsApp numbers", "set-saved": "Saved contacts",
@@ -73,6 +74,7 @@ SECTION_OF = {
     **dict.fromkeys(("stats", "label_order_counts", "label_order_list"), {"dashboard"}),
     **dict.fromkeys(("extract", "extract_bulk_file", "save_ai_settings"), {"extract"}),
     **dict.fromkeys(("pdf_analyze", "pdf_preview", "pdf_annotate", "engraving_txt_from_filled", "label_saved_state"), {"labels"}),
+    **dict.fromkeys(("direct_price_items", "direct_price_skus", "direct_price_quote"), {"direct-price"}),
     "label_record": {"products"}, "new_skus_list": {"products"},
     **dict.fromkeys(("dismiss_new_sku", "save_listing", "add_item", "add_product_name", "save_item_colours", "add_main_category"),
                     {"products", "labels", "dashboard"}),

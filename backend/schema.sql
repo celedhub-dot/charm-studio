@@ -516,3 +516,24 @@ ALTER TABLE password_resets ADD COLUMN IF NOT EXISTS who text NOT NULL DEFAULT '
 -- Pages switched off for this login (NULL: never changed, so the usual ones)
 ALTER TABLE employee_access ADD COLUMN IF NOT EXISTS hidden text[];
 ALTER TABLE developer_access ADD COLUMN IF NOT EXISTS hidden text[];
+-- Direct order price (owner, 27 Dec 2026): costs from the owner's costing sheet. Only the owner sees them.
+CREATE TABLE IF NOT EXISTS price_items (
+    name     text PRIMARY KEY,
+    cost     double precision NOT NULL,
+    position int NOT NULL DEFAULT 0
+);
+ALTER TABLE price_items ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS price_skus (
+    sku     text PRIMARY KEY,
+    parts   jsonb NOT NULL,       -- {"MK Wallet": 1, "Diary": 2}
+    packing double precision      -- NULL: the usual packing cost
+);
+ALTER TABLE price_skus ENABLE ROW LEVEL SECURITY;
+CREATE TABLE IF NOT EXISTS price_rules (
+    id         int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    min_profit double precision,  -- each piece; NULL: not set yet, so nothing is quoted
+    packing    double precision NOT NULL DEFAULT 0,
+    gst        double precision NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE price_rules ENABLE ROW LEVEL SECURITY;
