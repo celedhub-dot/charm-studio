@@ -7343,11 +7343,14 @@ def sets_text(shown: Dict[str, Any]) -> str:
 # Owner (27 Dec 2026)
 PHOTO_REPLY = "We will try to share the photo with you."
 SHIPPING_FACTS = (
-    "Shipping charge on direct orders only (paid straight to the shop, not placed on Meesho or Flipkart), by the parcel's "
+    "Direct order: the customer has no Order ID and wants to buy straight from the shop, paying online in advance. Cash on "
+    "delivery (COD) is not available for direct orders now. The price is the item price plus shipping; the team confirms the "
+    "item price, never give or estimate it yourself. Only the team confirms a payment: never say a payment is received or "
+    "confirmed yourself, say the team will check and confirm it. Shipping charge, on direct orders only, by the parcel's "
     "total weight: below 500 g Rs 100 (1 or 2 small items such as wallets, diaries, keychains or pens: say Rs 100), 500 to 700 g Rs 200, above 700 g to 1 kg Rs 300. "
     "Above 1 kg, or for 3 or more items without a weight, say only that the team will confirm the shipping charge. "
     "On a Meesho or Flipkart order the customer pays the price shown there: never add this shipping charge. "
-    "Mention shipping charges only when the customer asks, and never tell the customer where to order or not to order.")
+    "Mention direct orders and shipping charges only when the customer asks, and never tell the customer where to order or not to order.")
 
 
 async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],

@@ -126,6 +126,7 @@ try:
         prompt = SEEN[-1][1]
         check("English letters only" in prompt and "Dispatch in 1 day" in prompt and "4-6 days" in prompt, "the bot is given the approved answers", prompt[-400:])
         check("below 500 g Rs 100" in prompt and "500 to 700 g Rs 200" in prompt, "and the direct order shipping charges")
+        check("(COD) is not available for direct orders" in prompt and "Only the team confirms a payment" in prompt, "and that direct orders are paid online, confirmed by the team")
         c.patch(f"/api/bot-learning/{got['approved'][0]['id']}", headers=H(tok), json={"status": "ignored"})
         c.post("/api/bot-learning/scan", headers=H(tok))
         got = c.get("/api/bot-learning", headers=H(tok)).json()
