@@ -10124,13 +10124,15 @@ async def update_staff_inquiry(label: str, phone: str, payload: StaffInquiryUpda
 @api.get("/inbox/conversations")
 async def inbox_conversations(
     q: Optional[str] = None, number: Optional[str] = None, limit: int = 60, archived: bool = False, unread: bool = False,
-    important: bool = False,
+    important: bool = False, booking: bool = False,
 ):
     conds: List[str] = []
     args: List[Any] = []
     ranking = ""  # a typo-tolerant search puts direct matches first
     if important:  # the Important page: every marked chat, archived or not
         conds.append("c.important_at IS NOT NULL")
+    elif booking:  # the Required Order Booking page, the same way
+        conds.append("c.booking_at IS NOT NULL")
     elif not (q and q.strip()):  # searching looks through archived chats too
         conds.append("c.archived" if archived else "NOT c.archived")
     if number:
@@ -10176,8 +10178,8 @@ async def inbox_conversations(
     if unread:
         conds.append(f"(c.unread > 0 OR {TEAM_UNREAD_SQL.format(me=me)} > 0)")
     args.append(max(1, min(limit, 1000)))
-    # Important: newest message first, pins don't count there
-    pins = "" if important else "(c.pinned_at IS NOT NULL AND NOT c.archived) DESC, c.pinned_at DESC NULLS LAST, "
+    # Important and Required Order Booking: newest message first, pins don't count there
+    pins = "" if important or booking else "(c.pinned_at IS NOT NULL AND NOT c.archived) DESC, c.pinned_at DESC NULLS LAST, "
     rows = await db().fetch(
         f"""SELECT c.*, EXISTS (SELECT 1 FROM saved_contacts s WHERE s.phone = c.customer_phone) AS saved_contact, (SELECT count(*) FROM orders o WHERE o.customer_phone = c.customer_phone
                           AND c.customer_phone <> '') AS order_count, {TEAM_UNREAD_SQL.format(me=me)} AS team_unread
@@ -10196,25 +10198,26 @@ TEAM_UNREAD_SQL = """(CASE WHEN c.chat_kind = 'group' THEN (SELECT count(*) FROM
 
 
 @api.get("/inbox/unread")
-async def inbox_unread(number: str = "", archived: bool = False, important: bool = False):
-    """Unread counts. shown: the messages behind the list's Unread filter (this number; archived or not, or the Important page)."""
+async def inbox_unread(number: str = "", archived: bool = False, important: bool = False, booking: bool = False):
+    """Unread counts. shown: the messages behind the list's Unread filter (this number; archived or not, or the Important
+    or Required Order Booking page). booking: the chats waiting on that page, read or not."""
     # all in one query: each trip to the database takes longer than the counting
     row = await db().fetchrow(
         f"SELECT (SELECT COALESCE(sum(c.unread + {TEAM_UNREAD_SQL.format(me=1)}), 0) FROM wa_contacts c "
-        "WHERE (c.unread > 0 OR c.chat_kind = 'group') AND (CASE WHEN $4 THEN c.important_at IS NOT NULL ELSE c.archived = $2 END) "
+        "WHERE (c.unread > 0 OR c.chat_kind = 'group') AND (CASE WHEN $4 THEN c.important_at IS NOT NULL WHEN $5 THEN c.booking_at IS NOT NULL ELSE c.archived = $2 END) "
         "AND ($3 = '' OR c.number_label = $3)) AS shown, extra.*, totals.* FROM "
         "(SELECT COALESCE(sum(t.team) FILTER (WHERE t.chat_kind = 'group'), 0) AS team, "
         "COALESCE(sum(t.unread + t.team) FILTER (WHERE t.important_at IS NOT NULL), 0) AS important "
         f"FROM (SELECT c.chat_kind, c.unread, c.important_at, {TEAM_UNREAD_SQL.format(me=1)} AS team FROM wa_contacts c "
         "WHERE (c.chat_kind = 'group' OR c.important_at IS NOT NULL) AND NOT c.muted) t) extra, "
         "(SELECT COALESCE(sum(unread) FILTER (WHERE NOT muted), 0) AS unread, "  # muted chats don't add to the count
-        "count(*) FILTER (WHERE archived) AS archived, "
+        "count(*) FILTER (WHERE archived) AS archived, count(*) FILTER (WHERE booking_at IS NOT NULL) AS booking, "
         "COALESCE(sum(unread) FILTER (WHERE NOT muted AND inquiry_status IN ('open','in_progress')), 0) AS staff_unread, "
         "COALESCE(sum(unread) FILTER (WHERE archived AND NOT muted), 0) AS archived_unread FROM wa_contacts) totals",
-        current_user.get(), archived, number, important)
+        current_user.get(), archived, number, important, booking)
     return {"unread": int(row["unread"]), "archived": int(row["archived"]), "archived_unread": int(row["archived_unread"]),
             "shown": int(row["shown"]), "team_unread": int(row["team"]), "staff_unread": int(row["staff_unread"]),
-            "important_unread": int(row["important"])}
+            "important_unread": int(row["important"]), "booking": int(row["booking"])}
 
 
 @api.get("/inbox/alerts")
@@ -10547,6 +10550,7 @@ class ChatStateIn(BaseModel):
     saved: Optional[bool] = None  # true = saved contact (bot never replies or reads), on every number
     important: Optional[bool] = None  # true = on the Important Chat/Order page; false also drops its note
     important_note: Optional[str] = Field(None, max_length=300)  # team only, never sent to the customer
+    booking: Optional[bool] = None  # true = on the Required Order Booking page
 
 
 class SavedContactIn(BaseModel):
@@ -10640,7 +10644,7 @@ async def saved_contacts_import(file: UploadFile = File(...)):
 
 @api.patch("/inbox/conversations/{label}/{phone}")
 async def inbox_chat_state(label: str, phone: str, payload: ChatStateIn):
-    """Pin, mute, archive, mark as Important, or mark a chat read/unread (shared by the whole team)."""
+    """Pin, mute, archive, mark as Important or for order booking, or mark a chat read/unread (shared by the whole team)."""
     sets: List[str] = []
     args: List[Any] = [label, phone]
     if payload.pinned is not None:
@@ -10659,6 +10663,8 @@ async def inbox_chat_state(label: str, phone: str, payload: ChatStateIn):
         args.append(payload.important_note.strip())  # a note only stays on a chat that is marked
         sets.append("important_note = " + (f"${len(args)}::text" if payload.important
                                            else f"CASE WHEN important_at IS NULL THEN '' ELSE ${len(args)}::text END"))
+    if payload.booking is not None:
+        sets.append("booking_at = COALESCE(booking_at, now())" if payload.booking else "booking_at = NULL")
     if payload.unread is not None:
         sets.append("unread = GREATEST(unread, 1)" if payload.unread else "unread = 0")
     if payload.saved is not None:

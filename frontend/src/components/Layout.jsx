@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useState } from "react";
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
-import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode, Star, AddressBook, Calculator } from "@phosphor-icons/react";
+import { SquaresFour, Package, ChatsCircle, ChatCenteredText, Tag, Robot, List, X, SignOut, GearSix, Barcode, Star, AddressBook, Calculator, ClipboardText } from "@phosphor-icons/react";
 import ChatAlerts from "./ChatAlerts";
 import BrandMark, { useBrandLogo } from "./BrandMark";
 import { cn } from "../lib/utils";
@@ -12,6 +12,7 @@ export const NAV = [
   { to: "/", label: "Dashboard", icon: SquaresFour, id: "dashboard" },
   { to: "/chats", label: "Chats", icon: ChatCenteredText, id: "chats", badge: "unread" },
   { to: "/important", label: "Important Chat/Order", icon: Star, id: "important", badge: "important_unread" },
+  { to: "/order-booking", label: "Required Order Booking", icon: ClipboardText, id: "order-booking", badge: "booking" },
   { to: "/staff-inquiries", label: "Team Inquiry Chat", icon: ChatsCircle, id: "staff-inquiries", badge: "staff_unread" },
   { to: "/customer-data", label: "Customer Order Data", icon: ChatsCircle, id: "customer-data" },
   { to: "/customer-database", label: "Customer Database", icon: AddressBook, id: "customer-database" },
@@ -25,7 +26,7 @@ export const NAV = [
 // Pages with wide tables use the whole screen width (no horizontal scrolling)
 const WIDE_PAGES = ["/orders", "/customer-data", "/customer-database"];
 const SETTINGS_NAV ={ to: "/settings", label: "Settings", icon: GearSix, id: "settings" };
-const pagePermissions = { "/": "dashboard", "/chats": "chats", "/important": "chats", "/staff-inquiries": "chats", "/customer-data": "customers", "/customer-database": "customers",
+const pagePermissions = { "/": "dashboard", "/chats": "chats", "/important": "chats", "/order-booking": "chats", "/staff-inquiries": "chats", "/customer-data": "customers", "/customer-database": "customers",
   "/orders": "orders", "/extract": "extract", "/labels": "labels", "/products": "create" };
 function allowed(me, path) {
   if (path === "/settings") return true; // at least "Account": their own password and phone
@@ -96,13 +97,16 @@ function useUnreadCounts(enabled) {
           unread: (d.unread || 0) + (d.team_unread || 0),
           staff_unread: d.staff_unread || 0,
           important_unread: d.important_unread || 0,
+          booking: d.booking || 0, // chats waiting, read or not
         }))
         .catch(() => {});
     load();
     const t = setInterval(load, 15000);
+    window.addEventListener("booking-changed", load);
     return () => {
       alive = false;
       clearInterval(t);
+      window.removeEventListener("booking-changed", load);
     };
   }, [enabled]);
   return counts;
@@ -203,7 +207,7 @@ export default function Layout() {
         <div className="px-2">
           <Logo shopName={shopName} />
         </div>
-        <div className="mt-8 flex-1">
+        <div className="-mx-2 my-4 min-h-0 flex-1 overflow-y-auto px-2 [scrollbar-width:thin] pt-2">
           <NavItems />
         </div>
         <AccountBox />
@@ -238,8 +242,10 @@ export default function Layout() {
                 <X size={20} />
               </button>
             </div>
-            <NavItems onNavigate={() => setOpen(false)} />
-            <div className="mt-auto border-t border-line pt-3">
+            <div className="-mx-2 mb-3 min-h-0 flex-1 overflow-y-auto px-2 [scrollbar-width:thin]">
+              <NavItems onNavigate={() => setOpen(false)} />
+            </div>
+            <div className="border-t border-line pt-3">
               <AccountBox onNavigate={() => setOpen(false)} testPrefix="mobile-" />
             </div>
           </div>

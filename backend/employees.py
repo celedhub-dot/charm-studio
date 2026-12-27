@@ -41,7 +41,7 @@ ENDPOINTS = {
 # "Account" (their own password and phone) can't be switched off.
 # ---------------------------------------------------------------------------
 PAGES = {
-    "dashboard": "Dashboard", "chats": "Chats", "important": "Important Chat/Order", "staff-inquiries": "Team Inquiry Chat",
+    "dashboard": "Dashboard", "chats": "Chats", "important": "Important Chat/Order", "order-booking": "Required Order Booking", "staff-inquiries": "Team Inquiry Chat",
     "customer-data": "Customer Order Data", "customer-database": "Customer Database", "orders": "Orders",
     "extract": "WhatsApp Extract", "labels": "Label Studio", "products": "Products & SKUs",
     "direct-price": "Direct Order Price", "bot": "WhatsApp Bot",
@@ -55,7 +55,7 @@ SECTIONS = {**PAGES, **SETTINGS_PAGES}
 NOT_FOR_STAFF = {"set-employee", "set-security"}
 STAFF_HIDDEN = {"bot"} | set(SETTINGS_PAGES) - {"set-botrule"}  # off for staff until the owner switches them on
 
-_CHATS = {"chats", "important", "staff-inquiries"}
+_CHATS = {"chats", "important", "order-booking", "staff-inquiries"}
 _ORDERS = {"orders", "labels", "extract"} | _CHATS
 # action -> the pages it belongs to; refused only when all of them are off. Actions every page needs are not here.
 SECTION_OF = {

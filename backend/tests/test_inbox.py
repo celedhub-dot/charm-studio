@@ -275,6 +275,21 @@ try:
         r = c.patch(base + B, headers=H(tok), json={"important": False}).json()
         check(r["important_at"] is None and r["important_note"] == "" and B not in imp() and B in order(), "removed: off the page, still in Chats")
         c.patch(base + A, headers=H(tok), json={"important": False})
+
+        print("Required Order Booking page")
+        book = lambda **p: order(booking="true", **p)  # noqa: E731
+        check(book() == [] and count()["booking"] == 0, "empty until someone moves a chat there", book())
+        r = c.patch(base + B, headers=H(tok), json={"booking": True, "unread": False}).json()
+        since = r["booking_at"]
+        check(since and r["important_at"] is None and book() == [B] and B in order() and B not in imp(), "moved chat: on the page and still in Chats, not Important", r)
+        check(count()["booking"] == 1 and count()["important_unread"] == 0, "the badge counts waiting chats, read or not", count())
+        check(c.patch(base + B, headers=H(tok), json={"booking": True}).json()["booking_at"] == since, "moving it twice changes nothing")
+        check(book(unread="true") == [] and count(booking="true")["shown"] == 0, "Unread filter: none unread")
+        c.patch(base + B, headers=H(tok), json={"unread": True, "archived": True})
+        check(book(unread="true") == [B] and count(booking="true")["shown"] == 1 and B not in order(), "an archived chat stays on the page", count(booking="true"))
+        check(book(q="zzz-no-such-text") == [] and book(q=B) == [B], "search stays inside the page")
+        r = c.patch(base + B, headers=H(tok), json={"archived": False, "unread": False, "booking": False}).json()
+        check(r["booking_at"] is None and book() == [] and B in order() and count()["booking"] == 0, "removed: off the page, still in Chats")
         check(c.patch(base + "910000000000", headers=H(tok), json={"pinned": True}).status_code == 404, "unknown chat: not found")
         c.post(hook, json=meta_payload([text_msg("wamid.BACK2", A, "Order 123456789012-1 thanks")]))  # for the checks below
 

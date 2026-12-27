@@ -181,6 +181,9 @@ ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS archived  boolean NOT NULL DEFA
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS important_at   timestamptz;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS important_note text NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS wa_contacts_important_idx ON wa_contacts (last_message_at DESC) WHERE important_at IS NOT NULL;
+-- Required Order Booking page (owner, 27 Dec 2026): chats whose order the team still has to book
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS booking_at timestamptz;
+CREATE INDEX IF NOT EXISTS wa_contacts_booking_idx ON wa_contacts (last_message_at DESC) WHERE booking_at IS NOT NULL;
 
 -- Lock the tables away from Supabase's public REST API (anon/authenticated keys).
 -- The backend connects as the table owner, which is not affected by RLS.

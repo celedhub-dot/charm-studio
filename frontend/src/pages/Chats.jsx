@@ -33,6 +33,7 @@ import {
   PencilSimple,
   Star,
   NotePencil,
+  ClipboardText,
 } from "@phosphor-icons/react";
 import {
   getConversations,
@@ -179,8 +180,9 @@ function LoadMore({ onMore }) {
 function ConversationList({
   items, loading, selected, onSelect, query, setQuery, numbers, number, setNumber,
   archivedView, setArchivedView, archivedInfo, onChatChanged, onChatDeleted, limit, onMore, onTop, loadingMore, unreadOnly, setUnreadOnly,
-  picked, onPick, important, searching,
+  picked, onPick, section, searching,
 }) {
+  const important = section === "important";
   const [noteFor, setNoteFor] = useState(null); // the Important chat whose note is being written
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -239,7 +241,7 @@ function ConversationList({
           </button>
         ) : (
           !query &&
-          !important &&
+          !section &&
           archivedInfo.archived > 0 && (
             <button
               type="button"
@@ -261,7 +263,7 @@ function ConversationList({
           <RowsSkeleton rows={9} height="h-16" className="p-3" />
         ) : items.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted">
-            {query ? "No chats match your search." : unreadOnly ? "No unread messages." : archivedView ? "No archived chats." : important ? "No important chats yet. Open Chats, click the 3 dots on a chat and choose Move to Important." : "No chats yet."}
+            {query ? "No chats match your search." : unreadOnly ? "No unread messages." : archivedView ? "No archived chats." : important ? "No important chats yet. Open Chats, click the 3 dots on a chat and choose Move to Important." : section === "booking" ? "No orders waiting to be booked. Open Chats, click the 3 dots on a chat and choose Move to Required Order Booking." : "No chats yet."}
           </p>
         ) : (
           items.map((c) => {
@@ -310,8 +312,11 @@ function ConversationList({
                     {!important && c.important_at && (
                       <Star size={15} weight="fill" className="shrink-0 text-[#E0A100]" aria-label={c.important_note ? `Important: ${c.important_note}` : "Important"} data-testid="important-star" />
                     )}
-                    {important && c.archived && <Archive size={15} className="shrink-0 text-[#8696A0]" aria-label="Archived" />}
-                    {!important && c.pinned_at && !c.archived && <PushPin size={15} weight="fill" className="shrink-0 text-[#8696A0]" aria-label="Pinned" />}
+                    {section !== "booking" && c.booking_at && (
+                      <ClipboardText size={15} weight="fill" className="shrink-0 text-[#E0A100]" aria-label="Required Order Booking" data-testid="booking-mark" />
+                    )}
+                    {section && c.archived && <Archive size={15} className="shrink-0 text-[#8696A0]" aria-label="Archived" />}
+                    {!section && c.pinned_at && !c.archived && <PushPin size={15} weight="fill" className="shrink-0 text-[#8696A0]" aria-label="Pinned" />}
                     {c.team_unread > 0 && (
                       <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[#7C4DBA] px-1.5 text-[11px] font-semibold text-white" title="New team messages" data-testid="team-unread">
                         {c.team_unread}
@@ -1414,8 +1419,10 @@ function Thread({ sel, onBack, onSent, onDeleted }) {
 }
 
 /* ---------- Page ---------- */
-/** The Chats page, and with `important` the "Important Chat/Order" page: only the chats the team marked. */
-export default function Chats({ important = false }) {
+const TITLES = { important: "Important Chat/Order", booking: "Required Order Booking" };
+const MARKS = { important: "important_at", booking: "booking_at" };
+/** The Chats page, and with `section` the "Important Chat/Order" or "Required Order Booking" page: only the chats the team marked. */
+export default function Chats({ section = "" }) {
   const [params, setParams] = useSearchParams();
   const [loaded, setItems] = useState([]); // what the server last sent
   const [loadedFor, setLoadedFor] = useState(""); // the search it was for
@@ -1450,7 +1457,7 @@ export default function Chats({ important = false }) {
     running.current?.abort();
     const request = (running.current = new AbortController());
     try {
-      const list = await getConversations(typed, number, archivedView, limit, unreadOnly, important, request.signal);
+      const list = await getConversations(typed, number, archivedView, limit, unreadOnly, section, request.signal);
       if (request.signal.aborted) return;
       setLoadedFor(typed);
       if (!typed) setUnsearched(list);
@@ -1469,23 +1476,23 @@ export default function Chats({ important = false }) {
         setLoading(false);
       }
     }
-  }, [typed, number, archivedView, limit, unreadOnly, important]);
+  }, [typed, number, archivedView, limit, unreadOnly, section]);
 
   // The unread counts load on their own: the list never waits for them
   const countsFor = useRef(""); // the filters now chosen: a late answer for other ones is dropped
   const counting = useRef(0);
   const loadCounts = useCallback(async () => {
-    const filters = (countsFor.current = `${number}|${archivedView}|${important}`);
+    const filters = (countsFor.current = `${number}|${archivedView}|${section}`);
     counting.current++;
     try {
-      const counts = await getUnread(number, archivedView, important);
+      const counts = await getUnread(number, archivedView, section);
       if (filters === countsFor.current) setArchivedInfo(counts);
     } catch (e) {
       /* keep the last counts while polling */
     } finally {
       counting.current--;
     }
-  }, [number, archivedView, important]);
+  }, [number, archivedView, section]);
   const refresh = () => {
     load();
     loadCounts();
@@ -1519,12 +1526,12 @@ export default function Chats({ important = false }) {
   const sameChat = (a, b) => a.number_label === b.number_label && a.customer_phone === b.customer_phone;
   const chatChanged = (updated) => {
     // show the change straight away (a chat archived/unarchived leaves this list), then refresh from the server
-    const pinned = (x) => (!important && x.pinned_at && !x.archived ? 1 : 0);
-    const pinOrder = (a, b) => (important ? 0 : (b.pinned_at || "").localeCompare(a.pinned_at || ""));
+    const pinned = (x) => (!section && x.pinned_at && !x.archived ? 1 : 0);
+    const pinOrder = (a, b) => (section ? 0 : (b.pinned_at || "").localeCompare(a.pinned_at || ""));
     changeLists((list) =>
       list
         .map((x) => (sameChat(x, updated) ? { ...x, ...updated } : x))
-        .filter((x) => (important ? !!x.important_at : query.trim() || !!x.archived === archivedView))
+        .filter((x) => (section ? !!x[MARKS[section]] : query.trim() || !!x.archived === archivedView))
         .sort((a, b) => pinned(b) - pinned(a) || pinOrder(a, b) || b.last_message_at.localeCompare(a.last_message_at))
     );
     refresh();
@@ -1565,14 +1572,14 @@ export default function Chats({ important = false }) {
       <div className="flex h-[calc(100vh-57px)] min-h-[480px] overflow-hidden border-line bg-white lg:h-screen">
         <div className={cn("w-full shrink-0 border-r border-line lg:w-80", sel ? "hidden lg:block" : "block")}>
           <div className="flex items-center justify-between border-b border-line px-4 py-3">
-            <h1 className="font-heading text-lg font-extrabold">{important ? "Important Chat/Order" : "Chats"}</h1>
+            <h1 className="font-heading text-lg font-extrabold">{TITLES[section] || "Chats"}</h1>
             <div className="flex items-center gap-3">
-              {!important && numbers.every((n) => n.history) && (
+              {!section && numbers.every((n) => n.history) && (
                 <Link to="/settings?tab=whatsapp" className="text-xs font-medium text-forest hover:underline">
                   Add a number
                 </Link>
               )}
-              {owner && !important && !picked && items.length > 0 && (
+              {owner && !section && !picked && items.length > 0 && (
                 <button type="button" onClick={() => setPicked(new Set())} className="text-xs font-medium text-forest hover:underline" data-testid="chats-select"
                   title="Choose several chats to delete">
                   Select
@@ -1636,7 +1643,7 @@ export default function Chats({ important = false }) {
               onTop={() => setLimit(CHATS_STEP)} // back at the top: refresh only the newest chats again
               picked={picked}
               onPick={pick}
-              important={important}
+              section={section}
             />
           </div>
         </div>

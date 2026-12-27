@@ -17,6 +17,7 @@ import {
   AddressBook,
   Star,
   NotePencil,
+  ClipboardText,
 } from "@phosphor-icons/react";
 import { ConfirmDialog } from "./ui/overlays";
 import ExportChatDialog from "./ExportChatDialog";
@@ -25,9 +26,9 @@ import { setChatState, clearChat, deleteChat, errorMessage } from "../lib/api";
 import { cn } from "../lib/utils";
 
 const fmtPhone = (p) => ((p || "").startsWith("g-") ? "this group" : /^[A-Z]{2}\./.test(p || "") ? "this customer" : p ? `+${p}` : "");
-const MENU_W = 216;
+const MENU_W = 272;
 
-/** The ⋮ menu on a chat in the list: archive, mute, pin, Important, read/unread, clear, delete. */
+/** The ⋮ menu on a chat in the list: archive, mute, pin, Important, order booking, read/unread, clear, delete. */
 export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread }) {
   const [pos, setPos] = useState(null); // where the open menu sits (fixed, so the list's scroll never cuts it off)
   const [confirm, setConfirm] = useState(null); // "clear" | "delete" | "export" | "note"
@@ -72,6 +73,7 @@ export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread })
       }
       const updated = await setChatState(chat.number_label, chat.customer_phone, state);
       onChanged(updated);
+      if ("booking" in state) window.dispatchEvent(new Event("booking-changed")); // the menu's number
       if (done) toast.success(done);
     } catch (err) {
       toast.error(errorMessage(err));
@@ -118,6 +120,9 @@ export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread })
       ? { icon: Star, filled: true, label: "Remove from Important", run: () => change({ important: false }, "Removed from Important") }
       : { icon: Star, label: "Move to Important", run: () => change({ important: true }, "Added to Important Chat/Order") },
     chat.important_at && { icon: NotePencil, label: chat.important_note ? "Edit important note" : "Add important note", run: () => ask("note") },
+    chat.booking_at
+      ? { icon: ClipboardText, filled: true, label: "Remove from Order Booking", run: () => change({ booking: false }, "Removed from Required Order Booking") }
+      : { icon: ClipboardText, label: "Move to Required Order Booking", run: () => change({ booking: true }, "Added to Required Order Booking") },
     chat.unread > 0
       ? { icon: CheckCircle, label: "Mark as read", run: () => change({ unread: false }) }
       : { icon: ChatCircleDots, label: "Mark as unread", run: () => change({ unread: true }) },

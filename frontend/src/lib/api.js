@@ -246,15 +246,15 @@ export const deleteWaNumber = (id) => api.delete(`/wa/numbers/${id}`).then((r) =
 export const checkWaNumber = (id) => api.post(`/wa/numbers/${id}/check`).then((r) => r.data);
 export const waConversations = () => api.get("/wa/conversations").then((r) => r.data);
 
-// Chats (team inbox)
+// Chats (team inbox). section: "important" or "booking" for only the chats on that page
 const threadPath = (label, phone) => `/inbox/conversations/${encodeURIComponent(label)}/${encodeURIComponent(phone)}`;
-export const getConversations = (q, number, archived = false, limit = undefined, unread = false, important = false, signal = undefined) =>
+export const getConversations = (q, number, archived = false, limit = undefined, unread = false, section = "", signal = undefined) =>
   api
-    .get("/inbox/conversations", { signal, params: { q: q || undefined, number: number || undefined, archived: archived || undefined, limit, unread: unread || undefined, important: important || undefined } })
+    .get("/inbox/conversations", { signal, params: { q: q || undefined, number: number || undefined, archived: archived || undefined, limit, unread: unread || undefined, ...(section && { [section]: true }) } })
     .then((r) => r.data);
 export const getThread = (label, phone) => api.get(threadPath(label, phone)).then((r) => r.data);
 export const deleteChat = (label, phone) => api.delete(threadPath(label, phone)).then((r) => r.data);
-// { pinned, muted, archived, unread, important }: any of them, true/false; important_note: text for the team
+// { pinned, muted, archived, unread, important, booking }: any of them, true/false; important_note: text for the team
 export const setChatState = (label, phone, state) => api.patch(threadPath(label, phone), state).then((r) => r.data);
 export const rereadImage = (id) => api.post(`/inbox/messages/${encodeURIComponent(id)}/reread`).then((r) => r.data);
 export const setBotPaused =(label, phone, paused) => api.post(`${threadPath(label, phone)}/bot-pause`, { paused }).then((r) => r.data);
@@ -300,8 +300,8 @@ export const dropPending = (label, phone, index) => api.delete(`${threadPath(lab
 export const sendInboxMessage = (numberLabel, to, text) =>
   api.post("/inbox/send", { number_label: numberLabel, to, text }).then((r) => r.data);
 // number / archived: what "shown" (the Unread filter's count) covers
-export const getUnread = (number, archived, important) =>
-  api.get("/inbox/unread", { params: { number: number || undefined, archived: archived || undefined, important: important || undefined } }).then((r) => r.data);
+export const getUnread = (number, archived, section) =>
+  api.get("/inbox/unread", { params: { number: number || undefined, archived: archived || undefined, ...(section && { [section]: true }) } }).then((r) => r.data);
 // Side popup: unread messages on Important chats and about bulk orders
 export const getChatAlerts = () => api.get("/inbox/alerts").then((r) => r.data);
 export const getTemplates = (number, refresh = false) =>
