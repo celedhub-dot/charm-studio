@@ -12,7 +12,7 @@ import ProductPhoto from "../components/ProductPhoto";
 import { fmtPhone } from "../components/ContactInfo";
 import { PendingStrip, usePackets } from "../components/Packets";
 import { LastPacket, MODES, PacketRow } from "../components/PacketScan";
-import { Thread } from "./Chats";
+import Thread from "./chats/Thread";
 
 const MARKET = { meesho: "Meesho", flipkart: "Flipkart", amazon: "Amazon" };
 const GAP = 60; // milliseconds: a scanner types faster than this between two letters, a person doesn't

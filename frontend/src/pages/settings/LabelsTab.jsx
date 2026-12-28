@@ -7,8 +7,8 @@ import { Label, Switch, Spinner } from "../../components/ui/primitives";
 import { SimpleSelect } from "../../components/ui/overlays";
 import { Button } from "../../components/ui/button";
 import SettingsCard from "./SettingsCard";
-import { POSITIONS, StickerPreview } from "../LabelStudio";
 import LabelOrderCard from "../../components/LabelOrderCard";
+import StickerPreview, { POSITIONS } from "../../components/StickerPreview";
 
 export default function LabelsTab() {
   const { settings, setSettings, me } = useSession();
