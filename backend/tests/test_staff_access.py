@@ -46,7 +46,7 @@ NOT_FOR_STAFF = {
     "get_account", "update_profile", "logout_other_devices", "recent_logins", "system_status", "brand_refresh",
     "employee_access", "change_employee_access", "issue_employee_password", "set_employee_password", "reset_employee_code",
     "delete_order", "delete_all_orders", "inbox_clear_chat", "inbox_delete_chat", "inbox_delete_chats", "inbox_delete_messages",
-    "inbox_read_orders", "inbox_edit_pending", "inbox_drop_pending", "add_item", "save_ai_settings",
+    "inbox_edit_pending", "inbox_drop_pending", "save_ai_settings",
     "bot_learning_list", "bot_learning_update", "bot_learning_scan", "get_gift_qr", "upload_gift_qr", "delete_gift_qr",
     "connect_business_os", "share_from_business_os", "photos_from_business_os", "look_at_business_os",
 }
@@ -135,6 +135,21 @@ try:
         r = do("POST", INQUIRY + "/clear", {"chats": [{"number_label": "Shop", "customer_phone": KIRAN}]})
         check(r.status_code == 200 and r.json() == {"cleared": 1}, "staff clear the selected inquiries", r.text)
 
+        print("Read chat and + New Item")
+        asyncio.run(sql(f"INSERT INTO {S}wa_messages (id,number_label,customer_phone,direction,body) VALUES ('k2','Shop','{KIRAN}','in','My order ID is 100000000000000009')"))
+        READ, ITEM = CHAT + KIRAN + "/read-orders", {"name": "Royal Test Wallet", "charms": 1, "category": "Wallet", "colours": ["Black", "Tan"]}
+        r = do("POST", READ)
+        check(r.status_code == 200 and [o["order_id"] for o in r.json()["orders"]] == ["100000000000000009"], "Read chat finds the order in the messages", r.text[:300])
+        rows = asyncio.run(sql(f"SELECT order_id FROM {S}orders WHERE customer_phone='{KIRAN}'"))[0]
+        check([x["order_id"] for x in rows] == ["100000000000000009"], "and saves it for that customer", rows)
+        r = do("POST", "/api/catalogue/items", ITEM)
+        check(r.status_code == 200 and r.json()["name"] == "Royal Test Wallet", "+ New Item adds a product", r.text[:300])
+        c.portal.call(lambda: server.FORM_SYNC["task"].cancel())  # the order form's draft in Meta: not from a test
+        for who, t in (("staff", staff), ("the owner", own)):
+            got = next((i for i in do("GET", "/api/catalogue/item-colours", who=t).json()["items"] if i["name"] == "Royal Test Wallet"), None)
+            check(got and (got["category"], got["colours"]) == ("Wallet", ["Black", "Tan"]), f"{who} see it in the list with its category and colours", got)
+        check(do("POST", "/api/catalogue/items", ITEM).status_code == 409, "the same name again is not added twice")
+
         print("What stays with the owner")
         r = do("PATCH", CHAT + ASHA, {"saved": True, "booking": False})
         kept = asyncio.run(sql(f"SELECT booking_at FROM {S}wa_contacts WHERE customer_phone='{ASHA}'", f"SELECT 1 FROM {S}saved_contacts"))
@@ -152,17 +167,19 @@ try:
         check(len(asyncio.run(sql(f"SELECT 1 FROM {S}wa_messages WHERE customer_phone='{ASHA}'"))[0]) == 1, "the chat and its messages are still there")
 
         print("The owner's switches")
-        for off in ("text", "edit"):
+        # Payment received, Read chat, + New Item. 409 = allowed, but it was already done above
+        for off, want in (("text", [403, 200, 409]), ("edit", [403, 403, 409]), ("create", [409, 403, 403])):
             do("PATCH", "/api/employee", {"key": off, "enabled": False}, own)
-            check(do("POST", f"{INQUIRY}/Shop/{RAVI}/payment", {"confirm": True}).status_code == 403, f"no payment buttons without the permission '{off}'")
+            got = [do("POST", u, b).status_code for u, b in ((f"{INQUIRY}/Shop/{RAVI}/payment", {"confirm": True}), (READ, None), ("/api/catalogue/items", ITEM))]
+            check(got == want, f"payment, Read chat and + New Item without the permission '{off}'", got)
             do("PATCH", "/api/employee", {"key": off, "enabled": True}, own)
-        check(do("POST", f"{INQUIRY}/Shop/{RAVI}/payment", {"confirm": True}).status_code == 409, "back on: only 'no payment waiting' is left to say")
+        check(do("POST", READ).status_code == 200, "all back on")
         do("PATCH", "/api/employee", {"key": "chats", "enabled": False}, own)
         check({do(m, u, b).status_code for m, u, b in (("PATCH", CHAT + ASHA, {"pinned": True}), ("GET", "/api/inbox/alerts", None),
-                                                      ("POST", INQUIRY + "/clear", {"chats": []}))} == {403}, "none of it without 'Read chats'")
+                                                      ("POST", INQUIRY + "/clear", {"chats": []}), ("POST", READ, None))} == {403}, "none of it without 'Read chats'")
         chat_pages = {"chats", "important", "order-booking", "scan", "staff-inquiries"}
-        check(all(employees.refused(a, chat_pages) for a in ("inbox_chat_state", "inbox_alerts")) and employees.refused("clear_team_inquiries", {"staff-inquiries"})
-              and employees.refused("confirm_inquiry_payment", {"staff-inquiries"}), "none of it when the pages are switched off")
+        check(all(employees.refused(a, chat_pages) for a in ("inbox_chat_state", "inbox_alerts", "inbox_read_orders")) and employees.refused("clear_team_inquiries", {"staff-inquiries"})
+              and employees.refused("confirm_inquiry_payment", {"staff-inquiries"}) and employees.refused("add_item", {"products", "labels", "dashboard"}), "none of it when the pages are switched off")
 
         print("Nothing forgotten")
         actions = {r.endpoint.__name__ for r in server.api.routes}

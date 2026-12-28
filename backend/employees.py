@@ -26,6 +26,7 @@ ENDPOINTS = {
     # the team's part of the chats (owner, 28 Dec 2026): the 3-dot menu, Clear, the side popup and the payment buttons
     "inbox_chat_state": ("chats",), "clear_team_inquiries": ("chats",), "inbox_alerts": ("chats",),
     "confirm_inquiry_payment": ("chats", "text", "edit"),  # changes the order and tells the customer
+    "inbox_read_orders": ("chats", "create", "edit"),  # Read chat: adds orders and fills in their details
     "inbox_send": ("chats", "text"), "reread_image": ("chats",), "inbox_bot_pause": ("chats", "text"), "inbox_send_media": ("chats", "media"),
     "inbox_templates": ("templates",), "inbox_send_template": ("chats", "templates"),
     "list_orders": ("orders",), "create_order": ("create",), "bulk_orders": ("create",),
@@ -34,7 +35,7 @@ ENDPOINTS = {
     "stats": ("dashboard",), "label_order_counts": ("dashboard",), "label_order_list": ("dashboard", "customers"), "extract": ("extract",), "extract_bulk_file": ("extract",),
     "pdf_analyze": ("labels",), "pdf_annotate": ("labels",), "engraving_txt_from_filled": ("labels",), "pdf_preview": ("labels",), "label_saved_state": ("labels",), "label_record": ("customers",), "export_label_record": ("customers", "exports"), "scan_label": ("chats",), "label_scans": ("chats",), "remove_label_scan": ("chats",), "product_photo": (),
     "list_wa_numbers": ("chats",), "team_post": ("chats", "team"), "team_file": ("chats", "team"), "get_settings": (), "extract_options": (),
-    "product_names": (), "item_colours": (), "save_item_colours": ("create",), "add_main_category": ("create",), "add_product_name": ("create",), "catalogue_listings": (), "save_listing": ("create",), "new_skus_list": (), "new_skus_count": (), "dismiss_new_sku": ("create",), "customer_database": ("customers",), "export_customer_database": ("customers", "exports"), "upload_customer_returns": ("customers", "create"),
+    "product_names": (), "item_colours": (), "save_item_colours": ("create",), "add_main_category": ("create",), "add_product_name": ("create",), "add_item": ("create",), "catalogue_listings": (), "save_listing": ("create",), "new_skus_list": (), "new_skus_count": (), "dismiss_new_sku": ("create",), "customer_database": ("customers",), "export_customer_database": ("customers", "exports"), "upload_customer_returns": ("customers", "create"),
     "direct_price_items": (), "direct_price_skus": (), "direct_price_quote": (), "get_bot_rule": ("bot_rule",), "save_bot_rule": ("bot_rule",), "publish_order_form": ("bot_rule",),
 }
 
