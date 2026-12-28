@@ -152,13 +152,13 @@ with shop as c:
         check(pymupdf.open(stream=sheet().content).page_count > 1, "72 orders take more than one page")
         with shop.instead(SHEET_MAX_ROWS=10):
             check(says(sheet(), 400, "narrow"), "too many for one sheet")
-        check(go("GET", "/stats").json()["total"] == 72, "the dashboard counts them")
+        check(go("GET", "/stats").json()["total_orders"] == 72, "the dashboard counts them")
         check(says(go("POST", "/orders/none/extra-charms", json={"confirm": True}), 404), "extra charms of an unknown order")
         twin = shop.save(P1, A(3), product_name="Asha | Zoya", charm="5 (Infinite love) | 7 (Star)", caption="Travel far")
         shop.db("execute", "UPDATE orders SET extra_names='Zoya', extra_charms='Asha: 9' WHERE id=$1", twin["id"])
         check(go("POST", f"/orders/{twin['id']}/extra-charms", json={"confirm": False}).status_code == 200 and shop.order(P1, A(3))["product_name"] == "Asha", "not paid: the extra name goes", shop.order(P1, A(3)))
         check(go("DELETE", f"/orders/{two}").json() == {"deleted": 1} and says(go("DELETE", f"/orders/{two}"), 404), "one order is deleted, once")
-        check(go("DELETE", "/orders").json()["deleted"] == 72 and go("GET", "/stats").json()["total"] == 0, "and all of them")
+        check(go("DELETE", "/orders").json()["deleted"] == 72 and go("GET", "/stats").json()["total_orders"] == 0, "and all of them")
 
     with shop.part("Settings"):
         r = go("PUT", "/settings/label-order", json={"enabled": True, "couriers": [" Delhivery  Air ", ""], "groups": ["misc"], "sizes": {"az": [3, 3, 99]}})
@@ -270,8 +270,8 @@ with shop as c:
             return lambda: go("GET", f"/inbox/media/{n}")
         NET["/photo-1"] = 200, {"url": "https://lookaside.fbsbx.com/file-1", "mime_type": "image/png", "file_size": 10}
         NET["/file-1"] = 200, png
-        check(arrives("m1", "photo-1")().content == png and arrives("d1", "photo-1b")().status_code == 410, "a customer's photo; one WhatsApp no longer has")
-        NET["photo-1b"] = 200, {"url": "https://lookaside.fbsbx.com/file-1"}
+        check(arrives("m1", "photo-1")().content == png and arrives("d1", "gone-1")().status_code == 410, "a customer's photo; one WhatsApp no longer has")
+        NET["gone-1"] = 200, {"url": "https://lookaside.fbsbx.com/file-1"}
         check(go("GET", "/inbox/media/d1").content == png, "through 360dialog")
         for n, info, there, status in (("m2", (200, {}), None, 410), ("m3", (200, {"url": "https://x.test/f3", "file_size": 10 ** 9}), None, 413), ("m4", (500, "x"), None, 502),
                                        ("m5", DOWN, None, 502), ("m6", (200, {"url": "https://x.test/f6"}), (404, ""), 410)):
@@ -284,7 +284,7 @@ with shop as c:
         for u, m, b in ((f"/inbox/conversations/Meta/{P2}", "PATCH", {"pinned": True}), (f"/inbox/conversations/Meta/{P2}/bot-pause", "POST", {"paused": True}), (f"/inbox/conversations/Meta/{P2}/clear", "POST", None),
                         ("/inbox/messages/none/reread", "POST", None), (f"/saved-contacts/{P2}", "DELETE", None), ("/bot-learning/none", "PATCH", {"status": "approved"})):
             check(says(go(m, u, json=b), 404), f"nobody there: {m} {u}")
-        check(says(go("PATCH", f"/inbox/conversations/Meta/{P1}", json={}), 400) and says(go("GET", "/customer-data", params={"missing": "odd"}), 400), "nothing asked, or an unknown detail")
+        check(says(go("PATCH", f"/inbox/conversations/Meta/{P1}", json={}), 400) and says(go("GET", "/customer-data", params={"having": "odd"}), 400), "nothing asked, or an unknown detail")
         inquiry = lambda status, phone=P1: go("PATCH", f"/inbox/staff-inquiries/Meta/{phone}", json={"status": status})  # noqa: E731
         check(says(inquiry("open", P2), 404) and inquiry("open").json() == {"ok": True} and inquiry("resolved").json() == {"ok": True} and says(inquiry("resolved"), 409), "a chat goes to the team and is closed once")
         check(go("POST", "/inbox/staff-inquiries/clear", json={"chats": []}).json() == {"cleared": 0}, "nothing to clear")
