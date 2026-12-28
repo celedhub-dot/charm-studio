@@ -36,7 +36,7 @@ The backend is a single stateless process. All durable state lives in Postgres, 
 
 ## Backend
 
-The app is being moved out of one big file, a part at a time (December 2026). A file only uses files above it in this table:
+Until December 2026 almost everything was in `server.py` (12,671 lines). Now a file only uses files above it in this table, and `tests/test_files.py` checks that:
 
 | File | What it holds |
 |---|---|
@@ -56,6 +56,26 @@ The app is being moved out of one big file, a part at a time (December 2026). A 
 | `label_record.py` | Every uploaded label with its barcode number, and the product photos |
 | `chat_store.py` | One chat with its messages, the 24-hour window, which number a message goes out from |
 | `templates.py` | Message templates of Meta: reading, filling and sending them |
+| `bot/words.py` | The bot's fixed questions and answers |
+| `bot/language.py` | The customer's language: telling it from the chat, answering in it |
+| `bot/team.py` | Handing a chat to the team |
+| `bot/learning.py` | What the bot learned from the team's own replies |
+| `bot/charm.py` | Charms in a chat: which one was meant, the chart picture, charms out of stock, extra pens |
+| `bot/product.py` | Which product a chat is about, what it needs, and sets of items |
+| `bot/details.py` | What is still missing for an order, asking for it, reading a typed answer without AI |
+| `bot/screenshots.py` | Reading order screenshots |
+| `bot/form.py` | A filled order form becomes saved orders |
+| `bot/which_order.py` | Which order a message is about |
+| `bot/reading.py` | Reading the order details out of a whole chat with AI |
+| `bot/inquiry.py` | A question that isn't about the order's details: sorted by AI, handed to the team |
+| `bot/ask_ai.py` | One turn of the bot with AI: what it is told, what comes back |
+| `bot/payment.py` | The payment QR, gift wrap, a payment screenshot |
+| `bot/menu.py` | The menus of the BOT Rule and what each tap does |
+| `bot/detail_asks.py` | Asking for a detail that is missing when the label is made |
+| `bot/colours_out.py` | Colours out of stock |
+| `bot/follow_up.py` | After an order is saved: changes, another piece, a new or bulk order |
+| `bot/reply.py` | `handle_bot_message()`: the bot's answer to a customer |
+| `bot/incoming.py` | What WhatsApp sends us: saved first, then handled, and handled again after a crash |
 | `pages/account.py` | Login, 2-step, first-time setup, passwords and email reset, profile, sessions, login history, staff and developer logins |
 | `pages/prices.py` | Direct order price |
 | `pages/products.py` | Products: SKUs, custom charms, colours, sets, and the listings of every shop |
@@ -63,25 +83,20 @@ The app is being moved out of one big file, a part at a time (December 2026). A 
 | `pages/orders.py`, `pages/customers.py`, `pages/extract.py` | Orders and the dashboard, the Database page, WhatsApp Extract |
 | `pages/label_record.py`, `pages/scan.py` | Label Record and the connection to the Business OS, Scan to Chat |
 | `pages/templates.py`, `pages/media.py`, `pages/team.py`, `pages/chat_export.py` | In Chats: templates, photos and files, the team's own posts, exporting a chat |
-| `server.py` | Start-up (`server:app`) and, for now, the rest: the bot, the list of chats, Label Studio's upload |
+| `pages/labels.py` | Label Studio: `/api/pdf/analyze`, `/api/pdf/annotate` |
+| `pages/chats.py` | The list of chats, one chat with its orders and switches, sending a message |
+| `pages/inquiries.py`, `pages/customer_data.py`, `pages/saved_contacts.py` | Team Inquiry Chat, Customer Order Data, saved contacts |
+| `pages/bot.py` | The WhatsApp Bot page: trying a screenshot or a message, what the bot learned |
+| `pages/webhook.py` | The addresses WhatsApp calls |
+| `server.py` | Start-up (`server:app`): connects the database, loads what is held in memory, starts the workers, takes in every page |
+
+Files with rules only, used by many of these: `charms.py`, `catalogue.py`, `engraving.py`, `order_form.py`, `query_form.py`, `bot_rule.py`, `label_pdf.py`, `label_orders.py`, `customers.py`, `employees.py`, `direct_price.py`, `product_search.py`, `emojis.py`, `label_sync.py`, `watch.py`.
 
 Tests use the app through `tests/whole_app.py`, which finds a function in whichever file it lives and replaces it everywhere at once.
 
-The code as a whole does this, in this order:
+At the start `server.py` creates the asyncpg pool (optionally in `DB_SCHEMA`), runs `schema.sql` (idempotent), loads the in-memory copies (`ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS`, `CATALOGUE`, reloaded after every change, single process), imports legacy `WA_*` numbers once, and starts six workers: waiting chat reads and bot replies, names on screenshots, learning, the order form at Meta, waiting webhooks, and labels for the Business OS.
 
-1. **Setup**: loads `.env`, defines `SCHEMA_SQL` from `schema.sql`.
-2. **Configuration and caches**: env-based config (`AUTH_SECRET`, `RESET_PASSWORD`, Resend, CORS, legacy `WA_*`), and in-memory caches `ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS`, reloaded from the database at startup and after every change (single process).
-3. **App and lifespan**: creates the asyncpg pool (optionally in `DB_SCHEMA`), runs `schema.sql` (idempotent), loads the caches, and imports legacy `WA_*` numbers once.
-4. **Authentication and account**: login, first-time setup, password change and email reset, profile, sessions, login history (see [Authentication](#authentication) below).
-5. **Models**: Pydantic request bodies (`OrderIn`, `OrderPatch`, `BulkOrders`, `ExtractIn`, `TestSendIn`).
-6. **Orders and stats**: CRUD, search, bulk insert, CSV export, stats.
-7. **AI helpers**: `get_ai()` (provider-aware client), `claude_text()`, JSON parsing, chunking and dedupe.
-8. **AI extraction endpoints**: `/api/extract`, `/api/extract/bulk-file`.
-9. **PDF Label Studio**: ID detection, matching, sticker drawing, `/api/pdf/analyze`, `/api/pdf/annotate`.
-10. **WhatsApp bot**: conversation state machine (wording from `SETTINGS["bot"]`), webhook endpoints, status, test send.
-11. **WhatsApp numbers**: add / edit / pause / delete / check with Meta; tokens encrypted at rest.
-12. **Settings**: shop profile, bot wording, label defaults, system status.
-13. **Middleware**: CORS, including the exposed `X-Matched-Pages`, `X-Not-Found-Pages` and `Content-Disposition` headers.
+CORS exposes the headers the frontend reads, such as `X-Matched-Pages`, `X-Not-Found-Pages` and `Content-Disposition`.
 
 Every route sits under the `/api` prefix. There are three routers:
 - `public`, with no login: `/`, `/health`, `/auth/config`, `/auth/login`, `/auth/forgot`, `/auth/reset`, and the WhatsApp webhook `GET`/`POST /wa/webhook`.

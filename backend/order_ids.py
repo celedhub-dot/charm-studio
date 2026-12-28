@@ -187,3 +187,19 @@ def detect_ids(text: str) -> List[str]:
         longest = max(digits(f) for f in found)
         found = sorted((f for f in found if digits(f) >= longest - 5), key=digits, reverse=True)
     return found
+
+
+FLIPKART_ID_DIGITS = 18  # every Flipkart Order ID is OD + 18 digits (as printed on its labels)
+
+
+def bad_od_id(value: Any) -> bool:
+    """'OD' + a digit count Flipkart never uses: a misread or mistyped ID. Saving it would never match the label."""
+    m = re.fullmatch(r"OD(\d+)", re.sub(r"[\s#:\-]", "", str(value or "")), re.I)
+    if not m:  # Meesho: 18 digits (and "_1"); more than 20 is a typing slip no label will ever match
+        return len(id_core(str(value or ""))) > 20
+    return len(m.group(1)) != FLIPKART_ID_DIGITS
+
+
+def id_core(value: str) -> str:
+    """The digits of an Order ID without Flipkart's OD and Meesho's "_1"."""
+    return id_digits(re.sub(r"[_-]\d{1,2}$", "", re.sub(r"\s+", "", value or "")))
