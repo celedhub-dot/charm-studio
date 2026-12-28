@@ -41,7 +41,7 @@ from datetime import date, datetime, timedelta, timezone
 from difflib import SequenceMatcher
 from urllib.parse import quote
 from pathlib import Path
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 import asyncpg
 import pymupdf as fitz
@@ -4118,12 +4118,7 @@ async def label_counts() -> Dict[Tuple[str, str], int]:
         "SELECT channel, lower(sku) AS sku, count(*) AS n FROM label_record WHERE sku <> '' GROUP BY 1, 2")}
 
 
-@api.get("/label-record")
-async def label_record(q: str = "", sku: str = "", channel: Literal["", "flipkart", "meesho", "amazon"] = "", shop: Literal["", "celed", "meestuffs"] = "",
-                       day: str = "", limit: int = 50, offset: int = 0):
-    """Products & SKUs: the uploaded labels of one SKU, or all of them, newest first, with barcode number, order ID,
-    customisation and customer."""
-    await fresh_photos()
+def label_filter(q: str, sku: str, channel: str, shop: str, pay: str, start: str, end: str) -> Tuple[str, List[Any]]:
     conds, args = [], []
 
     def add(cond: str, value: Any) -> None:
@@ -4135,34 +4130,155 @@ async def label_record(q: str = "", sku: str = "", channel: Literal["", "flipkar
         add("shop = ?", shop)
     if sku:
         add("lower(sku) = lower(?)", sku.strip())
-    if day:
-        try:
-            add("(first_seen AT TIME ZONE 'Asia/Kolkata')::date = ?", date.fromisoformat(day))
-        except ValueError:
-            raise HTTPException(400, "day must be a date like 2026-12-26.") from None
+    if pay:
+        add("pay = ?", pay)
+    for value, sign in ((start, ">="), (end, "<=")):
+        if value:
+            try:
+                add(f"(first_seen AT TIME ZONE 'Asia/Kolkata')::date {sign} ?", date.fromisoformat(value))
+            except ValueError:
+                raise HTTPException(400, "start and end must be dates like 2026-12-26.") from None
     for word in q[:100].split():
         like = "%" + re.sub(r"([\\%_])", r"\\\1", word) + "%"
         add("(concat_ws(' ', order_id, code, sku, title, buyer, custom, city, pincode) ILIKE ? OR order_key IN "
             "(SELECT upper(replace(order_id, '-', '_')) FROM orders WHERE product_name ILIKE ? OR charm ILIKE ?))", like)
-    where = (" WHERE " + " AND ".join(conds)) if conds else ""
+    return (" WHERE " + " AND ".join(conds)) if conds else "", args
+
+
+async def orders_of(order_ids: Iterable[str]) -> label_orders.Saved:
+    """The saved orders that can belong to these labels (the first 8 digits decide what is read)."""
+    starts = {d[:8] for d in (id_digits(o or "") for o in order_ids) if len(d) >= 8}
+    return label_orders.Saved([dict(o) for o in await db().fetch(
+        "SELECT * FROM orders WHERE left(regexp_replace(order_id, '\\D', '', 'g'), 8) = ANY($1::text[]) ORDER BY created_at DESC",
+        list(starts))] if starts else [])
+
+
+async def label_details(rows: List[Any]) -> List[Dict[str, Any]]:
+    """Labels of the Label Record as the app shows them. The name, the charm and the order date may have been saved in the
+    order after the label was made."""
+    later = await orders_of(r["order_id"] for r in rows if not r["custom"] or not r["order_day"])
+    out = []
+    for r in rows:
+        order = later.find(r["order_id"], r["channel"]) if r["order_id"] else None
+        ordered = r["order_day"] or (order or {}).get("order_date")
+        out.append({**{k: r[k] for k in ("order_id", "code", "channel", "shop", "pay", "sku", "qty", "buyer", "address", "city", "state",
+                                         "pincode", "file")},
+                    "title": re.sub(r"\s*\[set:[^\]]*\]\s*", " ", r["title"], flags=re.I).strip(),
+                    "custom": r["custom"] or label_sync.custom_text([order] if order else []), "photo": photo_of(r["sku"], r["asin"]),
+                    "order_day": ordered.isoformat() if ordered else "",
+                    "day": r["first_seen"].astimezone(label_orders.IST).date().isoformat()})
+    return out
+
+
+@api.get("/label-record")
+async def label_record(q: str = "", sku: str = "", channel: Literal["", "flipkart", "meesho", "amazon"] = "", shop: Literal["", "celed", "meestuffs"] = "",
+                       pay: Literal["", "cod", "prepaid"] = "", start: str = "", end: str = "", limit: int = 50, offset: int = 0):
+    """Database > Label database, and Products & SKUs: the uploaded labels of one SKU, or all of them, newest first, with
+    barcode number, order ID, customisation and customer. start and end: the days they were uploaded."""
+    await fresh_photos()
+    where, args = label_filter(q, sku, channel, shop, pay, start, end)
     found = await db().fetchval("SELECT count(*) FROM label_record" + where, *args)
     rows = await db().fetch(f"SELECT * FROM label_record{where} ORDER BY first_seen DESC, order_key, code LIMIT {max(1, min(limit, 100))} OFFSET {max(0, offset)}", *args)
     count = await db().fetchrow("SELECT count(*) AS total, count(*) FILTER (WHERE code = '') AS nocode, count(*) FILTER (WHERE "
                                 "(first_seen AT TIME ZONE 'Asia/Kolkata')::date = (now() AT TIME ZONE 'Asia/Kolkata')::date) AS today FROM label_record")
-    keys = [r["order_key"] for r in rows if not r["custom"]]
-    # the name and charm may have been saved after the label was made
-    later = label_orders.Saved([dict(o) for o in await db().fetch("SELECT * FROM orders ORDER BY created_at DESC")]) if keys else None
-    out = []
-    for r in rows:
-        order = later.find(r["order_id"], r["channel"]) if later and not r["custom"] and r["order_id"] else None
-        out.append({**{k: r[k] for k in ("order_id", "code", "channel", "shop", "pay", "sku", "title", "qty", "buyer", "address", "city", "state",
-                                         "pincode", "file")},
-                    "title": re.sub(r"\s*\[set:[^\]]*\]\s*", " ", r["title"], flags=re.I).strip(),
-                    "custom": r["custom"] or label_sync.custom_text([order] if order else []), "photo": photo_of(r["sku"], r["asin"]),
-                    "order_day": r["order_day"].isoformat() if r["order_day"] else "",
-                    "day": r["first_seen"].astimezone(label_orders.IST).date().isoformat()})
-    return {"labels": out, "found": found, "total": count["total"], "nocode": count["nocode"], "today": count["today"],
+    return {"labels": await label_details(rows), "found": found, "total": count["total"], "nocode": count["nocode"], "today": count["today"],
             "connected": bool(await business_os())}
+
+
+LABEL_CSV = [("code", "Barcode number"), ("order_id", "Order ID"), ("order_day", "Order date"), ("channel", "Platform"), ("shop", "Shop"),
+             ("pay", "Payment"), ("sku", "SKU"), ("title", "Product"), ("qty", "Quantity"), ("custom", "Customisation"), ("buyer", "Customer name"),
+             ("address", "Address"), ("city", "City"), ("state", "State"), ("pincode", "Pincode"), ("day", "Label uploaded on"), ("file", "PDF file")]
+LABEL_WORDS = {"flipkart": "Flipkart", "meesho": "Meesho", "amazon": "Amazon", "celed": "CELED HUB", "meestuffs": "Meestuffs", "cod": "COD", "prepaid": "Prepaid"}
+
+
+def csv_cell(value: Any) -> str:
+    """Excel keeps a long number whole (not 1.23E+15), and never runs a customer's text as a formula."""
+    text = str(value if value is not None else "")
+    if re.fullmatch(r"\d{12,}", text):
+        return f'="{text}"'
+    return "'" + text if re.match(r"\s*[=+\-@]", text) else text
+
+
+@api.get("/label-record/export.csv")
+async def export_label_record(q: str = "", channel: Literal["", "flipkart", "meesho", "amazon"] = "", shop: Literal["", "celed", "meestuffs"] = "",
+                              pay: Literal["", "cod", "prepaid"] = "", start: str = "", end: str = ""):
+    """The labels that the filters show, all pages, as a CSV file."""
+    await load_photos()
+    where, args = label_filter(q, "", channel, shop, pay, start, end)
+    labels = await label_details(await db().fetch(f"SELECT * FROM label_record{where} ORDER BY first_seen DESC, order_key, code", *args))
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow([name for _, name in LABEL_CSV])
+    for r in labels:
+        writer.writerow([csv_cell(LABEL_WORDS.get(r[k], r[k]) if k in ("channel", "shop", "pay") else r[k]) for k, _ in LABEL_CSV])
+    return Response(content=buf.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="label-database-{shop_today().isoformat()}.csv"'})
+
+
+# ---------------------------------------------------------------------------
+# Scan to Chat (owner, 28 Dec 2026): scan the barcode of a label, and the chat of its order opens. The team shares the
+# list of scanned labels; each leaves it 24 hours after its last scan.
+# ---------------------------------------------------------------------------
+SCAN_HOURS = 24
+
+
+class ScanIn(BaseModel):
+    code: str = Field(..., min_length=1, max_length=500)
+
+
+async def scanned_labels(code: str = "") -> List[Dict[str, Any]]:
+    await load_photos()
+    rows = await db().fetch(
+        "SELECT s.code AS scanned, s.scanned_at, s.number_label, s.customer_phone, r.*, c.name AS chat_name, c.last_preview, c.last_message_at, "
+        "c.unread, c.customer_phone AS has_chat FROM label_scans s "
+        "LEFT JOIN LATERAL (SELECT * FROM label_record l WHERE l.order_key = s.order_key OR (s.order_key = '' AND l.code = s.code) "
+        "ORDER BY (l.code = s.code) DESC, l.last_seen DESC LIMIT 1) r ON true "
+        "LEFT JOIN wa_contacts c ON c.number_label = s.number_label AND c.customer_phone = s.customer_phone "
+        "WHERE s.scanned_at > now() - make_interval(hours => $1) AND ($2 = '' OR s.code = $2) ORDER BY s.scanned_at DESC LIMIT 500", SCAN_HOURS, code)
+    labels = iter(await label_details([r for r in rows if r["order_key"] is not None]))
+    return [{"scanned": r["scanned"], "at": r["scanned_at"].isoformat(),
+             "label": {k: v for k, v in next(labels).items() if k not in ("address", "city", "state", "pincode", "file")} if r["order_key"] is not None else None,
+             "chat": {"number": r["number_label"], "phone": r["customer_phone"], "name": r["chat_name"], "preview": r["last_preview"],
+                      "at": r["last_message_at"].isoformat(), "unread": r["unread"]} if r["has_chat"] else None} for r in rows]
+
+
+@api.get("/label-scans")
+async def label_scans():
+    return {"scans": await scanned_labels(), "hours": SCAN_HOURS}
+
+
+@api.post("/label-scans")
+async def scan_label(body: ScanIn):
+    """What the scanner read: the courier's barcode number, or an order ID (also inside a longer text of a square code)."""
+    text = " ".join(body.code.upper().split())
+    if not text:
+        raise HTTPException(400, "Nothing was scanned.")
+    parts = list(dict.fromkeys([text, text.replace(" ", ""), *re.findall(r"[A-Z0-9_-]{8,}", text)]))[:20]
+    rows = await db().fetch("SELECT * FROM label_record WHERE code = ANY($1::text[]) OR order_key = ANY($2::text[]) "
+                            "OR regexp_replace(order_key, '_\\d{1,2}$', '') = ANY($2::text[]) ORDER BY (code = ANY($1::text[])) DESC, last_seen DESC LIMIT 10",
+                            parts, [p.replace("-", "_") for p in parts])
+    label, chat = rows[0] if rows else None, None
+    if rows:  # one parcel can hold several orders: the first with a chat opens
+        saved = await orders_of(r["order_id"] for r in rows)
+        orders = [saved.find(r["order_id"], r["channel"]) if r["order_id"] else None for r in rows]
+        spots = [{"page": i, "matches": [o] if o else [], "detected_ids": [r["order_id"]]} for i, (r, o) in enumerate(zip(rows, orders))]
+        await label_chats(spots)
+        at = next((i for i, s in enumerate(spots) if s.get("chat")), None)
+        if at is not None:
+            label, chat = rows[at], spots[at]["chat"]
+    code = (label["code"] or label["order_key"]) if label else text[:200]
+    await db().execute("DELETE FROM label_scans WHERE scanned_at <= now() - make_interval(hours => $1)", SCAN_HOURS)
+    await db().execute("INSERT INTO label_scans (code, order_key, number_label, customer_phone) VALUES ($1, $2, $3, $4) ON CONFLICT (code) DO UPDATE "
+                       "SET order_key = EXCLUDED.order_key, number_label = EXCLUDED.number_label, customer_phone = EXCLUDED.customer_phone, scanned_at = now()",
+                       code, label["order_key"] if label else "", chat["number"] if chat else "", chat["phone"] if chat else "")
+    return (await scanned_labels(code))[0]
+
+
+@api.delete("/label-scans")
+async def remove_label_scan(code: str):
+    """Takes one label off the list. The label and the chat stay."""
+    await db().execute("DELETE FROM label_scans WHERE code = $1", code)
+    return {"ok": True}
 
 
 @api.get("/pdf/saved/{box}")

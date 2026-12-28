@@ -993,7 +993,7 @@ function OrdersPanel({ thread, onChanged, onConfirm, onClose }) {
 }
 
 /* ---------- Thread ---------- */
-function Thread({ sel, onBack, onSent, onDeleted }) {
+export function Thread({ sel, onBack, onSent, onDeleted }) {
   const [thread, setThread] = useState(null);
   const { me } = useSession();
   const [text, setText] = useState("");

@@ -24,7 +24,8 @@ const loaders = {
   LabelStudio: pageLoader(() => import("./pages/LabelStudio")),
   StaffInquiries: pageLoader(() => import("./pages/StaffInquiries")),
   CustomerData: pageLoader(() => import("./pages/CustomerData")),
-  CustomerDatabase: pageLoader(() => import("./pages/CustomerDatabase")),
+  Database: pageLoader(() => import("./pages/Database")),
+  ScanChat: pageLoader(() => import("./pages/ScanChat")),
   Products: pageLoader(() => import("./pages/Products")),
   DirectPrice: pageLoader(() => import("./pages/DirectPrice")),
   WhatsAppExtract: pageLoader(() => import("./pages/WhatsAppExtract")),
@@ -37,7 +38,8 @@ const Orders = lazy(loaders.Orders);
 const LabelStudio = lazy(loaders.LabelStudio);
 const StaffInquiries = lazy(loaders.StaffInquiries);
 const CustomerData = lazy(loaders.CustomerData);
-const CustomerDatabase = lazy(loaders.CustomerDatabase);
+const Database = lazy(loaders.Database);
+const ScanChat = lazy(loaders.ScanChat);
 const Products = lazy(loaders.Products);
 const DirectPrice = lazy(loaders.DirectPrice);
 const WhatsAppExtract = lazy(loaders.WhatsAppExtract);
@@ -169,9 +171,11 @@ function AppRoutes() {
           <Route path="chats" element={<Chats key="chats" />} />
           <Route path="important" element={<Chats key="important" section="important" />} />
           <Route path="order-booking" element={<Chats key="booking" section="booking" />} />
+          <Route path="scan" element={<ScanChat />} />
           <Route path="staff-inquiries" element={<StaffInquiries />} />
           <Route path="customer-data" element={<CustomerData />} />
-          <Route path="customer-database" element={<CustomerDatabase />} />
+          <Route path="database" element={<Database />} />
+          <Route path="customer-database" element={<Navigate to="/database" replace />} />
           <Route path="orders" element={<Orders />} />
           <Route path="extract" element={<WhatsAppExtract />} />
           <Route path="labels" element={<LabelStudio />} />

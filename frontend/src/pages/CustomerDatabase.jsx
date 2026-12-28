@@ -67,7 +67,7 @@ export default function CustomerDatabase() {
   const counts = result?.counts || {};
   return <main>
     <PageHeader
-      title="Customer Database"
+      title="Customer database"
       subtitle="Customers from the shipping labels (name, address, state) with their WhatsApp phone. Normal, Bulk and Suspicious."
       actions={<>
         {canUpload && <>

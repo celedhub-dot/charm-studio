@@ -481,6 +481,16 @@ SELECT order_key, order_id, CASE WHEN marketplace <> '' THEN marketplace WHEN up
        shop, payment, sku, product, qty, buyer_name, address, city, state, pincode, first_seen, last_seen
 FROM label_customers l WHERE order_key <> '' AND NOT EXISTS (SELECT 1 FROM label_record r WHERE r.order_key = l.order_key);
 
+-- Scan to Chat (owner, 28 Dec 2026): the labels the team scanned in the last 24 hours, each with the chat of its order.
+CREATE TABLE IF NOT EXISTS label_scans (
+    code           text PRIMARY KEY,           -- the label's barcode number, else what was scanned
+    order_key      text NOT NULL DEFAULT '',   -- its label_record row; '' = not in the Label Database
+    number_label   text NOT NULL DEFAULT '',   -- the chat; '' = none found
+    customer_phone text NOT NULL DEFAULT '',
+    scanned_at     timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE label_scans ENABLE ROW LEVEL SECURITY;
+
 -- 2-step login. who: 'owner', 'developer' or the employee's username. secret_enc is AES-GCM encrypted; backup codes are
 -- kept as keyed hashes. pending_enc: a new phone being connected, not in use until its first code is right.
 CREATE TABLE IF NOT EXISTS two_step (
