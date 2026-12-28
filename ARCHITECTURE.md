@@ -61,7 +61,7 @@ The app is being moved out of one big file, a part at a time (December 2026). A 
 | `pages/products.py` | Products: SKUs, custom charms, colours, sets, and the listings of every shop |
 | `pages/settings.py`, `pages/numbers.py` | Settings and the WhatsApp numbers (add / edit / pause / delete / check with Meta; tokens encrypted at rest) |
 | `pages/orders.py`, `pages/customers.py`, `pages/extract.py` | Orders and the dashboard, the Database page, WhatsApp Extract |
-| `pages/label_record.py` | Label Record and Scan to Chat |
+| `pages/label_record.py`, `pages/scan.py` | Label Record and the connection to the Business OS, Scan to Chat |
 | `pages/templates.py`, `pages/media.py`, `pages/team.py`, `pages/chat_export.py` | In Chats: templates, photos and files, the team's own posts, exporting a chat |
 | `server.py` | Start-up (`server:app`) and, for now, the rest: the bot, the list of chats, Label Studio's upload |
 

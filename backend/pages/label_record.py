@@ -1,5 +1,4 @@
-"""The Label Record page, and Scan to Chat (owner, 28 Dec 2026): scan the barcode of a label, and the chat of its order opens.
-The team shares the list of scanned labels; each leaves it 24 hours after its last scan."""
+"""The Label Record page, and the connection to the CELED Business OS."""
 import asyncio
 import base64
 import csv
@@ -12,10 +11,12 @@ from fastapi import HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from core import breathe, db
+import label_sync
+from core import breathe, db, now_utc, save_setting, secret_box
 from logins import api
 from order_ids import shop_today
-from business_os import business_os
+from orders import label_order_rows
+from business_os import _label_sync_wake, business_os, queue_labels
 from label_record import (
     PHOTO_ROOM, _photo_bytes, _photo_turns, _photos, fresh_photos, in_background, label_details, label_filter,
     load_photos, picture_kind, small_photo, take_codes, take_new_skus, take_photos,
@@ -145,3 +146,34 @@ async def export_label_record(q: str = "", channel: Literal["", "flipkart", "mee
         writer.writerow([csv_cell(LABEL_WORDS.get(r[k], r[k]) if k in ("channel", "shop", "pay") else r[k]) for k, _ in LABEL_CSV])
     return Response(content=buf.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="label-database-{shop_today().isoformat()}.csv"'})
+
+
+class BusinessOsIn(BaseModel):
+    url: str = Field("", max_length=200)
+    key: str = Field("", max_length=200)
+    history: bool = False
+
+
+@api.post("/business-os")
+async def connect_business_os(body: BusinessOsIn):
+    """The Business OS calls this with the owner's login when "Connect Label Studio" is pressed there. Empty = disconnect."""
+    if not body.url:
+        await save_setting("business_os", {})
+        await db().execute("DELETE FROM label_outbox WHERE done_at IS NULL")
+        return {"ok": True}
+    url = body.url.strip().rstrip("/")
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1):\d+", url) or not body.key.startswith("label_"):
+        raise HTTPException(400, "This is not the address of a Business OS.")
+    await save_setting("business_os_next", {"next": 0, "online": False})
+    _photos.update(next=0.0, online=False)
+    await save_setting("business_os", {"url": url, "key_enc": secret_box.encrypt(body.key), "at": now_utc().isoformat()})
+    if body.history:  # labels made before: their details only, because the PDFs weren't kept
+        old = [{"page": 0, "order_id": r["order_id"], "code": "", "channel": label_sync.market_of(r["market"], r["order_id"]), "sku": r["sku"],
+                "title": r["product"], "qty": r["qty"], "shop": r["shop"], "pay": r["payment"], "buyer": r["buyer"], "address": r["address"],
+                "city": r["city"], "state": r["state"], "pincode": r["pincode"], "custom": label_sync.custom_text([r["order"]] if r["order"] else []),
+                "at": r["at"].isoformat() if r["at"] else None} for r in await label_order_rows()]
+        for part in label_sync.chunks(old):
+            await queue_labels("history", part, "Labels from before")
+    await db().execute("UPDATE label_outbox SET next_at = now() WHERE done_at IS NULL")
+    _label_sync_wake.set()
+    return {"ok": True}

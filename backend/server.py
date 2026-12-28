@@ -45,7 +45,7 @@ from core import (
     RESET_PASSWORD, SETTINGS, WA_ALL, WA_GRAPH_VERSION, WA_NUMBERS, _like, active_numbers, breathe,
     chat_catalogue_shop, chat_platform, chat_rule_mode, close_database, db, fuzzy_score, fuzzy_text,
     import_env_wa_numbers, load_account, load_settings, load_wa_numbers, log, now_utc, one_line, open_database,
-    platform_line, platform_of, row_dict, save_setting, secret_box,
+    platform_line, platform_of, row_dict,
 )
 from logins import api, current_user, needs_setup, permitted, public, session
 from order_ids import (
@@ -68,10 +68,7 @@ from pieces import (
     combo_charms, combo_names, drop_names, item_label, item_takes_charm, keep_emojis, limit_charms, merge_extra_pens,
     name_parts, off_chart, pen_names, per_item, piece_charms, resolve_charm_text, split_charms,
 )
-from orders import (
-    ExtraCharmsIn, confirm_extra_charms, insert_order, label_order_rows, load_all_orders, save_buyer_name,
-    upsert_learning,
-)
+from orders import ExtraCharmsIn, confirm_extra_charms, insert_order, load_all_orders, save_buyer_name, upsert_learning
 from form_sync import form_data, order_form_id, order_form_worker, query_form_id
 from customer_list import (
     bulk_chats, label_chats, label_customer, note_label_details, note_label_facts, record_label_customers,
@@ -81,8 +78,8 @@ from labels import (
     listing_products, match_orders, new_label_sku, open_pdf, order_stamp, partial_digits, plan_labels, product_stamp,
     query_alerts, save_extras,
 )
-from business_os import _label_sync_wake, label_sync_row, label_sync_worker, printed_rows, queue_labels
-from label_record import _photos, label_details, load_photos, orders_of, record_labels, record_printed
+from business_os import label_sync_row, label_sync_worker, printed_rows, queue_labels
+from label_record import record_labels, record_printed
 from chat_store import (
     _thread, clean_recipient, conversation_public, ensure_reply_window, late_reply_template_name, reply_window_open,
     sending_number,
@@ -96,6 +93,7 @@ import pages.settings  # noqa: F401  (its actions)
 import pages.customers  # noqa: F401  (its actions)
 import pages.extract  # noqa: F401  (its actions)
 import pages.label_record  # noqa: F401  (its actions)
+import pages.scan  # noqa: F401  (its actions)
 import pages.numbers  # noqa: F401  (its actions)
 import pages.templates  # noqa: F401  (its actions)
 import pages.media  # noqa: F401  (its actions)
@@ -333,99 +331,6 @@ async def engraving_txt_from_filled(file: UploadFile = File(...)):
 
 
 PDF_TURN = asyncio.Semaphore(1)
-
-
-class BusinessOsIn(BaseModel):
-    url: str = Field("", max_length=200)
-    key: str = Field("", max_length=200)
-    history: bool = False
-
-
-@api.post("/business-os")
-async def connect_business_os(body: BusinessOsIn):
-    """The Business OS calls this with the owner's login when "Connect Label Studio" is pressed there. Empty = disconnect."""
-    if not body.url:
-        await save_setting("business_os", {})
-        await db().execute("DELETE FROM label_outbox WHERE done_at IS NULL")
-        return {"ok": True}
-    url = body.url.strip().rstrip("/")
-    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1):\d+", url) or not body.key.startswith("label_"):
-        raise HTTPException(400, "This is not the address of a Business OS.")
-    await save_setting("business_os_next", {"next": 0, "online": False})
-    _photos.update(next=0.0, online=False)
-    await save_setting("business_os", {"url": url, "key_enc": secret_box.encrypt(body.key), "at": now_utc().isoformat()})
-    if body.history:  # labels made before: their details only, because the PDFs weren't kept
-        old = [{"page": 0, "order_id": r["order_id"], "code": "", "channel": label_sync.market_of(r["market"], r["order_id"]), "sku": r["sku"],
-                "title": r["product"], "qty": r["qty"], "shop": r["shop"], "pay": r["payment"], "buyer": r["buyer"], "address": r["address"],
-                "city": r["city"], "state": r["state"], "pincode": r["pincode"], "custom": label_sync.custom_text([r["order"]] if r["order"] else []),
-                "at": r["at"].isoformat() if r["at"] else None} for r in await label_order_rows()]
-        for part in label_sync.chunks(old):
-            await queue_labels("history", part, "Labels from before")
-    await db().execute("UPDATE label_outbox SET next_at = now() WHERE done_at IS NULL")
-    _label_sync_wake.set()
-    return {"ok": True}
-
-
-SCAN_HOURS = 24
-
-
-class ScanIn(BaseModel):
-    code: str = Field(..., min_length=1, max_length=500)
-
-
-async def scanned_labels(code: str = "") -> List[Dict[str, Any]]:
-    await load_photos()
-    rows = await db().fetch(
-        "SELECT s.code AS scanned, s.scanned_at, s.number_label, s.customer_phone, r.*, c.name AS chat_name, c.last_preview, c.last_message_at, "
-        "c.unread, c.customer_phone AS has_chat FROM label_scans s "
-        "LEFT JOIN LATERAL (SELECT * FROM label_record l WHERE l.order_key = s.order_key OR (s.order_key = '' AND l.code = s.code) "
-        "ORDER BY (l.code = s.code) DESC, l.last_seen DESC LIMIT 1) r ON true "
-        "LEFT JOIN wa_contacts c ON c.number_label = s.number_label AND c.customer_phone = s.customer_phone "
-        "WHERE s.scanned_at > now() - make_interval(hours => $1) AND ($2 = '' OR s.code = $2) ORDER BY s.scanned_at DESC LIMIT 500", SCAN_HOURS, code)
-    labels = iter(await label_details([r for r in rows if r["order_key"] is not None]))
-    return [{"scanned": r["scanned"], "at": r["scanned_at"].isoformat(),
-             "label": {k: v for k, v in next(labels).items() if k not in ("address", "city", "state", "pincode", "file")} if r["order_key"] is not None else None,
-             "chat": {"number": r["number_label"], "phone": r["customer_phone"], "name": r["chat_name"], "preview": r["last_preview"],
-                      "at": r["last_message_at"].isoformat(), "unread": r["unread"]} if r["has_chat"] else None} for r in rows]
-
-
-@api.get("/label-scans")
-async def label_scans():
-    return {"scans": await scanned_labels(), "hours": SCAN_HOURS}
-
-
-@api.post("/label-scans")
-async def scan_label(body: ScanIn):
-    """What the scanner read: the courier's barcode number, or an order ID (also inside a longer text of a square code)."""
-    text = " ".join(body.code.upper().split())
-    if not text:
-        raise HTTPException(400, "Nothing was scanned.")
-    parts = list(dict.fromkeys([text, text.replace(" ", ""), *re.findall(r"[A-Z0-9_-]{8,}", text)]))[:20]
-    rows = await db().fetch("SELECT * FROM label_record WHERE code = ANY($1::text[]) OR order_key = ANY($2::text[]) "
-                            "OR regexp_replace(order_key, '_\\d{1,2}$', '') = ANY($2::text[]) ORDER BY (code = ANY($1::text[])) DESC, last_seen DESC LIMIT 10",
-                            parts, [p.replace("-", "_") for p in parts])
-    label, chat = rows[0] if rows else None, None
-    if rows:  # one parcel can hold several orders: the first with a chat opens
-        saved = await orders_of(r["order_id"] for r in rows)
-        orders = [saved.find(r["order_id"], r["channel"]) if r["order_id"] else None for r in rows]
-        spots = [{"page": i, "matches": [o] if o else [], "detected_ids": [r["order_id"]]} for i, (r, o) in enumerate(zip(rows, orders))]
-        await label_chats(spots)
-        at = next((i for i, s in enumerate(spots) if s.get("chat")), None)
-        if at is not None:
-            label, chat = rows[at], spots[at]["chat"]
-    code = (label["code"] or label["order_key"]) if label else text[:200]
-    await db().execute("DELETE FROM label_scans WHERE scanned_at <= now() - make_interval(hours => $1)", SCAN_HOURS)
-    await db().execute("INSERT INTO label_scans (code, order_key, number_label, customer_phone) VALUES ($1, $2, $3, $4) ON CONFLICT (code) DO UPDATE "
-                       "SET order_key = EXCLUDED.order_key, number_label = EXCLUDED.number_label, customer_phone = EXCLUDED.customer_phone, scanned_at = now()",
-                       code, label["order_key"] if label else "", chat["number"] if chat else "", chat["phone"] if chat else "")
-    return (await scanned_labels(code))[0]
-
-
-@api.delete("/label-scans")
-async def remove_label_scan(code: str):
-    """Takes one label off the list. The label and the chat stay."""
-    await db().execute("DELETE FROM label_scans WHERE code = $1", code)
-    return {"ok": True}
 
 
 @api.get("/pdf/saved/{box}")
