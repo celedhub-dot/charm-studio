@@ -20,7 +20,7 @@ Charm.Studio is for a small seller who takes customised-charm orders on WhatsApp
 - **Hosting:** Vercel (frontend), Render (API) and Supabase (database). Code lives on GitHub.
 
 ```
-backend/   server.py, security.py, schema.sql, requirements.txt, .env.example, tests/
+backend/   server.py (start-up), core.py, logins.py, pages/, schema.sql, requirements.txt, .env.example, tests/
 frontend/  React app (src/lib/api.js is the axios client), vercel.json
 render.yaml  Render Blueprint for the API
 ```

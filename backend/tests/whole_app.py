@@ -30,6 +30,10 @@ class Whole:
     def __init__(self):
         object.__setattr__(self, "_all", list(parts()))
 
+    @property
+    def __dict__(self):  # unittest.mock looks here to know what it must put back
+        return {name: value for m in self._all for name, value in vars(m).items()}
+
     def __getattr__(self, name):
         found = [vars(m)[name] for m in self._all if name in vars(m)]
         if not found:

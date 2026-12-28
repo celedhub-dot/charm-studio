@@ -13,7 +13,7 @@ How Charm.Studio is built, how data moves through it, and why it is shaped this 
                                        v
   Meta WhatsApp ──webhook──> ┌────────────────────────────┐ ──> Anthropic API (Claude)
   Cloud API  <──send msg──── │  Render: FastAPI (uvicorn) │      or Ollama (Anthropic-compatible)
-                             │  backend/server.py         │
+                             │  backend/ (server.py)      │
                              └─────────────┬──────────────┘
                                            │ asyncpg pool (TLS, Session pooler)
                                            v
@@ -27,7 +27,7 @@ How Charm.Studio is built, how data moves through it, and why it is shaped this 
 | Part | Tech | Hosted on | Source |
 |---|---|---|---|
 | Frontend | React 18, React Router 7, Tailwind 3, Radix (shadcn-style), Phosphor icons, Sonner, axios, Papa Parse | Vercel (static build + SPA rewrite) | `frontend/` |
-| Backend | Python, FastAPI, asyncpg, PyMuPDF, httpx, Anthropic SDK | Render web service | `backend/server.py` |
+| Backend | Python, FastAPI, asyncpg, PyMuPDF, httpx, Anthropic SDK | Render web service | `backend/` (started from `server.py`) |
 | Database | Postgres | Supabase | `backend/schema.sql` |
 | AI | Claude `claude-sonnet-5-5` (default) or an Ollama model | Anthropic / Ollama Cloud | `claude_text()` in `server.py` |
 | Messaging | WhatsApp Cloud API (Graph API) | Meta | `/api/wa/*` in `server.py` |
@@ -36,7 +36,20 @@ The backend is a single stateless process. All durable state lives in Postgres, 
 
 ## Backend
 
-`backend/server.py` holds the app; `backend/security.py` holds the crypto helpers (scrypt password hashing, HMAC token signing, AES-GCM `SecretBox`, password rules) with no app imports, so it can be reviewed on its own. `server.py` is split into sections in this order:
+The app is being moved out of one big file, a part at a time (December 2026). A file only uses files above it in this table:
+
+| File | What it holds |
+|---|---|
+| `security.py` | Crypto helpers (scrypt password hashing, HMAC token signing, AES-GCM `SecretBox`, password rules); no app imports, so it can be reviewed on its own |
+| `core.py` | Configuration from the environment, the database pool (`open_database()`, `db()`), and what is held in memory: `ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS` |
+| `logins.py` | Who is asking and what they may do: login tokens, staff permissions, the unlock for locked pages, and the three routers |
+| `pages/account.py` | Login, 2-step, first-time setup, passwords and email reset, profile, sessions, login history, staff and developer logins |
+| `pages/prices.py` | Direct order price |
+| `server.py` | Start-up (`server:app`) and, for now, everything else: orders, products, labels, the bot, chats, templates, settings |
+
+Tests use the app through `tests/whole_app.py`, which finds a function in whichever file it lives and replaces it everywhere at once.
+
+The code as a whole does this, in this order:
 
 1. **Setup**: loads `.env`, defines `SCHEMA_SQL` from `schema.sql`.
 2. **Configuration and caches**: env-based config (`AUTH_SECRET`, `RESET_PASSWORD`, Resend, CORS, legacy `WA_*`), and in-memory caches `ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS`, reloaded from the database at startup and after every change (single process).
