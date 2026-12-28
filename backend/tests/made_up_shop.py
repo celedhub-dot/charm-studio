@@ -11,6 +11,7 @@ import json
 import os
 import secrets
 import sys
+import traceback
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -121,6 +122,16 @@ class Shop:
         else:
             self.failed.append(label)
             print(f"  FAILED: {label} {extra}")
+
+    @contextmanager
+    def part(self, title):
+        """One part of a test. If it stops half way, the next parts still run."""
+        print(title)
+        try:
+            yield
+        except Exception:  # noqa: BLE001
+            traceback.print_exc(file=sys.stdout)
+            self.failed.append(f"'{title}' stopped half way")
 
     @contextmanager
     def instead(self, **fakes):
