@@ -74,7 +74,11 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `bot/detail_asks.py` | Asking for a detail that is missing when the label is made |
 | `bot/colours_out.py` | Colours out of stock |
 | `bot/follow_up.py` | After an order is saved: changes, another piece, a new or bulk order |
-| `bot/reply.py` | `handle_bot_message()`: the bot's answer to a customer |
+| `bot/message.py` | One message while the bot answers it, with what is known about the chat |
+| `bot/first_answers.py` | The answers that need no order details: language, forms and buttons, menus, a greeting, the charm chart, delivery and photos |
+| `bot/collect.py` | Collecting an order's details: which order, its Order ID, the set, the name and the charm |
+| `bot/save_order.py` | Saving the order the bot collected, and telling the customer |
+| `bot/reply.py` | `handle_bot_message()`: every message goes through the list `STEPS`, one step per rule, until one answers it |
 | `bot/incoming.py` | What WhatsApp sends us: saved first, then handled, and handled again after a crash |
 | `pages/account.py` | Login, 2-step, first-time setup, passwords and email reset, profile, sessions, login history, staff and developer logins |
 | `pages/prices.py` | Direct order price |

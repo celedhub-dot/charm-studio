@@ -291,6 +291,12 @@ def next_step(fields: Dict[str, str]) -> int:
     return len(STEP_KEYS)
 
 
+def all_given(fields: Dict[str, str]) -> bool:
+    """Nothing is left to ask (the notes are only asked with follow-ups on)."""
+    step = next_step(fields)
+    return step >= len(STEP_KEYS) or (FEWER_FOLLOWUPS and STEP_KEYS[step] == "notes")
+
+
 FORM_MARK = "\U0001F4CB Order form sent (Fill details)"
 EDIT_MARK = "\U0001F4CB Order form sent (Edit details)"  # Owner: the saved order's confirmation, with a button to edit it
 NEW_CHAT_HOURS = 12  # Rule (BOT Rule sheet): no message in the chat for this long: the next one starts a new chat
