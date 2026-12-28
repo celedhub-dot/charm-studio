@@ -38,5 +38,7 @@ check("every file is described once", sorted(files ^ set(table + rules)) + sorte
 place = {name: i for i, name in enumerate(table)}
 check("a file only uses files above it", [f"{n} uses {u}" for n in table if n in files for u in sorted(uses(n)) if u in place and place[u] > place[n]])
 check("a file with rules only uses none of the others", [f"{n} uses {u}" for n in rules if n in files for u in sorted(uses(n)) if u in place])
+check("bot/ and pages/ look for pictures from ROOT_DIR, not from their own folder",
+      [n for n in sorted(files) if "." in n and "__file__" in (BACKEND / (n.replace(".", "/") + ".py")).read_text(encoding="utf-8")])
 check("server.py stays small", [] if len((BACKEND / "server.py").read_text(encoding="utf-8").splitlines()) <= 200 else ["over 200 lines: does it belong in a page?"])
 sys.exit(1 if bad else 0)

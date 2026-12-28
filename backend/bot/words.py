@@ -1,10 +1,9 @@
 """The bot's fixed questions and answers, and the words in a customer's message it looks for."""
 import os
 import re
-from pathlib import Path
 from typing import Dict
 
-from core import BOT_RULE, DEFAULT_SETTINGS, SETTINGS, chat_platform, chat_rule_mode
+from core import BOT_RULE, DEFAULT_SETTINGS, ROOT_DIR, SETTINGS, chat_platform, chat_rule_mode
 
 
 STEP_KEYS = ["order_id", "product_name", "charm", "notes"]
@@ -31,8 +30,8 @@ def bot_question(step: int) -> str:
 
 
 FEWER_FOLLOWUPS = os.environ.get("BOT_FEWER_FOLLOWUPS", "true").lower() == "true"
-ORDER_ID_GUIDE = Path(__file__).with_name("order-id-guide.jpg")  # a Flipkart order page (also numbers selling on both)
-ORDER_ID_GUIDE_MEESHO = Path(__file__).with_name("order-id-guide-meesho.jpg")  # a Meesho order page
+ORDER_ID_GUIDE = ROOT_DIR / "order-id-guide.jpg"  # a Flipkart order page (also numbers selling on both)
+ORDER_ID_GUIDE_MEESHO = ROOT_DIR / "order-id-guide-meesho.jpg"  # a Meesho order page
 
 
 PIECE_CHARM_QUESTION = "Please send the charm number for each name, or one number for all:"
