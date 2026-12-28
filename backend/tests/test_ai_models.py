@@ -22,7 +22,7 @@ os.environ.update({"AI_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "sk-ant-test
 os.environ.pop("ANTHROPIC_EXTRACT_MODEL", None)
 os.environ.pop("ANTHROPIC_EXTRACT_EFFORT", None)
 
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 
 calls = []
 

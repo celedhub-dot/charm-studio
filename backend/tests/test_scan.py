@@ -35,7 +35,7 @@ drop = f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'
 asyncio.run(on_db(drop))
 
 import employees  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 passed = 0

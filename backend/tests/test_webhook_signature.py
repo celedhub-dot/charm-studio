@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import server
+from whole_app import server
 
 
 class MetaWebhookTest(unittest.TestCase):

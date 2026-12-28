@@ -53,7 +53,7 @@ async def drop_schema():
 asyncio.run(drop_schema())
 
 import security  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 

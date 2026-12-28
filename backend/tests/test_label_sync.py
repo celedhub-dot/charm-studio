@@ -40,7 +40,7 @@ asyncio.run(on_db(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
 
 import label_sync as S  # noqa: E402
 import pymupdf  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 passed = 0

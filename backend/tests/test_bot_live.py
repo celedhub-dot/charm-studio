@@ -19,7 +19,7 @@ if not os.environ.get("ANTHROPIC_API_KEY", "").strip():
     sys.exit(0)
 os.environ.setdefault("AI_PROVIDER", "anthropic")
 
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 
 # (message, bot last asked, collected so far, expected fields: lowercase substring match; "" = must be empty)
 CASES = [

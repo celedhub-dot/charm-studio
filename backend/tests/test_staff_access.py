@@ -37,7 +37,7 @@ asyncio.run(sql(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
 
 import employees  # noqa: E402
 import security  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 # What a staff login can never do. Every new action of the app must be put either in employees.ENDPOINTS (staff may use

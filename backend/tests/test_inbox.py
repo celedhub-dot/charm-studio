@@ -57,7 +57,7 @@ async def count_rows(phone):
 
 
 import pymupdf  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 webhook_calls, sent = [], []

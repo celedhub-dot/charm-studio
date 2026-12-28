@@ -16,7 +16,7 @@ sys.path.insert(0, str(BACKEND))
 load_dotenv(BACKEND / ".env")
 os.environ["ANTHROPIC_API_KEY"] = ""
 os.environ["BOT_FEWER_FOLLOWUPS"] = "false"
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 
 actual_guide = server.ORDER_ID_GUIDE
 server.ORDER_ID_GUIDE = BACKEND / "unavailable-guide-for-test"

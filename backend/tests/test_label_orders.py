@@ -36,7 +36,7 @@ asyncio.run(drop())
 
 import label_orders as L  # noqa: E402
 import pymupdf  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 passed = 0

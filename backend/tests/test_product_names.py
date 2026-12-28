@@ -18,7 +18,7 @@ os.environ.update({"DB_SCHEMA": "charm_test_product_names", "AUTH_SECRET": secre
                    "ADMIN_PASSWORD": "legacy-pass-123", "RESET_PASSWORD": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": ""})
 
 import catalogue as cat  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 
 failures, passed = [], []
 

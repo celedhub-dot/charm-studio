@@ -36,7 +36,7 @@ async def drop():
 asyncio.run(drop())
 
 import query_form  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 passed = 0

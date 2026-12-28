@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("DATABASE_URL", "postgresql://none")
 os.environ.setdefault("AUTH_SECRET", "x" * 40)
 import engraving  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 
 passed = 0
 
