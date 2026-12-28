@@ -316,15 +316,16 @@ Meta ──POST /api/wa/webhook──> respond 200 immediately ── Background
         INSERT wa_events(message_id) ON CONFLICT DO NOTHING   (duplicate delivery -> skip)
         handle_bot_message(cfg, from, text)
 
-handle_bot_message:
-   "hi|hello|start|reset|restart"  -> reset the conversation to step 0, send bot.ask_order_id
-   message has 6+ words            -> AI extracts {order_id, product_name, charm, notes}, fills blanks
-   new chat, short, no digits      -> just greet
-   otherwise                       -> the reply answers the current step ("none/no/skip/-" = empty notes)
-   next = first unanswered step
-   all answered -> INSERT orders (source=whatsapp, channel=logical id, order_id or "wa-xxxxxxxx"),
-                   DELETE the conversation, send bot.thank_you with {shop_name} {order_id} {name} {charm} {notes}
-   else         -> UPSERT wa_conversations(step, fields), send the next bot.ask_* question
+handle_bot_message: the steps of STEPS (bot/reply.py) one after the other, until one has answered
+   no answer at all     group or saved contact, a chat staff paused or are writing in
+   not about an order   the reply to something we asked, "thanks", the language, an S- code, a filled form or a tapped
+                        button, "change / query", a new chat (start menu), "hi", "restart", the charm chart, delivery and
+                        photo questions, a question for the team
+   a saved order        the change or extra goes on it, or its question is answered (bot/follow_up.py)
+   an order's details   screenshot -> product, Order ID, set; the AI reads the message (patterns without it) -> fields
+                        an order that is here already -> fill it, "updated"
+                        nothing is missing            -> save the order, DELETE the conversation, send the summary
+                        else                          -> UPSERT wa_conversations(step, fields), ask for what is missing
 
 Replies: POST https://graph.facebook.com/{WA_GRAPH_VERSION}/{phone_id}/messages  (Bearer token)
 ```
