@@ -8,6 +8,7 @@ A pretend internet answers the app's own calls: nothing real is contacted. Made-
 import io
 import json
 import zipfile
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -143,12 +144,14 @@ with shop as c:
         r = go("PATCH", f"/orders/{one}", json={"customer_phone": "+91 90000 01001", "caption": " Travel \n\n far ", "order_date": ""})
         check(r.json()["customer_phone"] == P1 and r.json()["caption"] == "Travel\nfar", "phone and caption are tidied", r.text)
         check(says(go("GET", "/orders", params={"order_id": "!!"}), 400) and says(go("GET", "/orders", params={"start": "soon"}), 400, "date"), "a filter that can't be read")
-        for params in ({"order_id": "999999999999"}, {"start": "2026-12-01T00:00:00+05:30"}, {}):
-            check(go("GET", "/orders/sheet.pdf", params=params).content[:4] == b"%PDF", f"the printed sheet {params}")
+        near = lambda days: (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()  # noqa: E731
+        sheet = lambda **params: go("GET", "/orders/sheet.pdf", params=params or {"start": near(-1), "end": near(1)})  # noqa: E731
+        check(all(r.content[:4] == b"%PDF" for r in (sheet(), sheet(order_id="999999999999"), sheet(phone=P1, title="Today"))), "the printed sheet")
+        check(says(go("GET", "/orders/sheet.pdf"), 400, "choose a date") and says(sheet(start=near(0)), 400, "both") and says(sheet(start=near(0), end=near(100)), 400, "3 months"), "a sheet needs a day, a phone number or an order")
         go("POST", "/orders/bulk", json={"orders": [{"order_id": A(n), "product_name": f"Name {n}", "charm": "5", "notes": "note " * 30, "channel": f"Shop {n % 3}"} for n in range(10, 80)]})
-        check(pymupdf.open(stream=go("GET", "/orders/sheet.pdf").content).page_count > 1, "72 orders take more than one page")
+        check(pymupdf.open(stream=sheet().content).page_count > 1, "72 orders take more than one page")
         with shop.instead(SHEET_MAX_ROWS=10):
-            check(says(go("GET", "/orders/sheet.pdf"), 400, "narrow"), "too many for one sheet")
+            check(says(sheet(), 400, "narrow"), "too many for one sheet")
         check(go("GET", "/stats").json()["total"] == 72, "the dashboard counts them")
         check(says(go("POST", "/orders/none/extra-charms", json={"confirm": True}), 404), "extra charms of an unknown order")
         twin = shop.save(P1, A(3), product_name="Asha | Zoya", charm="5 (Infinite love) | 7 (Star)", caption="Travel far")
@@ -166,14 +169,15 @@ with shop as c:
         r = go("POST", "/settings/gift-qr", files={"file": ("qr.png", png, "image/png")})
         check(r.status_code == 200 and go("GET", "/settings/gift-qr").status_code == 200, "a payment QR is saved", r.text)
         check(go("DELETE", "/settings/gift-qr").json() == {"ok": True} and go("GET", "/settings/gift-qr").status_code == 404, "and removed")
-        check(says(go("PUT", "/settings/ai", json={"effort": "huge"}), 400, "effort"), "an unknown AI effort")
+        check(says(go("PUT", "/settings/ai", json={"extract_effort": "huge"}), 400, "effort"), "an unknown AI effort")
         check(says(go("POST", "/catalogue/product-names", json={"name": "Royal Wallet", "item": "odd"}), 400) and go("POST", "/catalogue/product-names", json={"name": " Royal  Wallet 9 ", "item": "wallet"}).json() == {"name": "Royal Wallet 9", "item": "wallet"}
               and says(go("POST", "/catalogue/product-names", json={"name": "royal wallet 9", "item": "wallet"}), 409), "a product name is added once")
-        check(says(go("PUT", "/catalogue/listing", json={"marketplace": "amazon", "sku": "X", "products": [{"name": "Royal Wallet 9"}]}), 400), "a listing of an unknown marketplace")
+        check(says(go("PUT", "/catalogue/listing", json={"shop": "S", "marketplace": "amazon", "sku": "X", "products": [{"name": "Royal Wallet 9"}]}), 400), "a listing of an unknown marketplace")
         check(says(go("POST", "/catalogue/import", data={"shop": " "}, files={"file": ("a.xlsx", b"x")}), 400, "shop") and says(go("POST", "/catalogue/import", data={"shop": "S"}, files={"file": ("a.xlsx", b"x")}), 400), "a listings file without a shop, or one that can't be read")
         check(go("GET", "/direct-price/skus", params={"q": "a"}).json() == {"skus": []}, "one letter finds no SKU")
 
     with shop.part("WhatsApp numbers"):
+        s.WA_ALL.clear()
         TOKEN = "made-up-token-0123456789"
         add = lambda **kw: go("POST", "/wa/numbers", json={"label": "Meta", "phone_id": "1234567890", "token": TOKEN, **kw})  # noqa: E731
         check(says(add(label="?"), 400, "name") and says(add(token="short"), 400, "incomplete") and says(add(provider="360dialog", phone_id="12"), 400, "country code"), "what is typed is checked")
@@ -336,8 +340,8 @@ with shop as c:
         kept = shop.save(P1, A(30), product_name="Asha", charm="5 (Infinite love)")
         for item, name in (("Wallet", "Ravi"), ("Pen", "Dev")):
             shop.save(P2, A(31), product_name=name, notes=f"Item: {item}")
-        sheet = pdf(label(A(30) + "_1"), label(A(32) + "_1", "Test Two"), label(A(32) + "_1"), "no order here", label(A(31) + "_1", title="Wallet Pen Combo"))
-        fill = lambda data=sheet, **form: go("POST", "/pdf/annotate", data=form, files={"file": ("a.pdf", data)})  # noqa: E731
+        pages = pdf(label(A(30) + "_1"), label(A(32) + "_1", "Test Two"), label(A(32) + "_1"), "no order here", label(A(31) + "_1", title="Wallet Pen Combo"))
+        fill = lambda data=pages, **form: go("POST", "/pdf/annotate", data=form, files={"file": ("a.pdf", data)})  # noqa: E731
         check(says(fill(overrides="[1"), 400, "overrides") and says(fill(b"nothing"), 400, "open pdf"), "what can't be read is refused")
         r = fill(position="middle", overrides=json.dumps({"1": "__none__", "2": kept["id"], "3": A(30)}), sort_labels="false")
         words = [p.get_text() for p in pymupdf.open(stream=r.content)]
@@ -355,7 +359,7 @@ with shop as c:
             raise s.PdfFailed("made-up")
         with shop.instead(make_filled_pdf=cannot):
             check(says(fill(), 503, "try again"), "the PDF can't be finished")
-        look = lambda d, **kw: go("POST", "/pdf/preview", data={"page": 1, "details": d, **kw}, files={"file": ("a.pdf", sheet)})  # noqa: E731
+        look = lambda d, **kw: go("POST", "/pdf/preview", data={"page": 1, "details": d, **kw}, files={"file": ("a.pdf", pages)})  # noqa: E731
         check(says(look("{"), 400, "json") and says(look("{}", page=9), 400, "page"), "a preview that can't be made")
         check(all(look(d, position="middle").content[:4] == b"\x89PNG" for d in ("[]", '{"not_found": true, "id": "1"}', '{"not_found": true}', '{"product_name": "Asha", "check": true}')), "previews")
         check(says(go("POST", "/pdf/engraving-txt", files={"file": ("a.pdf", pdf("nothing"))}), 400, "no order ids"), "a PDF without orders")
@@ -377,12 +381,12 @@ with shop as c:
         for answer, stop in ((RuntimeError("busy"), "end_turn"), ("[]", "refusal")):
             PretendAI.answer, PretendAI.stop = answer, stop
             check(says(read(), 502, "failed") and says(go("POST", "/extract/bulk-file", files={"file": ("a.txt", b"Asha")}), 502, "failed"), f"the AI can't: {answer or stop}")
-            check(says(go("POST", "/pdf/analyze", data={"model": s.EXTRACT_MODEL, "effort": "low"}, files={"file": ("a.pdf", sheet)}), 502, "page 1"), "nor read a label")
+            check(says(go("POST", "/pdf/analyze", data={"model": s.EXTRACT_MODEL, "effort": "low"}, files={"file": ("a.pdf", pages)}), 502, "page 1"), "nor read a label")
         PretendAI.answer, PretendAI.stop = A(30) + "_1", "end_turn"
         s.ai_ready = lambda: False
-        check(says(go("POST", "/pdf/analyze", data={"model": s.EXTRACT_MODEL}, files={"file": ("a.pdf", sheet)}), 400, "configure"), "labels by AI need the key")
+        check(says(go("POST", "/pdf/analyze", data={"model": s.EXTRACT_MODEL}, files={"file": ("a.pdf", pages)}), 400, "configure"), "labels by AI need the key")
         s.ai_ready = lambda: True
-        r = go("POST", "/pdf/analyze", data={"model": s.EXTRACT_MODEL, "effort": "low"}, files={"file": ("a.pdf", sheet)}).json()
+        r = go("POST", "/pdf/analyze", data={"model": s.EXTRACT_MODEL, "effort": "low"}, files={"file": ("a.pdf", pages)}).json()
         check(all(p["detected_ids"] == [A(30) + "_1"] for p in r["pages"]), "labels read by the AI", r["summary"])
         check([s.parse_json_any(t) for t in ('x {"a": 1} y', "x [1", "none")] == [{"a": 1}, None, None], "answers that are not only JSON")
         with shop.instead(AI_PROVIDER="ollama", OLLAMA_MODEL=""):
