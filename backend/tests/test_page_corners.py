@@ -347,7 +347,7 @@ with shop as c:
         words = [p.get_text() for p in pymupdf.open(stream=r.content)]
         check(r.headers["x-matched-pages"] == "3" and r.headers["x-not-found-pages"] == "1" and sum("ORDER NOT FOUND" in w for w in words) == 1, "orders chosen by hand, one label left as it is", (dict(r.headers), words[-1][-300:]))
         check(fill(skip_unmatched="true", sort_labels="true").headers["x-not-found-pages"] == "3", "labels without an order are left as they are")
-        check(says(fill(pdf("no order here"), output="txt"), 400, "no names"), "no names to engrave")
+        check(says(fill(pdf("no order here"), output="txt", overrides='{"1": "__none__"}'), 400, "no names"), "no names to engrave")
 
         async def suspicious(rows, _):
             return ["SUSPICIOUS CUSTOMER: came back twice"] + [""] * (len(rows) - 1)
