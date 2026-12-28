@@ -9976,10 +9976,14 @@ def ensure_unique(label: Optional[str] = None, phone_id: Optional[str] = None, e
             raise HTTPException(409, f"This number is already saved as '{c['label']}'.")
 
 
+# What a staff login gets about a number: enough to read its chats and send from it, never its IDs, key or webhook address
+STAFF_NUMBER_FIELDS = ("id", "label", "logical_id", "display", "active", "provider", "token_ok")
+
+
 @api.get("/wa/numbers")
 async def list_wa_numbers(request: Request):
     if employee_permissions.get() is not None:
-        return [{k: c.get(k) for k in ("id", "label", "logical_id", "display", "active")} for c in WA_ALL]
+        return [{k: v for k, v in wa_public(c).items() if k in STAFF_NUMBER_FIELDS} for c in WA_ALL]
     base = public_base_url(request)
     return [wa_public(c, base) for c in WA_ALL]
 

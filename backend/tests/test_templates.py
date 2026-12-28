@@ -44,6 +44,8 @@ async def drop_schema():
 
 asyncio.run(drop_schema())
 
+import employees  # noqa: E402
+import security  # noqa: E402
 import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -247,6 +249,25 @@ try:
         r = c.post("/api/inbox/send", headers=H(tok), json={**late_text, "text": "You're welcome!"})
         check(r.status_code == 200 and sent[-1]["payload"]["type"] == "text" and not r.json().get("sent_as_template"), "open window: normal free reply again")
         check(c.post("/api/inbox/send-template", json=base).status_code == 401, "sending needs login")
+
+        print("Staff login")
+        temporary = c.post("/api/employee/temporary-password", headers=H(tok)).json()["password"]
+        staff = c.post("/api/auth/login", json={"email": employees.USERNAME, "password": temporary}).json()["token"]
+        staff = c.post("/api/account/password", headers=H(staff), json={"current_password": "", "new_password": "employee-test-pass-481"}).json()["token"]
+        key = c.post("/api/two-step/start", headers=H(staff), json={}).json()["key"].replace(" ", "")
+        staff = c.post("/api/two-step/confirm", headers=H(staff), json={"code": security.totp_code(key, int(time.time() // 30))}).json()["token"]
+        nums = c.get("/api/wa/numbers", headers=H(staff)).json()
+        check([n["label"] for n in nums if n["active"] and n.get("token_ok")] == ["Shop", "Meta"], "the template box has numbers to send from for staff too", str(nums))
+        check(all(set(n) == {"id", "label", "logical_id", "display", "active", "provider", "token_ok"} for n in nums),
+              "staff never get a number's IDs, key or webhook address", str([sorted(n) for n in nums]))
+        r = c.get("/api/inbox/templates", headers=H(staff), params={"number": nums[0]["label"]})
+        check(r.status_code == 200 and any(t["sendable"] for t in r.json()["templates"]), "templates load for staff", r.text)
+        before = len(sent)
+        shipped = {"number_label": nums[0]["label"], "to": "917000011111", "name": "shipped", "language": "en_US", "body_params": ["Kabir", "OD3"]}
+        r = c.post("/api/inbox/send-template", headers=H(staff), json=shipped)
+        check(r.status_code == 200 and len(sent) == before + 1 and sent[-1]["payload"]["template"]["name"] == "shipped", "staff can send a template", r.text)
+        check(c.patch("/api/employee", headers=H(tok), json={"key": "templates", "enabled": False}).status_code == 200, "owner switches templates off for staff")
+        check(c.post("/api/inbox/send-template", headers=H(staff), json=shipped).status_code == 403 and len(sent) == before + 1, "then staff can't send one")
 
     print(f"\nALL {passed} CHECKS PASSED")
 finally:
