@@ -32,7 +32,7 @@ class Shop:
     def __init__(self, name: str, **env):
         self.schema = f"charm_test_{name}"
         os.environ.update({"DB_SCHEMA": self.schema, **ENV, **env})
-        self.passed, self.sent, self.n = 0, [], 0
+        self.passed, self.failed, self.sent, self.n = 0, [], [], 0
         self.turn, self.reason, self.question, self.read = {"action": "silent"}, "none", "", []
         self.refuse = None  # what WhatsApp answers instead of "sent": (status, body)
         asyncio.run(self.sql(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE'))
@@ -90,13 +90,18 @@ class Shop:
         finally:
             asyncio.run(self.sql(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE'))
         if problem[0] is None:
+            if self.failed:
+                raise AssertionError(f"{len(self.failed)} of {self.passed + len(self.failed)} checks FAILED: " + "; ".join(self.failed))
             print(f"\n{self.passed} checks passed")
 
     def check(self, cond, label, extra=""):
-        if not cond:
-            raise AssertionError(f"FAILED: {label} {extra}")
-        self.passed += 1
-        print(f"  ok  {label}")
+        """A failed check doesn't stop the others: they are all named at the end."""
+        if cond:
+            self.passed += 1
+            print(f"  ok  {label}")
+        else:
+            self.failed.append(label)
+            print(f"  FAILED: {label} {extra}")
 
     @contextmanager
     def instead(self, **fakes):
