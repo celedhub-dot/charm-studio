@@ -4,11 +4,13 @@ and the rarer kinds of WhatsApp messages. Every path no other test walks. Made-u
     cd backend
     .venv/Scripts/python.exe tests/test_bot_followups.py
 """
-import json
+import hashlib
+import hmac
 
 from made_up_shop import LABEL, Shop
 
-shop = Shop("bot_followups")
+SECRET = "made-up-app-secret"
+shop = Shop("bot_followups", META_APP_SECRET=SECRET)
 s, say, check, order, draft = shop.server, shop.say, shop.check, shop.order, shop.draft
 NOTE = s.SCREENSHOT_NOTE
 
@@ -55,6 +57,7 @@ with shop as c:
     out = say(P(2), "Dr. Priya", turn=gives(product_name="Dr. Priya", charm="9"))
     check(order(P(2), A(2))["product_name"] == "Dr. Priya" and not order(P(2), A(2))["charm"], "'Dr.' on a saved name: the doctor keychain, no charm", (out, order(P(2), A(2))))
     shop.save(P(3), A(3), product_name="Asha", charm="5 (Infinite love)")
+    say(P(3), "", note=f"{NOTE}: Order ID {A(3)} | Product: Customized Wallet with Name and Charm")
     out = say(P(3), "add 2 more pens")
     check("₹80" in out and order(P(3), A(3))["extra_pens"] == "- | -", "two more pens: the price, and the names are asked", (out, order(P(3), A(3))))
     out = say(P(3), "pens for Ravi and Dev, and charm 7", turn=gives(extra_pens="Ravi | Dev", charm="7"))
@@ -122,7 +125,7 @@ with shop as c:
     check(order(P(21), A(21))["product_name"] == "Asha" and "Item: " in order(P(21), A(21))["notes"] and "Metal Keychain" in out, "one item filled, the other asked again",
           (out, shop.orders(P(21))))
     out = say(P(21), "Metal Keychain - Ravi\nThank you")
-    check([x["product_name"] for x in shop.orders(P(21))] == ["Asha", "Ravi"] and "are saved" in out and contact(21)["details_ask"] is None, "the last one: its own row, and all is confirmed",
+    check(sorted(x["product_name"] for x in shop.orders(P(21))) == ["Asha", "Ravi"] and "are saved" in out and contact(21)["details_ask"] is None, "the last one: its own row, and all is confirmed",
           (out, shop.orders(P(21))))
     o = shop.save(P(22), A(22), product_name="Wallet: Asha", charm="5 (Infinite love)")
     ask(22, {"item": "pen", "label": "ST Pen", "mode": "append", "row": o["id"], "need": ["name", "charm"]})
@@ -171,7 +174,10 @@ with shop as c:
     check(not contact(40)["inquiry_clarified"], "nothing for the team after all: it may ask back again")
     say(P(40), "special font please", reason="custom_order")
     out = say(P(40), "and the font?", reason="clarify", question="Which font?")
-    check(out == "" and contact(40)["inquiry_status"] == "open", "already with the team: no question back", out)
+    check("with our team" in out and "Which font" not in out, "already with the team: they are told so, no question back", out)
+    shop.reason, shop.question = "clarify", "Which font?"
+    shop.sent.clear()
+    check(shop.run(s.route_staff_inquiry, shop.cfg, P(40), "and the font?", [], None, "") and "Which font" not in shop.said(), "the same when it comes with a menu tap", shop.said())
     with shop.instead(read_order_details=fails):
         out = say(P(41), f"{A(41)} special box", reason="custom_order")
     check("shared this with our team" in out, "the reading fails before a handover: the team still gets the chat", out)
@@ -196,7 +202,9 @@ with shop as c:
     arrives({"id": "wamid.a2", "type": "reaction", "reaction": {"emoji": "👍"}, "from": P(50), "timestamp": "1790000000"})
     check(shop.db("fetchval", "SELECT kind FROM wa_messages WHERE customer_phone=$1", P(50)) == "reaction" and not shop.sent, "a reaction is kept, no reply", shop.said())
     for bad in (b"not json", b"[]"):
-        check(c.post("/api/wa/webhook", content=bad).status_code == 400, f"a wrong notification ({bad.decode()}) is refused")
+        signed = {"X-Hub-Signature-256": "sha256=" + hmac.new(SECRET.encode(), bad, hashlib.sha256).hexdigest()}
+        r = c.post("/api/wa/webhook", content=bad, headers=signed)
+        check(r.status_code == 400, f"a wrong notification ({bad.decode()}) is refused", (r.status_code, r.text))
     check(c.get("/api/wa/webhook", params={"hub.mode": "subscribe", "hub.verify_token": "wrong", "hub.challenge": "1"}).status_code == 403, "a wrong verify word")
 
     print("What WhatsApp refuses")

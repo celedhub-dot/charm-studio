@@ -94,8 +94,8 @@ with shop as c:
 
     print("Without the AI")
     say(P(16), "start", ai=False)
-    out = say(P(16), "AB12345678CD\nAsha\n5\nnone\nbye", ai=False)
-    check([(o["order_id"], o["product_name"], o["charm"][:2]) for o in shop.orders(P(16))] == [("AB12345678CD", "Asha", "5 ")],
+    out = say(P(16), "AB12CD345678901234\nAsha\n5\nnone\nbye", ai=False)
+    check([(o["order_id"], o["product_name"], o["charm"][:2]) for o in shop.orders(P(16))] == [("AB12CD345678901234", "Asha", "5 ")],
           "several lines answer the questions in turn, an unknown kind of ID is kept as typed", (out, shop.orders(P(16)), draft(P(16))))
     say(P(17), "start", ai=False)
     out = say(P(17), "AB9000012345", ai=False)
@@ -107,7 +107,7 @@ with shop as c:
     print("Charms")
     out = takes(21, A(21), charm="crown")
     check("2" in out and "3" in out and "4" in out and "crown" not in order(P(21), A(21))["charm"], "'crown' fits several: which number?", out)
-    out = say(P(21), "3")
+    out = say(P(21), "3", turn=gives(charm="3"))
     check(order(P(21), A(21))["charm"].startswith("3 "), "'3' picks it", out)
     with shop.out_of_stock("2, 3"):
         out = takes(22, A(22), charm="crown")

@@ -29,7 +29,9 @@ ENV = {"AUTH_SECRET": secrets.token_urlsafe(48), "ADMIN_PASSWORD": "legacy-pass-
 
 
 class Shop:
-    def __init__(self, name: str, **env):
+    def __init__(self, name: str, internet=None, **env):
+        """internet: answers the app's own calls to WhatsApp, Meta, the mail service... (request -> (status, body)); the
+        app's real senders run then. Without it the senders are faked."""
         self.schema = f"charm_test_{name}"
         os.environ.update({"DB_SCHEMA": self.schema, **ENV, **env})
         self.passed, self.failed, self.sent, self.n = 0, [], [], 0
@@ -38,8 +40,24 @@ class Shop:
         asyncio.run(self.sql(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE'))
         import server
         self.server = server
-        server.wa_post, server.claude_text, server.wa_upload = self._wa_post, self._ai, self._upload
-        server.localize_reply, server.ai_ready = self._same, lambda: True
+        self.real_ai = server.claude_text
+        server.claude_text, server.localize_reply, server.ai_ready = self._ai, self._same, lambda: True
+        self.internet, self.calls = internet, []
+        self.real_client = httpx.AsyncClient
+        if internet:
+            httpx.AsyncClient = self._client
+        else:
+            server.wa_post, server.wa_upload = self._wa_post, self._upload
+
+    def _client(self, **kw):
+        def answer(request):
+            self.calls.append(request)
+            got = self.internet(request)
+            if isinstance(got, Exception):
+                raise got
+            status, body = got
+            return httpx.Response(status, **({"json": body} if isinstance(body, (dict, list)) else {"content": body}))
+        return self.real_client(transport=httpx.MockTransport(answer), **kw)
 
     async def sql(self, query, *args):
         conn = await asyncpg.connect(os.environ["DATABASE_URL"], statement_cache_size=0)
@@ -88,6 +106,7 @@ class Shop:
         try:
             self.client.__exit__(*problem)
         finally:
+            httpx.AsyncClient = self.real_client
             asyncio.run(self.sql(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE'))
         if problem[0] is None:
             if self.failed:
@@ -132,6 +151,13 @@ class Shop:
             yield
         finally:
             self.server.ORDER_FORMS.pop(LABEL, None)
+
+    def owner(self):
+        """Set up the owner's account; returns their login."""
+        c = self.client
+        first = c.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]
+        return c.post("/api/account/setup", headers={"Authorization": f"Bearer {first}"},
+                      json={"name": "Owner", "email": "owner@x.test", "password": "mango-river-42"}).json()["token"]
 
     def db(self, method, query, *args):
         async def go():
