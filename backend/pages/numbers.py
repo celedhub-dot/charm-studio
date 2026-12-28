@@ -10,7 +10,8 @@ from pydantic import BaseModel
 
 from core import AUTH_SECRET, WA_ALL, WA_GRAPH_VERSION, db, load_wa_numbers, secret_box
 from logins import api, employee_permissions
-from whatsapp import D360_BASE, TEMPLATE_CACHE, _api_error, public_base_url
+from whatsapp import D360_BASE, _api_error, public_base_url
+from templates import TEMPLATE_CACHE
 
 
 LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")

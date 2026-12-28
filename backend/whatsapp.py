@@ -259,14 +259,6 @@ def public_base_url(request: Request) -> str:
     return f"{proto}://{host}"
 
 
-# ---------------------------------------------------------------------------
-# Message templates: the only way to message a customer outside the 24-hour window
-# ---------------------------------------------------------------------------
-TEMPLATE_CACHE: Dict[str, tuple] = {}  # number id -> (fetched_at, templates)
-
-# ---------------------------------------------------------------------------
-# Media: photos, voice notes, videos, stickers and files in Chats
-# ---------------------------------------------------------------------------
 MEDIA_KINDS = ("image", "video", "audio", "document", "sticker")
 MEDIA_MAX_FETCH = 25 * 1024 * 1024
 MEDIA_CACHE: "OrderedDict[str, tuple]" = OrderedDict()  # media id -> (bytes, mime); small in-memory cache

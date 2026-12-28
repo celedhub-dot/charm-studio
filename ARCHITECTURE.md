@@ -51,11 +51,19 @@ The app is being moved out of one big file, a part at a time (December 2026). A 
 | `orders.py` | Saving, changing and reading orders in the database |
 | `form_sync.py` | Keeps the order and query forms at Meta up to date (what stands on them: `order_form.py`, `query_form.py`) |
 | `customer_list.py` | The customer database (its rules: `customers.py`) |
+| `labels.py` | Reading a label PDF, matching each label to its order, and what is printed on it (the drawing: `label_pdf.py`) |
+| `business_os.py` | Sends the uploaded labels to the CELED Business OS, through the table `label_outbox` |
+| `label_record.py` | Every uploaded label with its barcode number, and the product photos |
+| `chat_store.py` | One chat with its messages, the 24-hour window, which number a message goes out from |
+| `templates.py` | Message templates of Meta: reading, filling and sending them |
 | `pages/account.py` | Login, 2-step, first-time setup, passwords and email reset, profile, sessions, login history, staff and developer logins |
 | `pages/prices.py` | Direct order price |
+| `pages/products.py` | Products: SKUs, custom charms, colours, sets, and the listings of every shop |
 | `pages/settings.py`, `pages/numbers.py` | Settings and the WhatsApp numbers (add / edit / pause / delete / check with Meta; tokens encrypted at rest) |
 | `pages/orders.py`, `pages/customers.py`, `pages/extract.py` | Orders and the dashboard, the Database page, WhatsApp Extract |
-| `server.py` | Start-up (`server:app`) and, for now, everything else: products, labels, the bot, chats, templates |
+| `pages/label_record.py` | Label Record and Scan to Chat |
+| `pages/templates.py`, `pages/media.py`, `pages/team.py`, `pages/chat_export.py` | In Chats: templates, photos and files, the team's own posts, exporting a chat |
+| `server.py` | Start-up (`server:app`) and, for now, the rest: the bot, the list of chats, Label Studio's upload |
 
 Tests use the app through `tests/whole_app.py`, which finds a function in whichever file it lives and replaces it everywhere at once.
 
