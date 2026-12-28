@@ -23,6 +23,9 @@ ENDPOINTS = {
     "customer_data": ("customers",), "export_customer_data": ("customers", "exports"), "inbox_conversations": ("chats",),
     "inbox_unread": ("chats",), "inbox_history_labels": ("chats",), "inbox_thread": ("chats",), "inbox_media": ("chats",),
     "staff_inquiries": ("chats",), "update_staff_inquiry": ("chats",),
+    # the team's part of the chats (owner, 28 Dec 2026): the 3-dot menu, Clear, the side popup and the payment buttons
+    "inbox_chat_state": ("chats",), "clear_team_inquiries": ("chats",), "inbox_alerts": ("chats",),
+    "confirm_inquiry_payment": ("chats", "text", "edit"),  # changes the order and tells the customer
     "inbox_send": ("chats", "text"), "reread_image": ("chats",), "inbox_bot_pause": ("chats", "text"), "inbox_send_media": ("chats", "media"),
     "inbox_templates": ("templates",), "inbox_send_template": ("chats", "templates"),
     "list_orders": ("orders",), "create_order": ("create",), "bulk_orders": ("create",),
@@ -59,7 +62,7 @@ _CHATS = {"chats", "important", "order-booking", "scan", "staff-inquiries"}
 _ORDERS = {"orders", "labels", "extract"} | _CHATS
 # action -> the pages it belongs to; refused only when all of them are off. Actions every page needs are not here.
 SECTION_OF = {
-    **dict.fromkeys(("inbox_conversations", "inbox_thread", "inbox_send", "inbox_send_media", "inbox_bot_pause", "inbox_chat_state",
+    **dict.fromkeys(("inbox_conversations", "inbox_thread", "inbox_send", "inbox_send_media", "inbox_bot_pause", "inbox_chat_state", "inbox_alerts",
                      "inbox_read_orders", "inbox_edit_pending", "inbox_drop_pending", "reread_image", "inbox_clear_chat",
                      "inbox_delete_chat", "inbox_delete_chats", "inbox_delete_messages", "inbox_media", "inbox_export_chat",
                      "team_post", "team_file", "update_staff_inquiry"), _CHATS),

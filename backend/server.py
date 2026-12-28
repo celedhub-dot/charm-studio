@@ -10765,6 +10765,8 @@ async def saved_contacts_import(file: UploadFile = File(...)):
 @api.patch("/inbox/conversations/{label}/{phone}")
 async def inbox_chat_state(label: str, phone: str, payload: ChatStateIn):
     """Pin, mute, archive, mark as Important or for order booking, or mark a chat read/unread (shared by the whole team)."""
+    if payload.saved is not None and not permitted("show:set-saved"):  # it stops the bot: goes with the Saved contacts page
+        raise HTTPException(403, "Saved contacts are switched off for your login.")
     sets: List[str] = []
     args: List[Any] = [label, phone]
     if payload.pinned is not None:

@@ -1384,7 +1384,7 @@ export function Thread({ sel, onBack, onSent, onDeleted }) {
             onClose={() => setPanel(null)}
             onShowOrders={() => setPanel("orders")}
             onTemplate={() => setTplFor({ order: null, confirmation: false })}
-            onDelete={removeChat}
+            onDelete={owner ? removeChat : null}
           />
         ) : (
           <OrdersPanel

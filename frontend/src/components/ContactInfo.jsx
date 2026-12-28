@@ -295,20 +295,22 @@ export default function ContactInfo({ thread, onClose, onShowOrders, onTemplate,
         </button>
         <ExportChatDialog open={exporting} onOpenChange={setExporting} label={contact.number_label} phone={phone} who={name || fmtPhone(phone)} />
 
-        <ConfirmDialog
-          testId="delete-chat"
-          title="Delete this chat permanently?"
-          description={`All ${stats.messages ?? messages.length} message${(stats.messages ?? messages.length) === 1 ? "" : "s"}, photos and files with ${
-            name || fmtPhone(phone)
-          } will be removed from Custom Label and the database for everyone on the team. Deleted chats cannot be recovered. Saved orders are kept, and the customer's own WhatsApp is not affected. If they message again, a new chat starts.`}
-          confirmLabel="Delete forever"
-          onConfirm={onDelete}
-          trigger={
-            <button type="button" className="flex w-full items-center gap-4 bg-white px-5 py-4 text-left text-[15px] text-danger hover:bg-red-50" data-testid="delete-chat-btn">
-              <Trash size={20} /> Delete chat
-            </button>
-          }
-        />
+        {onDelete && (
+          <ConfirmDialog
+            testId="delete-chat"
+            title="Delete this chat permanently?"
+            description={`All ${stats.messages ?? messages.length} message${(stats.messages ?? messages.length) === 1 ? "" : "s"}, photos and files with ${
+              name || fmtPhone(phone)
+            } will be removed from Custom Label and the database for everyone on the team. Deleted chats cannot be recovered. Saved orders are kept, and the customer's own WhatsApp is not affected. If they message again, a new chat starts.`}
+            confirmLabel="Delete forever"
+            onConfirm={onDelete}
+            trigger={
+              <button type="button" className="flex w-full items-center gap-4 bg-white px-5 py-4 text-left text-[15px] text-danger hover:bg-red-50" data-testid="delete-chat-btn">
+                <Trash size={20} /> Delete chat
+              </button>
+            }
+          />
+        )}
       </div>
     </div>
   );

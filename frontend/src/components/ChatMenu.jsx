@@ -23,13 +23,17 @@ import { ConfirmDialog } from "./ui/overlays";
 import ExportChatDialog from "./ExportChatDialog";
 import ImportantNoteDialog from "./ImportantNoteDialog";
 import { setChatState, clearChat, deleteChat, errorMessage } from "../lib/api";
+import { useSession } from "../lib/session";
 import { cn } from "../lib/utils";
 
 const fmtPhone = (p) => ((p || "").startsWith("g-") ? "this group" : /^[A-Z]{2}\./.test(p || "") ? "this customer" : p ? `+${p}` : "");
 const MENU_W = 272;
 
-/** The ⋮ menu on a chat in the list: archive, mute, pin, Important, order booking, read/unread, clear, delete. */
+/** The ⋮ menu on a chat in the list: archive, mute, pin, Important, order booking, read/unread; clear and delete not for staff. */
 export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread }) {
+  const { me } = useSession();
+  const staff = me?.role === "employee"; // the server refuses staff what is left out below
+  const canSaveContact = !staff || !me.hidden?.includes("set-saved"); // goes with the Saved contacts page
   const [pos, setPos] = useState(null); // where the open menu sits (fixed, so the list's scroll never cuts it off)
   const [confirm, setConfirm] = useState(null); // "clear" | "delete" | "export" | "note"
   const btn = useRef(null);
@@ -126,15 +130,15 @@ export default function ChatMenu({ chat, onChanged, onDeleted, onMarkedUnread })
     chat.unread > 0
       ? { icon: CheckCircle, label: "Mark as read", run: () => change({ unread: false }) }
       : { icon: ChatCircleDots, label: "Mark as unread", run: () => change({ unread: true }) },
-    (chat.customer_phone || "").startsWith("g-")
+    !canSaveContact || (chat.customer_phone || "").startsWith("g-")
       ? null // groups: the bot already stays out
       : chat.saved_contact
       ? { icon: AddressBook, label: "Remove from saved contacts", run: () => change({ saved: false }, "Removed: the bot treats this number as a customer again") }
       : { icon: AddressBook, label: "Mark as saved contact", run: () => change({ saved: true }, "Saved contact: the bot won't reply or read this chat") },
     { icon: Export, label: "Export chat", run: () => ask("export") },
-    { divider: true },
-    { icon: Eraser, label: "Clear chat", run: () => ask("clear") },
-    { icon: Trash, label: "Delete chat", danger: true, run: () => ask("delete") },
+    !staff && { divider: true },
+    !staff && { icon: Eraser, label: "Clear chat", run: () => ask("clear") },
+    !staff && { icon: Trash, label: "Delete chat", danger: true, run: () => ask("delete") },
   ].filter(Boolean);
 
   // The menu and confirm boxes are drawn elsewhere on the page but still sit inside the chat row in React,
