@@ -11,10 +11,12 @@ import core
 import server as start
 
 HERE = os.path.dirname(os.path.abspath(start.__file__))
+ALSO = {"order_ids.py"}  # the app's own files that need nothing from core.py
 
 
 def parts():
-    """server.py, core.py and every loaded file of the app (here or in a folder like pages/) that stands on core.py."""
+    """server.py, core.py and every loaded file of the app (here or in a folder like pages/) that stands on core.py. The other
+    files (charms.py, catalogue.py, ...) hold rules on their own: tests use those directly."""
     for m in list(sys.modules.values()):
         f = os.path.abspath(getattr(m, "__file__", None) or os.sep)
         folder = os.path.dirname(f)
@@ -22,7 +24,7 @@ def parts():
             yield m
         elif f.endswith(".py") and (folder == HERE or os.path.dirname(folder) == HERE and os.path.basename(folder) != "tests"):
             with open(f, encoding="utf-8") as text:
-                if re.search(r"^(from core import|import core\b)", text.read(), re.M):
+                if os.path.basename(f) in ALSO or re.search(r"^(from core import|import core\b)", text.read(), re.M):
                     yield m
 
 

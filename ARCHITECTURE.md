@@ -29,8 +29,8 @@ How Charm.Studio is built, how data moves through it, and why it is shaped this 
 | Frontend | React 18, React Router 7, Tailwind 3, Radix (shadcn-style), Phosphor icons, Sonner, axios, Papa Parse | Vercel (static build + SPA rewrite) | `frontend/` |
 | Backend | Python, FastAPI, asyncpg, PyMuPDF, httpx, Anthropic SDK | Render web service | `backend/` (started from `server.py`) |
 | Database | Postgres | Supabase | `backend/schema.sql` |
-| AI | Claude `claude-sonnet-5-5` (default) or an Ollama model | Anthropic / Ollama Cloud | `claude_text()` in `server.py` |
-| Messaging | WhatsApp Cloud API (Graph API) | Meta | `/api/wa/*` in `server.py` |
+| AI | Claude `claude-sonnet-5-5` (default) or an Ollama model | Anthropic / Ollama Cloud | `claude_text()` in `backend/ai.py` |
+| Messaging | WhatsApp Cloud API (Graph API) | Meta | `backend/whatsapp.py`, webhook `/api/wa/*` |
 
 The backend is a single stateless process. All durable state lives in Postgres, so Render can restart or redeploy it at any time.
 
@@ -43,9 +43,19 @@ The app is being moved out of one big file, a part at a time (December 2026). A 
 | `security.py` | Crypto helpers (scrypt password hashing, HMAC token signing, AES-GCM `SecretBox`, password rules); no app imports, so it can be reviewed on its own |
 | `core.py` | Configuration from the environment, the database pool (`open_database()`, `db()`), and what is held in memory: `ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS` |
 | `logins.py` | Who is asking and what they may do: login tokens, staff permissions, the unlock for locked pages, and the three routers |
+| `order_ids.py` | Order IDs and order dates: finding, cleaning and comparing them |
+| `ai.py` | `get_ai()` (provider-aware client), `claude_text()`, reading JSON answers, OCR |
+| `whatsapp.py` | Calls to Meta and 360dialog, sending messages and files, `record_message()` |
+| `products.py` | The product list held in memory (`CATALOGUE`), and which product an SKU is |
+| `pieces.py` | What is on one order: its items, and the name, charm and extras of each |
+| `orders.py` | Saving, changing and reading orders in the database |
+| `form_sync.py` | Keeps the order and query forms at Meta up to date (what stands on them: `order_form.py`, `query_form.py`) |
+| `customer_list.py` | The customer database (its rules: `customers.py`) |
 | `pages/account.py` | Login, 2-step, first-time setup, passwords and email reset, profile, sessions, login history, staff and developer logins |
 | `pages/prices.py` | Direct order price |
-| `server.py` | Start-up (`server:app`) and, for now, everything else: orders, products, labels, the bot, chats, templates, settings |
+| `pages/settings.py`, `pages/numbers.py` | Settings and the WhatsApp numbers (add / edit / pause / delete / check with Meta; tokens encrypted at rest) |
+| `pages/orders.py`, `pages/customers.py`, `pages/extract.py` | Orders and the dashboard, the Database page, WhatsApp Extract |
+| `server.py` | Start-up (`server:app`) and, for now, everything else: products, labels, the bot, chats, templates |
 
 Tests use the app through `tests/whole_app.py`, which finds a function in whichever file it lives and replaces it everywhere at once.
 

@@ -1,5 +1,6 @@
 """What every part of the app stands on: the settings from the environment, the database, the shop's settings and WhatsApp
 numbers held in memory (one process), and the typo-tolerant search."""
+import asyncio
 import json
 import logging
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import asyncpg
+import pymupdf as fitz
 from dotenv import load_dotenv
 from fastapi import HTTPException
 
@@ -450,3 +452,17 @@ def fuzzy_score(ref: str, cols: List[str]) -> str:
 # Rule (Master Prompt + shop): what extras cost. The team shares the payment details and adds the extra after staff
 # confirm the payment.
 EXTRA_NAME_PRICE, EXTRA_CHARM_PRICE, EXTRA_PEN_PRICE = 20, 20, 40
+
+
+def one_line(value: Any) -> str:
+    return " ".join(str(value or "").split())
+
+
+async def breathe() -> None:
+    """Between the pages of a PDF: time to answer the app, WhatsApp and health checks (one turn isn't enough for a request).
+    Also drops what the PDF library keeps of the pages and photos already done: 200 MB for a day's labels, on a 512 MB server."""
+    fitz.TOOLS.store_shrink(100)
+    await asyncio.sleep(0.01)
+
+
+LABEL_GROUPS = ("az", "numeric", "misc", "blank")
