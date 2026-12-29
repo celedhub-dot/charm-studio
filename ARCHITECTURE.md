@@ -63,7 +63,8 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `bot/learning.py` | What the bot learned from the team's own replies |
 | `bot/names_list.py` | The names of an order with many pieces: asking for the missing ones with their numbers, reading a typed or numbered list, front and back |
 | `bot/keep_names.py` | New names, charms and colours next to the saved ones: a short answer never takes the place of a longer list; not clear which piece: ask |
-| `bot/charm.py` | Charms in a chat: which one was meant, the chart picture, charms out of stock, extra pens |
+| `bot/charm.py` | Charms in a chat: which one was meant, the chart picture, charms out of stock |
+| `bot/extra_pens.py` | Extra pens (Rs 40): when a customer really asks for one, how many are still to pay, what they are told |
 | `bot/product.py` | Which product a chat is about, what it needs, and sets of items |
 | `bot/details.py` | What is still missing for an order, asking for it, reading a typed answer without AI |
 | `bot/screenshots.py` | Reading order screenshots |
