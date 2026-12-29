@@ -9,12 +9,13 @@ from core import PARTIAL_SOURCES, db, row_dict
 from order_ids import bad_od_id, detect_ids, ids_match, norm_id
 from ai import ai_ready
 from whatsapp import send_wa
-from pieces import KEEP, capitalize_engraving_name, combo_names, keep_emojis, merge_extra_pens, name_parts, piece_charms, whole
+from pieces import KEEP, capitalize_engraving_name, combo_names, keep_emojis, name_parts, piece_charms, whole
 from bot.words import (
     CHANGE_RE, FEWER_FOLLOWUPS, SKIP_WORDS, STEP_KEYS, S_CODE_REPLY, WHICH_ORDER, fill_template,
 )
 from bot.language import _updated_order_reply, localize_reply
-from bot.charm import apply_charm, charm_out_note, extra_pens_said, save_extra_pens
+from bot.charm import apply_charm, charm_out_note
+from bot.extra_pens import save_extra_pens, settle_pens, with_pen_names
 from bot.product import (
     FULL_ID_RE, ONLY_ITEMS_RE, PRODUCT_NOTE_RE, SET_ONLY_RE, apply_item_answers, apply_product, chat_product, choose_set,
     item_answer_text, item_answers, not_a_charm, pick_set, product_context, professional_keychain, set_from_words,
@@ -223,9 +224,15 @@ async def read_details(msg: Message) -> bool:
 async def take_details(msg: Message) -> bool:
     fields, said, ids, understood, labelled = msg.fields, msg.said, msg.ids, msg.understood, msg.labelled
     step = next_step(fields)
-    pens_now = (understood.pop("extra_pens", "") if understood else "") or extra_pens_said(said)
-    if pens_now:  # extra pens (Rs 40 each) are kept with the order being collected and saved on it with the details
-        fields["_extra_pens"] = merge_extra_pens(fields.get("_extra_pens", ""), pens_now)
+    # extra pens (Rs 40 each) are kept with the order being collected and saved on it with the details
+    pens, not_extra = settle_pens(fields.get("_extra_pens", ""), understood.pop("extra_pens", "") if understood else "", said, msg.history)
+    # names the AI took for extra pens: they are for the pens of this order
+    several = len([i for i in (fields.get("_items") or "").split(",") if i]) > 1
+    names = with_pen_names(fields.get("product_name") or "", (understood or {}).get("product_name") or "", not_extra, several)
+    if names:
+        understood["product_name"] = names
+    if pens is not None:
+        fields["_extra_pens"] = pens
     if understood is not None and not understood and not ids:
         # The AI found no order details (off-topic, a question, "thanks"...): save nothing; the bot simply
         # asks its current question again below, so it never strays from taking the order.

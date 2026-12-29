@@ -21,15 +21,15 @@ from bot.words import BULK_REPLY, _follow_up_reply, fill_template
 from bot.language import localize_reply
 from bot.team import flag_staff_inquiry
 from bot.charm import (
-    CHARM_DOUBT_RE, charm_out_note, charms_out, extra_pens_said, out_in, save_extra_pens, send_charm_chart,
-    without_out,
+    CHARM_DOUBT_RE, charm_out_note, charms_out, out_in, send_charm_chart, without_out,
 )
 from bot.product import chat_product, product_context, professional_keychain
 from bot.details import gives_details, pattern_details, send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import save_form_sets, sets_text
 from bot.ask_ai import ai_bot_turn
-from bot.payment import ask_extra_payment
+from bot.extra_pens import NO_EXTRA_PEN, pens_split, refused_pens, save_extra_pens, set_extra_pens, settle_pens, with_pen_names
+from bot.payment import ask_extra_payment, stop_waiting
 from bot.keep_names import (
     for_ai, join_charms, join_names, moved_charms, on_rows, pieces_of, row_items, which_one,
 )
@@ -137,9 +137,19 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         understood = pattern_details(said)
     understood.pop("order_id", None)
     understood.pop("order_date", None)
-    pens = understood.pop("extra_pens", "") or extra_pens_said(said)
-    if pens:  # Rule: an extra pen is Rs 40; it waits on the order (marked "(extra)" on the label) until staff confirm payment
-        await send_wa(cfg, customer, await save_extra_pens(dict(order), pens, language))
+    holder = next((dict(r) for r in rows if r["extra_pens"]), dict(order))  # a combo has a row per item: one holds the pens
+    pens, not_extra = settle_pens(" | ".join(pens_split(holder)[1]), understood.pop("extra_pens", ""), said, history)
+    # names the AI took for extra pens: they are for the pens of this order
+    names = with_pen_names(all_names, understood.get("product_name") or "", not_extra, len(kinds or items) > 1)
+    if names:
+        understood["product_name"] = names
+    if pens is not None:
+        if refused_pens(said):
+            await set_extra_pens(holder, "")
+            await stop_waiting(order["channel"], customer, order["order_id"])
+            await send_wa(cfg, customer, await localize_reply(NO_EXTRA_PEN, language))
+        else:  # Rule: an extra pen is Rs 40; it waits on the order (marked "(extra)" on the label) until staff confirm payment
+            await send_wa(cfg, customer, await save_extra_pens(holder, pens, language, all_of_them=True))
         if not any(understood.get(k) for k in ("product_name", "charm", "colour", "quantity", "caption")):
             return
     if understood.get("product_name"):

@@ -119,14 +119,20 @@ async def form_or_button(msg: Message) -> bool:
     return False
 
 
+async def _order_charm(msg: Message) -> str:
+    """The charm on the customer's order: one more is an extra one (Rs 20)."""
+    return ((msg.conv["fields"] or {}).get("charm") if msg.conv else "") or await db().fetchval(
+        "SELECT charm FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' ORDER BY created_at DESC LIMIT 1",
+        msg.biz, msg.customer) or ""
+
+
 async def change_or_query(msg: Message) -> bool:
     cfg, customer, cleaned, language = msg.cfg, msg.customer, msg.cleaned, msg.language
     if order_form_id(cfg) and cleaned and not detect_ids(cleaned) and not cleaned.lstrip().startswith("Order form") \
-            and edit_asked(cleaned):
+            and edit_asked(cleaned) and (kind := edit_asked(cleaned, await _order_charm(msg))):
         # Owner (19 Dec 2026): a typed change ("name change karwana hai", "add one more charm") is the Query form's
         # Change my order: the order form with Edit details while the label isn't downloaded; after that, the order is
-        # already being made
-        kind = edit_asked(cleaned)  # (checked first: "name change ki query hai" is a change)
+        # already being made (checked first: "name change ki query hai" is a change)
         await answer_query_form(cfg, customer, {"topic": "change", "option": "" if kind == "change" else kind,
                                                 "details": cleaned}, cleaned, language)
         return True

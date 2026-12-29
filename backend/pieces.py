@@ -314,17 +314,20 @@ def pen_names(value: str) -> List[str]:
 
 
 def merge_extra_pens(saved: str, new: str) -> str:
-    """Names sent for extra pens already asked for fill their '-' places first; anything beyond is more pens."""
-    have, got = pen_names(saved), pen_names(new)
-    out = list(have)
+    """Names sent for extra pens already asked for fill their '-' places first; a new name beyond is one more pen. The
+    same pens again ("Ravi", or 2 pens without names when 2 are noted) are never charged twice."""
+    out, got = pen_names(saved), pen_names(new)
+    left = [x.casefold() for x in out]
     for x in got:
-        if x != "-" and "-" in out:
+        if x == "-":
+            continue
+        if x.casefold() in left:
+            left.remove(x.casefold())
+        elif "-" in out:
             out[out.index("-")] = x
-        elif x != "-" or not have:
+        else:
             out.append(x)
-        elif got.count("-") > have.count("-") and x == "-":
-            out.append(x)
-    return whole(" | ".join(out), KEEP["extra_pens"])
+    return whole(" | ".join(out + ["-"] * (len(got) - len(out))), KEEP["extra_pens"])
 
 
 EXTRA_CHARM_NOTE = ("Extra names and charms are ₹20 each. Please pay with the QR code we're sending and share the payment "

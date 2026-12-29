@@ -382,6 +382,19 @@ def photos(response_json: str) -> List[Dict[str, str]]:
             for p in (sent if isinstance(sent, list) else []) if isinstance(p, dict) and p.get("id")][:MAX_PHOTOS]
 
 
+NOTHING = re.compile(r"[\s.,!*_/-]*(?:no+|none|nil|na|n/a|nahi|nahin|nhi|not\s+(?:needed|required)|no\s+(?:extra|name|charm)s?|same)?[\s.,!*_/-]*", re.I)
+
+
+def own_and_extra(own: str, extra: str) -> Tuple[str, str]:
+    """A name (or charm) box and its "Extra (Rs 20)" box as the customer meant them. Only the extra box filled: it is the
+    item's own, free. "No", or the same again (a name written again is not one more name, owner 24 Dec 2026): no extra."""
+    extra = "" if NOTHING.fullmatch(extra or "") else extra.strip()
+    if extra and not own.strip(" -"):
+        return extra, ""
+    plain = lambda x: re.sub(r"[\W_]+", "", x).casefold() or x.strip()  # noqa: E731
+    return own, "" if plain(extra) == plain(own) else extra
+
+
 def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
     """The form's answer as the message the bot reads (and staff see in Chats):
          Order form
@@ -430,14 +443,16 @@ def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
             elif g("caption") == "no" and (len(names) > 1 or len(charms) > 2):
                 parts.append("Caption passport cover: no")
         else:
-            if sig[0] or names:
-                parts.append(f"Name: {' / '.join(names) or '-'}")
-            if charms:
-                parts.append(f"Charm: {', '.join(charms)}")
-            if g("xname"):
-                parts.append(f"Extra name: {g('xname')}")
-            if g("xcharm"):
-                parts.append(f"Extra charm: {g('xcharm')}")
+            name, xname = own_and_extra(" / ".join(names), g("xname"))
+            charm, xcharm = own_and_extra(", ".join(charms), g("xcharm"))
+            if sig[0] or name:
+                parts.append(f"Name: {name or '-'}")
+            if charm:
+                parts.append(f"Charm: {charm}")
+            if xname:
+                parts.append(f"Extra name: {xname}")
+            if xcharm:
+                parts.append(f"Extra charm: {xcharm}")
         if g("colour") and g("colour") != NOT_REQUIRED:
             parts.append(f"Colour: {g('colour')}")
         lines.append(f"{title} - {', '.join(parts)}")
@@ -496,6 +511,7 @@ def parse_items(text: str) -> List[Dict[str, str]]:
         if got["caption"] != "yes" and re.search(r"passport", m.group(1), re.I) and " / " in name:
             # the 2nd and 3rd name boxes are free on a Caption passport cover only: else extra names (Rs 20 each)
             name, *more = [x.strip() for x in name.split(" / ") if x.strip()] or [""]
+            more = [x for x in more if own_and_extra(name, x)[1]]
             got["xname"] = " | ".join(more + ([got["xname"]] if got["xname"] else []))
         out.append({"title": m.group(1), **got, "name": "" if name == "-" else name,
                     "side": "" if bool(front) == bool(back) else "Front" if front else "Back"})

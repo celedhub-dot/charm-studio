@@ -16,7 +16,7 @@ from orders import insert_order
 from form_sync import order_form_id
 from bot.words import bot_text, fill_template
 from bot.language import localize_reply
-from bot.charm import save_extra_pens
+from bot.extra_pens import save_extra_pens
 from bot.details import all_given, form_sent_for, next_to_saved, send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import save_form_sets, sets_text
