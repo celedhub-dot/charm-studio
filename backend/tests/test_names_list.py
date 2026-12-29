@@ -138,9 +138,12 @@ need = {k + 1: e["label"] for k, e in enumerate(three) if e["need"]}
 check(sorted(need.values()) == ["Diary (Set 4)", "Diary (Set 5)", "ST Pen (Set 4)", "ST Pen (Set 5)"], "5 sets, 3 names: sets 4 and 5 are asked for", need)
 by_label = lambda said: {three[k - 1]["label"]: n for k, n in names_of(said, three).items()}  # noqa: E731
 want = {"ST Pen (Set 4)": "Neha", "Diary (Set 4)": "Neha", "ST Pen (Set 5)": "Veer", "Diary (Set 5)": "Veer"}
-for said in ("Neha\nVeer", "Set 4 - Neha\nSet 5 - Veer", "4 - Neha\n5 - Veer", "1. Neha\n2. Veer", "Neha, Veer",
+for said in ("Neha\nVeer", "Set 4 - Neha\nSet 5 - Veer", "1. Neha\n2. Veer", "Neha, Veer",
              "Diary - Neha\nPen - Neha\nDiary - Veer\nPen - Veer"):
     check(by_label(said) == want, f"one name for each missing set: {said!r}", by_label(said))
+first_two = dict(list(need.items())[:2])
+check(by_label("\n".join(f"{n} - {x}" for n, x in zip(first_two, ("Neha", "Veer")))) == dict(zip(first_two.values(), ("Neha", "Veer"))),
+      "a number is the number in our list: the other two items are asked for again", first_two)
 check(server.per_item("Diary: Asha | Pen: Asha | Diary: Ravi | Pen: Ravi", ["diary", "pen"], True) == {"diary": "Asha | Ravi", "pen": "Asha | Ravi"},
       "names written set by set are all kept")
 check(server.per_item("Keychain: Front: Asha | Back: Ravi | Pen: Tina", ["keychain", "pen"], True) == {"keychain": "Front: Asha, Back: Ravi", "pen": "Tina"},
