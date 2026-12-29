@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 import packets
 from core import db
-from label_record import labels_by_code, not_a_label
+from label_record import PACKET_WAYS, labels_by_code, not_a_label
 from logins import api, current_user
 from order_ids import shop_today
 
@@ -53,7 +53,7 @@ async def scan_packet(body: PacketIn):
         code = re.sub(r"\s", "", body.code).upper()
         if not_a_label(code) or not re.fullmatch(r"[A-Z0-9_./-]{5,60}", code):
             raise HTTPException(404, not_a_label(code) or "This is not the barcode of a packet. Scan the long barcode with the tracking number.")
-    way = packets.WAYS[body.kind]
+    way = PACKET_WAYS[body.kind]
     old = await db().fetchrow("SELECT kind, day FROM packet_scans WHERE code = $1 AND way = $2", code, way)
     if old and body.kind == "cancelled" and old["kind"] == "sent":
         raise HTTPException(409, "This packet was already scanned as dispatched.")

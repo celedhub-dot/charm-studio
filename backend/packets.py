@@ -1,15 +1,13 @@
 """Packets that left and came back (owner, 29 Dec 2026): dispatched, and return / RTO, for each shop on each marketplace, and the
 labels whose packet was not scanned out yet ("Pending for dispatch"). A packet is scanned on the Scan to Chat page, or in the
 CELED Business OS, which sends its scans here. One that is scanned in both counts once."""
-import re
 from datetime import date, timedelta
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, List, Optional
 
 from core import db
 from label_record import label_details, load_photos
 from order_ids import shop_today
 
-WAYS = {"sent": "out", "cancelled": "out", "rto": "back", "return": "back", "back": "back"}
 DAYS = 7
 SHOPS = ("celed", "meestuffs", "unknown")
 MARKETS = ("flipkart", "meesho", "amazon", "unknown")
@@ -91,28 +89,3 @@ async def packet_rows(code: str = "") -> List[Dict[str, Any]]:
         out.append({"scanned": r["scanned"], "way": r["way"], "kind": r["kind"], "day": r["p_day"].isoformat(), "at": r["p_at"].isoformat(), "label": label,
                     "channel": (label or {}).get("channel") or r["p_channel"], "shop": (label or {}).get("shop") or r["p_shop"]})
     return out
-
-
-async def take_packets(found: Iterable[Any]) -> int:
-    """Scans of the CELED Business OS: [code, kind, marketplace, day]. What was scanned here stays as it is, only a label marked here
-    as cancelled counts as sent when its packet left all the same."""
-    found, rows, today = list(found), {}, shop_today()
-    said = [str(x[0] or "").strip().upper() for x in found]
-    own: Dict[str, str] = {}  # the OS may name a packet by its order ID, this app by its barcode number
-    for r in await db().fetch("SELECT order_key, code FROM label_record WHERE order_key = ANY($1::text[])", said):
-        own[r["order_key"]] = r["code"] or own.get(r["order_key"]) or r["order_key"]
-    for code, kind, channel, day in found:
-        code = re.sub(r"\s", "", str(code or "")).upper()
-        code = own.get(code, code)
-        try:
-            when = date.fromisoformat(str(day)[:10])
-        except ValueError:
-            continue
-        if kind in WAYS and kind != "cancelled" and re.fullmatch(r"[A-Z0-9_./-]{5,60}", code) and when <= today:
-            rows[(code, WAYS[kind])] = (code, WAYS[kind], kind, channel if channel in MARKETS[:3] else "", when)
-    if rows:
-        await db().executemany(
-            "INSERT INTO packet_scans (code, way, kind, channel, day, at, who) VALUES ($1, $2, $3, $4, $5::date, ($5::date + time '12:00') AT TIME ZONE 'Asia/Kolkata', 'os') "
-            "ON CONFLICT (code, way) DO UPDATE SET kind = EXCLUDED.kind, day = EXCLUDED.day, who = 'os' "
-            "WHERE packet_scans.kind = 'cancelled' OR (packet_scans.who = 'os' AND packet_scans.kind <> EXCLUDED.kind)", list(rows.values()))
-    return len(rows)
