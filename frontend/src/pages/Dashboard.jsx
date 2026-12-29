@@ -20,6 +20,7 @@ import { cn, timeAgo } from "../lib/utils";
 import ProductListingDialog from "../components/ProductListingDialog";
 import LabelOrderCard from "../components/LabelOrderCard";
 import LabelOrders, { BigTitle } from "../components/LabelOrders";
+import { PacketGraphs, PendingStrip, usePackets } from "../components/Packets";
 
 const ACTIONS = [
   { to: "/orders", label: "Add an order", text: "Record a customisation by hand", icon: PencilSimple, id: "orders" },
@@ -74,6 +75,7 @@ export default function Dashboard() {
   const [labelsFailed, setLabelsFailed] = useState(false);
   const [recent, setRecent] = useState([]);
   const [loading, setLoading] = useState(true);
+  const packets = usePackets();
 
   useEffect(() => {
     Promise.all([getStats(), viewOrders ? getOrders({ limit: 8 }) : { list: [] }])
@@ -104,6 +106,8 @@ export default function Dashboard() {
       />
       <ProductListingDialog open={skuOpen} onOpenChange={setSkuOpen} />
 
+      <PendingStrip {...packets} className="mb-8" />
+
       <h2 className="font-heading text-xl font-extrabold text-ink">Orders by chat</h2>
       <p className="mb-4 text-sm text-muted">Orders saved from WhatsApp chats and from other sources.{viewOrders && " Click any number to see its orders."}</p>
       <div className="grid gap-4 xl:grid-cols-2">
@@ -113,6 +117,7 @@ export default function Dashboard() {
       {labels ? <LabelOrders counts={labels} /> : labelsFailed ? (
         <p className="mt-8 text-sm text-muted">Orders by label could not be loaded. Open the Dashboard again in a minute.</p>
       ) : <div className="mt-8 h-64 animate-pulse rounded-2xl bg-sand" />}
+      <PacketGraphs counts={packets.counts} />
 
       <div className="mt-8 grid gap-6 lg:grid-cols-5">
         <Card className="lg:col-span-3">

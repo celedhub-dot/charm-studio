@@ -481,6 +481,38 @@ SELECT order_key, order_id, CASE WHEN marketplace <> '' THEN marketplace WHEN up
        shop, payment, sku, product, qty, buyer_name, address, city, state, pincode, first_seen, last_seen
 FROM label_customers l WHERE order_key <> '' AND NOT EXISTS (SELECT 1 FROM label_record r WHERE r.order_key = l.order_key);
 
+-- All that is on a label (owner, 29 Dec 2026): what each barcode and square code reads (said), the numbers in them that find the
+-- label again (codes), its whole printed text, and the picture of a label that has no text (Amazon).
+CREATE TABLE IF NOT EXISTS label_full (
+    order_key text NOT NULL,
+    code      text NOT NULL DEFAULT '',
+    codes     text[] NOT NULL DEFAULT '{}',
+    said      text[] NOT NULL DEFAULT '{}',
+    body      text NOT NULL DEFAULT '',
+    picture   bytea,
+    saved_at  timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (order_key, code),
+    FOREIGN KEY (order_key, code) REFERENCES label_record (order_key, code) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS label_full_codes_idx ON label_full USING gin (codes);
+ALTER TABLE label_full ENABLE ROW LEVEL SECURITY;
+
+-- Packets that left and came back (owner, 29 Dec 2026): one row for each packet and way. Scanned here, or sent by the CELED
+-- Business OS (who = 'os'). channel and shop are used only while the label isn't in the Label Database.
+CREATE TABLE IF NOT EXISTS packet_scans (
+    code    text NOT NULL,             -- the label's barcode number, else its order ID, else what was scanned
+    way     text NOT NULL,             -- 'out' or 'back'
+    kind    text NOT NULL,             -- out: 'sent', or 'cancelled' (it will not go out); back: 'rto', 'return', or 'back' (not known which)
+    channel text NOT NULL DEFAULT '',
+    shop    text NOT NULL DEFAULT '',
+    day     date NOT NULL,             -- Indian time
+    at      timestamptz NOT NULL DEFAULT now(),
+    who     text NOT NULL DEFAULT '',
+    PRIMARY KEY (code, way)
+);
+CREATE INDEX IF NOT EXISTS packet_scans_day_idx ON packet_scans (day);
+ALTER TABLE packet_scans ENABLE ROW LEVEL SECURITY;
+
 -- Scan to Chat (owner, 28 Dec 2026): the labels the team scanned in the last 24 hours, each with the chat of its order.
 CREATE TABLE IF NOT EXISTS label_scans (
     code           text PRIMARY KEY,           -- the label's barcode number, else what was scanned

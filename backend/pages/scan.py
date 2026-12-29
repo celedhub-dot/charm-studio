@@ -1,6 +1,5 @@
-"""Scan to Chat (owner, 28 Dec 2026): scan the barcode of a label, and the chat of its order opens.
+"""Scan to Chat (owner, 28 and 29 Dec 2026): scan any barcode or square code of a label, and the chat of its order opens.
 The team shares the list of scanned labels; each leaves it 24 hours after its last scan."""
-import re
 from typing import Any, Dict, List
 
 from fastapi import HTTPException
@@ -9,14 +8,14 @@ from pydantic import BaseModel, Field
 from core import db
 from logins import api
 from customer_list import label_chats
-from label_record import label_details, load_photos, orders_of
+from label_record import label_details, labels_by_code, load_photos, not_a_label, orders_of
 
 
 SCAN_HOURS = 24
 
 
 class ScanIn(BaseModel):
-    code: str = Field(..., min_length=1, max_length=500)
+    code: str = Field(..., min_length=1, max_length=2000)  # a payment QR code is long
 
 
 async def scanned_labels(code: str = "") -> List[Dict[str, Any]]:
@@ -42,14 +41,13 @@ async def label_scans():
 
 @api.post("/label-scans")
 async def scan_label(body: ScanIn):
-    """What the scanner read: the courier's barcode number, or an order ID (also inside a longer text of a square code)."""
+    """What the scanner read: any barcode or square code of the label, or an order ID typed by hand."""
     text = " ".join(body.code.upper().split())
     if not text:
         raise HTTPException(400, "Nothing was scanned.")
-    parts = list(dict.fromkeys([text, text.replace(" ", ""), *re.findall(r"[A-Z0-9_-]{8,}", text)]))[:20]
-    rows = await db().fetch("SELECT * FROM label_record WHERE code = ANY($1::text[]) OR order_key = ANY($2::text[]) "
-                            "OR regexp_replace(order_key, '_\\d{1,2}$', '') = ANY($2::text[]) ORDER BY (code = ANY($1::text[])) DESC, last_seen DESC LIMIT 10",
-                            parts, [p.replace("-", "_") for p in parts])
+    rows = await labels_by_code(text)
+    if not rows and not_a_label(text):
+        raise HTTPException(404, not_a_label(text))
     label, chat = rows[0] if rows else None, None
     if rows:  # one parcel can hold several orders: the first with a chat opens
         saved = await orders_of(r["order_id"] for r in rows)

@@ -10,6 +10,7 @@ import httpx
 import pymupdf as fitz
 from fastapi import HTTPException
 
+import label_full
 import label_orders
 import label_sync
 from core import db, log, now_utc, save_setting
@@ -24,9 +25,9 @@ def record_key(row: Dict[str, Any]) -> str:
     return row["order_id"].strip().upper().replace("-", "_") or (f"code:{row['code']}" if row.get("code") else f"page:{row.get('mark') or ''}")
 
 
-async def record_labels(rows: List[Dict[str, Any]], filename: str) -> None:
-    """One row for each order and barcode number. A label from before, saved without its number, is completed. A problem
-    here never stops Label Studio."""
+async def record_labels(rows: List[Dict[str, Any]], filename: str, full: Iterable[Dict[str, Any]] = ()) -> None:
+    """One row for each order and barcode number, and with it all that is on the label (full, one for each row). A label from
+    before, saved without its number, is completed. A problem here never stops Label Studio."""
     try:
         args = [(record_key(r), r.get("code") or "", r["order_id"], r.get("channel") or "", r.get("shop") or "", r.get("pay") or "", r.get("sku") or "",
                  r.get("asin") or "", r.get("title") or "", int(r.get("qty") or 1), r.get("buyer") or "", r.get("address") or "", r.get("city") or "",
@@ -47,6 +48,11 @@ async def record_labels(rows: List[Dict[str, Any]], filename: str) -> None:
                 "WHERE $2::text <> '' OR NOT EXISTS (SELECT 1 FROM label_record x WHERE x.order_key = $1::text AND x.code <> '') "
                 f"ON CONFLICT (order_key, code) DO UPDATE SET {keep}, qty = EXCLUDED.qty, "
                 "order_day = COALESCE(EXCLUDED.order_day, label_record.order_day), last_seen = now()", args)
+            await conn.executemany(
+                "INSERT INTO label_full (order_key, code, codes, said, body, picture) SELECT $1::text, $2::text, $3::text[], $4::text[], $5::text, $6::bytea "
+                "WHERE EXISTS (SELECT 1 FROM label_record WHERE order_key = $1::text AND code = $2::text) ON CONFLICT (order_key, code) DO UPDATE "
+                "SET codes = EXCLUDED.codes, said = EXCLUDED.said, body = EXCLUDED.body, picture = EXCLUDED.picture, saved_at = now()",
+                [(*a[:2], f["codes"], f["said"], f["body"], f["picture"]) for a, f in zip(args, full)])
         labels_changed()  # the Dashboard and the Database page show them at once
         _customers["people"] = None
         await list_label_skus()
@@ -144,6 +150,9 @@ async def fresh_photos(now: bool = False, gap: float = 0) -> None:
             await take_photos(got["photos"])
             await take_new_skus(got.get("skus") or [])
             await take_codes([(o, c) for _, o, c in got.get("codes") or []])
+            if got.get("packets"):
+                import packets  # here, because packets reads this file
+                await packets.take_packets(got["packets"])
             await shared_by("online")
         except Exception as exc:  # noqa: BLE001
             error = str(exc) if isinstance(exc, NotShared) else "The online CELED OS didn't answer."
@@ -249,8 +258,32 @@ def label_filter(q: str, sku: str, channel: str, shop: str, pay: str, start: str
     for word in q[:100].split():
         like = "%" + re.sub(r"([\\%_])", r"\\\1", word) + "%"
         add("(concat_ws(' ', order_id, code, sku, title, buyer, custom, city, pincode) ILIKE ? OR order_key IN "
-            "(SELECT upper(replace(order_id, '-', '_')) FROM orders WHERE product_name ILIKE ? OR charm ILIKE ?))", like)
+            "(SELECT upper(replace(order_id, '-', '_')) FROM orders WHERE product_name ILIKE ? OR charm ILIKE ?) OR (order_key, code) IN "
+            "(SELECT order_key, code FROM label_full WHERE body ILIKE ? OR array_to_string(said, ' ') ILIKE ?))", like)
     return (" WHERE " + " AND ".join(conds)) if conds else "", args
+
+
+async def labels_by_code(said: str) -> List[Any]:
+    """The labels that a scanner's text belongs to, whichever code of the label it read (owner, 29 Dec 2026): the courier's barcode,
+    an order ID, or any other number that a barcode or square code of the label holds. One parcel can hold several orders."""
+    parts = label_full.pieces(said)
+    rows = await db().fetch("SELECT * FROM label_record WHERE code = ANY($1::text[]) OR order_key = ANY($2::text[]) "
+                            "OR regexp_replace(order_key, '_\\d{1,2}$', '') = ANY($2::text[]) ORDER BY (code = ANY($1::text[])) DESC, last_seen DESC LIMIT 10",
+                            parts, [p.replace("-", "_") for p in parts])
+    if not rows:
+        rows = await db().fetch("SELECT r.* FROM label_full f JOIN label_record r USING (order_key, code) WHERE f.codes && $1::text[] "
+                                "ORDER BY r.last_seen DESC LIMIT 10", parts)
+        if len({r["code"] or r["order_key"] for r in rows}) > 1:  # a number that several parcels carry says nothing
+            return []
+    return rows
+
+
+def not_a_label(said: str) -> str:
+    """What to tell the person who scanned a square code that no saved label has. '' for a normal barcode number."""
+    if "|" in said or re.search(r"_\d{3}_V$", said) or said.upper().startswith("UPI:"):
+        return ("This square code isn't saved: the label was uploaded before 29 Dec 2026. Scan its long barcode, "
+                "or upload its PDF again in Label Studio.")
+    return ""
 
 
 async def orders_of(order_ids: Iterable[str]) -> label_orders.Saved:
@@ -271,7 +304,7 @@ async def label_details(rows: List[Any]) -> List[Dict[str, Any]]:
         ordered = r["order_day"] or (order or {}).get("order_date")
         out.append({**{k: r[k] for k in ("order_id", "code", "channel", "shop", "pay", "sku", "qty", "buyer", "address", "city", "state",
                                          "pincode", "file")},
-                    "title": re.sub(r"\s*\[set:[^\]]*\]\s*", " ", r["title"], flags=re.I).strip(),
+                    "key": r["order_key"], "title": re.sub(r"\s*\[set:[^\]]*\]\s*", " ", r["title"], flags=re.I).strip(),
                     "custom": r["custom"] or label_sync.custom_text([order] if order else []), "photo": photo_of(r["sku"], r["asin"]),
                     "order_day": ordered.isoformat() if ordered else "",
                     "day": r["first_seen"].astimezone(label_orders.IST).date().isoformat()})

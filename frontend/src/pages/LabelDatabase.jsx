@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button";
 import { RowsSkeleton, Spinner } from "../components/ui/primitives";
 import { PageHeader } from "../components/common";
 import ProductPhoto from "../components/ProductPhoto";
+import LabelDetailsDialog from "../components/LabelDetailsDialog";
 import { useSession } from "../lib/session";
 
 const PAGE = 50;
@@ -16,13 +17,14 @@ const EMPTY = { q: "", channel: "", shop: "", pay: "", start: "", end: "" };
 const dayOf = (d) => new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 const placeOf = (l) => [l.city, l.state, l.pincode].filter((x) => x && !l.address.toLowerCase().includes(x.toLowerCase())).join(", ");
 
-/** Every label uploaded in Label Studio, with all it says and the photo of its SKU. */
+/** Every label uploaded in Label Studio, with all it says and the photo of its SKU. "All details" opens everything on one label. */
 export default function LabelDatabase() {
   const [filters, setFilters] = useState(EMPTY);
   const [offset, setOffset] = useState(0);
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState(null); // the label whose details are open
   const { me } = useSession();
   const canExport = me?.role !== "employee" || me.permissions?.includes("exports");
   const change = (key, value) => { setOffset(0); setFilters((old) => ({ ...old, [key]: value })); };
@@ -63,7 +65,7 @@ export default function LabelDatabase() {
         )} />
       <div className="mb-4 grid gap-3 rounded-xl border border-line bg-white p-4 text-sm sm:grid-cols-2 lg:grid-cols-7">
         <label className="sm:col-span-2">Search<input className={input} value={filters.q} onChange={(e) => change("q", e.target.value)} data-testid="labels-search"
-          placeholder="Barcode number, order ID, SKU, customer, city" /></label>
+          placeholder="Anything on the label: barcode, order ID, SKU, name, invoice" /></label>
         {choice("channel", "Platform", MARKET)}
         {choice("shop", "Shop", SHOP)}
         {choice("pay", "Payment", PAY)}
@@ -74,7 +76,7 @@ export default function LabelDatabase() {
         <div className="overflow-x-auto rounded-xl border border-line bg-white">
           <table className="w-full text-left text-[13px]" data-testid="labels-table">
             <thead className="bg-cream/60"><tr>
-              {["Photo", "SKU", "Barcode number", "Order ID", "Order date", "Platform", "Customer and address", "Customisation", "Uploaded"].map((h) =>
+              {["Photo", "SKU", "Barcode number", "Order ID", "Order date", "Platform", "Customer and address", "Customisation", "Uploaded", "Details"].map((h) =>
                 <th key={h} className="px-2.5 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted">{h}</th>)}
             </tr></thead>
             <tbody>{data.labels.map((l) => (
@@ -91,6 +93,7 @@ export default function LabelDatabase() {
                   <div className="text-xs text-muted">{[l.address, placeOf(l)].filter(Boolean).join(", ")}</div></td>
                 <td className={`${cell} max-w-[200px] text-xs`}>{l.custom || <span className="text-muted">None</span>}</td>
                 <td className={`${cell} whitespace-nowrap text-xs`}>{dayOf(l.day)}</td>
+                <td className={cell}><Button size="sm" variant="outline" className="whitespace-nowrap" onClick={() => setShown(l)} data-testid="label-all">All details</Button></td>
               </tr>
             ))}</tbody>
           </table>
@@ -103,6 +106,7 @@ export default function LabelDatabase() {
         </div>
         {data.nocode > 0 && <p className="mt-3 text-xs text-muted">"Not known": {data.nocode.toLocaleString("en-IN")} labels were uploaded before barcode numbers were kept. Upload a PDF again to fill them in.</p>}
       </>}
+      {shown && <LabelDetailsDialog label={shown} onClose={() => setShown(null)} />}
     </main>
   );
 }

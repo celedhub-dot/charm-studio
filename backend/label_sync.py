@@ -58,6 +58,11 @@ def tracking_of(text: str) -> str:
     return ""
 
 
+def numbers_in(text: str) -> List[str]:
+    """Every tracking number printed on a label: a Flipkart parcel that another courier takes has two."""
+    return [*(m.group(0) for m in _FK_CODE.finditer(text or "")), *(m.group(1).upper() for m in _AWB.finditer(text or "") if sum(c.isdigit() for c in m.group(1)) >= 8)]
+
+
 def long_sku(text: str) -> str:
     """A Flipkart SKU so long that it goes on in the second line of the label's "SKU ID | Description" table."""
     m = re.search(r"SKU ID \| Description\s*\n\s*QTY\s*\n\s*1 ([^|\n]+)\n([^|\n]*)\|", text or "")
