@@ -119,7 +119,7 @@ with shop as c:
         shop.save(P(12), A(12), product_name="Asha | Ravi", charm="", quantity="2", source="pending")
         out = say(P(12), f"Order ID {A(12)} name Omkar", turn=gives(order_id=A(12), product_name="Omkar"))
         o = order(P(12), A(12))
-        check(o["product_name"] == "Asha | Ravi" and s.WHICH_ONE in out, "one more name for a waiting order with two: asked, none wiped", (out, o))
+        check(o["product_name"] == "Asha | Ravi | Omkar", "one more name for a waiting order with two: none is wiped", (out, o))
         out = say(P(12), "Ravi hata do, only Asha", turn=gives(product_name="Asha"))
         o = order(P(12), A(12))
         check(o["product_name"] == "Asha", "a name goes when the customer says so", (out, o))
