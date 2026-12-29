@@ -192,6 +192,12 @@ export const analyzePdf = (file, model = "", effort = "medium") => {
 };
 // How many labels of an upload were saved in the Business OS.
 export const getProductPhoto = (file) => api.get(`/catalogue/photo/${encodeURIComponent(file)}`, { responseType: "blob" }).then((r) => r.data);
+export const getPacketCounts = () => api.get("/packets/counts").then((r) => r.data);
+export const getPackets = () => api.get("/packets").then((r) => r.data.packets);
+export const getPendingPackets = (params) => api.get("/packets/pending", { params }).then((r) => r.data);
+export const scanPacket = (packet) => api.post("/packets", packet).then((r) => r.data);
+export const removePacket = (code, way) => api.delete("/packets", { params: { code, way } });
+export const getFullLabel = (label) => api.get("/label-record/full", { params: { key: label.key, code: label.code } }).then((r) => r.data);
 export const getLabelRecord = (params, signal) => api.get("/label-record", { params, signal }).then((r) => r.data);
 export const getSavedLabels = (id) => api.get(`/pdf/saved/${id}`).then((r) => r.data);
 // One label page as it will print (PNG blob). details: order fields, {not_found, id}, or null for no box.

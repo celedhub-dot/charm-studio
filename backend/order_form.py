@@ -385,14 +385,18 @@ def photos(response_json: str) -> List[Dict[str, str]]:
 NOTHING = re.compile(r"[\s.,!*_/-]*(?:no+|none|nil|na|n/a|nahi|nahin|nhi|not\s+(?:needed|required)|no\s+(?:extra|name|charm)s?|same)?[\s.,!*_/-]*", re.I)
 
 
+def _plain(text: str) -> str:
+    """A name without spaces, dots and capitals, to see that it is the same one; an emoji alone stays."""
+    return re.sub(r"[\W_]+", "", text).casefold() or text.strip()
+
+
 def own_and_extra(own: str, extra: str) -> Tuple[str, str]:
     """A name (or charm) box and its "Extra (Rs 20)" box as the customer meant them. Only the extra box filled: it is the
     item's own, free. "No", or the same again (a name written again is not one more name, owner 24 Dec 2026): no extra."""
     extra = "" if NOTHING.fullmatch(extra or "") else extra.strip()
     if extra and not own.strip(" -"):
         return extra, ""
-    plain = lambda x: re.sub(r"[\W_]+", "", x).casefold() or x.strip()  # noqa: E731
-    return own, "" if plain(extra) == plain(own) else extra
+    return own, "" if _plain(extra) == _plain(own) else extra
 
 
 def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
@@ -511,7 +515,7 @@ def parse_items(text: str) -> List[Dict[str, str]]:
         if got["caption"] != "yes" and re.search(r"passport", m.group(1), re.I) and " / " in name:
             # the 2nd and 3rd name boxes are free on a Caption passport cover only: else extra names (Rs 20 each)
             name, *more = [x.strip() for x in name.split(" / ") if x.strip()] or [""]
-            more = [x for x in more if own_and_extra(name, x)[1]]
+            more = [x for x in more if _plain(x) != _plain(name)]
             got["xname"] = " | ".join(more + ([got["xname"]] if got["xname"] else []))
         out.append({"title": m.group(1), **got, "name": "" if name == "-" else name,
                     "side": "" if bool(front) == bool(back) else "Front" if front else "Back"})

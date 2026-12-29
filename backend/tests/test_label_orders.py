@@ -102,6 +102,12 @@ check(s["today"]["total"] == 4 and len(s["days"]) == 7 and s["days"][-1]["flipka
 check(sum(d[m]["total"] for d in s["days"] for m in L.MARKETS) == 5, "a label of 7 days ago isn't in the last 7 days")
 check([{k: v["total"] for k, v in s["days"][-1]["shops"].items()}, s["days"][3]["shops"]["celed"]["fake"]] == [{"celed": 0, "meestuffs": 3, "unknown": 1}, 1], "each day for each shop", s["days"][-1])
 check(all(sum(x["total"] for x in d["shops"].values()) == sum(d[m]["total"] for m in L.MARKETS) for d in s["days"]), "the shops and the marketplaces add up to the same")
+graph = s["days"][-1]["shop_markets"]
+check({(k, m): v["total"] for k, x in graph.items() for m, v in x.items() if v["total"]} == {("meestuffs", "flipkart"): 3, ("unknown", "flipkart"): 1}
+      and (graph["meestuffs"]["flipkart"]["real"], graph["meestuffs"]["flipkart"]["cod"], graph["meestuffs"]["flipkart"]["prepaid"]) == (1, 1, 1),
+      "each day for each shop on each marketplace", graph)
+check(all(sum(v[k] for v in d["shop_markets"][shop].values()) == n for d in s["days"] for shop, x in d["shops"].items() for k, n in x.items())
+      and all(sum(x[m]["total"] for x in d["shop_markets"].values()) == d[m]["total"] for d in s["days"] for m in L.MARKETS), "the four graphs add up to the shops and the marketplaces")
 check(L.market_of("", "404-1234567-1234567") == "amazon" and L.market_of("", OD) == "flipkart" and L.market_of("", M) == "meesho", "the marketplace by the order number")
 check(L.build([{**lab(OD), "first_seen": datetime(2026, 12, 25, 19, 0, tzinfo=timezone.utc)}], [])[0]["day"] == today, "12:30 at night in India is the new day")
 for day, shop, market in (("", "", ""), ("today", "", ""), ("", "celed", ""), ("", "meestuffs", "flipkart")):
@@ -191,6 +197,8 @@ with TestClient(server.app) as client:
     c = get("/label-orders/counts").json()
     check(c["total"]["total"] == before["total"]["total"] + 2 and c["today"]["total"] == before["today"]["total"] + 2, "its orders are counted at once", c["today"])
     check(c["days"][-1]["shops"]["meestuffs"]["total"] == 2 and c["days"][-1]["shops"]["celed"]["total"] == 2, "each in the graph of its shop", c["days"][-1])
+    graph = c["days"][-1]["shop_markets"]
+    check([graph["meestuffs"]["meesho"]["total"], graph["meestuffs"]["flipkart"]["total"]] == [2, 0], "and of its marketplace", graph)
     kept = [r["order_key"] for r in asyncio.run(sql("SELECT order_key FROM label_customers"))]
     check(C not in kept and len(kept) == 2, "for the bot they are not made yet, so their order can still change", kept)
     fresh = lambda: {(r["marketplace"], r["sku"]): r for r in get("/catalogue/new-skus").json()}  # noqa: E731

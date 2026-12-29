@@ -13,7 +13,9 @@ from fastapi import HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+import label_full
 import label_sync
+import packets
 from core import breathe, db, now_utc, save_setting, secret_box
 from logins import api
 from order_ids import shop_today
@@ -29,6 +31,7 @@ class ShareIn(BaseModel):
     photos: Dict[str, str] = Field(default_factory=dict, max_length=30000)
     skus: List[Tuple[str, str, str]] = Field(default_factory=list, max_length=20000)
     codes: List[Tuple[str, str]] = Field(default_factory=list, max_length=20000)
+    packets: List[Tuple[str, str, str, str]] = Field(default_factory=list, max_length=20000)  # code, kind, marketplace, day
 
 
 @api.post("/business-os/share")
@@ -39,6 +42,7 @@ async def share_from_business_os(body: ShareIn):
         await take_photos(body.photos)
     await take_new_skus(body.skus)
     await take_codes(body.codes)
+    await packets.take_packets(body.packets)
     await shared_by("pc")
     await load_photos()
     have = {r["name"] for r in await db().fetch("SELECT name FROM product_photo_files")}
@@ -149,6 +153,18 @@ async def label_record(q: str = "", sku: str = "", channel: Literal["", "flipkar
             "connected": bool(await business_os())}
 
 
+@api.get("/label-record/full")
+async def label_everything(key: str, code: str = ""):
+    """All that is on one label: every code, every detail, its whole text, and the picture of a label without text."""
+    row = await db().fetchrow("SELECT f.* FROM label_record r LEFT JOIN label_full f USING (order_key, code) WHERE r.order_key = $1 AND r.code = $2", key, code)
+    if not row:
+        raise HTTPException(404, "This label is no longer in the Label database.")
+    if row["body"] is None:
+        return {"saved": False, "codes": [code] if code else [], "details": {}, "text": "", "picture": ""}
+    return {"saved": True, "codes": row["said"] or ([code] if code else []), "details": label_full.details(row["body"], row["said"]), "text": row["body"],
+            "picture": "data:image/png;base64," + base64.b64encode(row["picture"]).decode() if row["picture"] else ""}
+
+
 LABEL_CSV = [("code", "Barcode number"), ("order_id", "Order ID"), ("order_day", "Order date"), ("channel", "Platform"), ("shop", "Shop"),
              ("pay", "Payment"), ("sku", "SKU"), ("title", "Product"), ("qty", "Quantity"), ("custom", "Customisation"), ("buyer", "Customer name"),
              ("address", "Address"), ("city", "City"), ("state", "State"), ("pincode", "Pincode"), ("day", "Label uploaded on"), ("file", "PDF file")]
@@ -172,9 +188,18 @@ async def export_label_record(q: str = "", channel: Literal["", "flipkart", "mee
     labels = await label_details(await db().fetch(f"SELECT * FROM label_record{where} ORDER BY first_seen DESC, order_key, code", *args))
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow([name for _, name in LABEL_CSV])
-    for r in labels:
-        writer.writerow([csv_cell(LABEL_WORDS.get(r[k], r[k]) if k in ("channel", "shop", "pay") else r[k]) for k, _ in LABEL_CSV])
+    writer.writerow([*(name for _, name in LABEL_CSV), *label_full.DETAILS, "All barcodes and square codes"])
+    for at in range(0, len(labels), 500):  # the texts are read a part at a time: together they are too much for this small server
+        part = labels[at: at + 500]
+        full = {(f["order_key"], f["code"]): f for f in await db().fetch(
+            "SELECT f.order_key, f.code, f.said, f.body FROM label_full f JOIN unnest($1::text[], $2::text[]) AS w(k, c) ON f.order_key = w.k AND f.code = w.c",
+            [r["key"] for r in part], [r["code"] for r in part])}
+        for r in part:
+            f = full.get((r["key"], r["code"]))
+            more = label_full.details(f["body"], f["said"]) if f else {}
+            writer.writerow([*(csv_cell(LABEL_WORDS.get(r[k], r[k]) if k in ("channel", "shop", "pay") else r[k]) for k, _ in LABEL_CSV),
+                             *(csv_cell(more.get(k, "")) for k in label_full.DETAILS), csv_cell("  ".join(f["said"]) if f else r["code"])])
+        await breathe()
     return Response(content=buf.getvalue().encode("utf-8-sig"), media_type="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="label-database-{shop_today().isoformat()}.csv"'})
 

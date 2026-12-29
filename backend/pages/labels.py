@@ -12,6 +12,7 @@ from fastapi.responses import Response
 
 import customers
 import engraving
+import label_full
 import label_orders
 import label_sync
 from label_pdf import Alert, build_label_pdf, ENGRAVING_EMBED, make_filled_pdf, PdfFailed, RED, truncate
@@ -44,7 +45,9 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
     data = await file.read()
     doc = open_pdf(data)
     orders = await load_all_orders()
-    pages, read, facts, sync, texts = [], [], [], [], []
+    pages, read, facts, sync, texts, codes = [], [], [], [], [], []
+    pictures: Dict[int, bytes] = {}  # of labels without text
+    seen: Dict[int, str] = {}
     new_skus: Dict[Tuple[str, str], Dict[str, Any]] = {}  # SKUs not in Products yet, with the labels they are on
     summary = {"total_pages": doc.page_count, "matched": 0, "not_found": 0, "no_id": 0, "needs_review": 0}
     try:
@@ -75,6 +78,9 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
             pix = page.get_pixmap(matrix=fitz.Matrix(0.5, 0.5))
             sync.append(label_sync_row(i + 1, text, detected, title, n, hit, label_date, pix, "" if text.strip() else label_sync.barcode_of(page)))
             texts.append(text)
+            codes.append(label_full.codes_of(page, text, seen))
+            if not text.strip():
+                pictures[i] = label_full.picture_of(page)
             pages.append(
                 {
                     "page": i + 1,
@@ -104,7 +110,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
         shown = page["status"] == "matched" or page["check_names"]
         row["custom"] = label_sync.custom_text([page["printed"]] if len(page["matches"]) == 1 and page["printed"] else page["matches"] if shown else [])
     sync = label_sync.join_amazon(sync, texts)
-    await record_labels(sync, file.filename or "labels.pdf")
+    await record_labels(sync, file.filename or "labels.pdf", label_full.full_rows(sync, texts, codes, pictures))
     return {"filename": file.filename, "summary": summary, "pages": pages, "new_skus": list(new_skus.values()),
             "saved_id": await queue_labels("labels", sync, file.filename or "labels.pdf", data)}
 

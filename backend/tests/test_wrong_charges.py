@@ -116,7 +116,9 @@ for boxes, line in (({"name": "Asha", "charm": "5", "xname": "Ravi", "xcharm": "
     text = F.reply_text(json.dumps({F._key(F.SLOTS[0], k): v for k, v in {"item": "Wallet", **boxes}.items()}), CATS)
     check(line is None or f"Wallet - {line}" in text.splitlines(), str(boxes), text)
 form = "Order form\nQuantity: 1\nOrder ID: 360000000000000801\nPassport cover - Name: {}, Charm: 5"
-check([F.parse_items(form.format(n))[0]["xname"] for n in ("Asha / Asha", "Asha / Ravi", "Asha")] == ["", "Ravi", ""], "the same name again on a passport cover is not one more name")
+check([F.parse_items(form.format(n))[0]["xname"] for n in ("Asha / Asha", "Asha / Ravi", "Asha", "Asha / Nil")] == ["", "Ravi", "", "Nil"], "the same name again on a passport cover is not one more name")
+blank = F.parse_items(form.format("- / Ravi"))[0]
+check("Ravi" in blank["name"] + blank["xname"], "a blank first name never loses the second one", blank)
 
 print("At label time")
 wallet = {"id": "x", "order_id": "360000000000000801", "product_name": "Asha", "charm": "5, 5", "colour": "", "quantity": "", "notes": "", "caption": "", "extra_names": "",

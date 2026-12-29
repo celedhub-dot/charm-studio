@@ -54,6 +54,8 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `customer_list.py` | The customer database (its rules: `customers.py`) |
 | `labels.py` | Reading a label PDF, matching each label to its order, and what is printed on it (the drawing: `label_pdf.py`) |
 | `business_os.py` | Sends the uploaded labels to the CELED Business OS, through the table `label_outbox` |
+| `label_full.py` | All that is on a label: reads its barcodes and square codes, and the details in its text (courier, invoice, tax). No database |
+| `packets.py` | Packets dispatched and returned, and the labels still pending for dispatch |
 | `label_record.py` | Every uploaded label with its barcode number, and what the Business OS sends: product photos, new SKUs, barcode numbers |
 | `chat_store.py` | One chat with its messages, the 24-hour window, which number a message goes out from |
 | `templates.py` | Message templates of Meta: reading, filling and sending them |
@@ -63,7 +65,8 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `bot/learning.py` | What the bot learned from the team's own replies |
 | `bot/names_list.py` | The names of an order with many pieces: asking for the missing ones with their numbers, reading a typed or numbered list, front and back |
 | `bot/keep_names.py` | New names, charms and colours next to the saved ones: a short answer never takes the place of a longer list; not clear which piece: ask |
-| `bot/charm.py` | Charms in a chat: which one was meant, the chart picture, charms out of stock, extra pens |
+| `bot/charm.py` | Charms in a chat: which one was meant, the chart picture, charms out of stock |
+| `bot/extra_pens.py` | Extra pens (Rs 40): when a customer really asks for one, how many are still to pay, what they are told |
 | `bot/product.py` | Which product a chat is about, what it needs, and sets of items |
 | `bot/details.py` | What is still missing for an order, asking for it, reading a typed answer without AI |
 | `bot/screenshots.py` | Reading order screenshots |
@@ -88,7 +91,7 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `pages/products.py` | Products: SKUs, custom charms, colours, sets, and the listings of every shop |
 | `pages/settings.py`, `pages/numbers.py` | Settings and the WhatsApp numbers (add / edit / pause / delete / check with Meta; tokens encrypted at rest) |
 | `pages/orders.py`, `pages/customers.py`, `pages/extract.py` | Orders and the dashboard, the Database page, WhatsApp Extract |
-| `pages/label_record.py`, `pages/scan.py` | Label Record and the connection to the Business OS, Scan to Chat |
+| `pages/label_record.py`, `pages/scan.py`, `pages/packets.py` | Label Record and the connection to the Business OS, Scan to Chat, packets scanned out and back |
 | `pages/templates.py`, `pages/media.py`, `pages/team.py`, `pages/chat_export.py` | In Chats: templates, photos and files, the team's own posts, exporting a chat |
 | `pages/labels.py` | Label Studio: `/api/pdf/analyze`, `/api/pdf/annotate` |
 | `pages/chats.py` | The list of chats, one chat with its orders and switches, sending a message |
