@@ -150,7 +150,7 @@ def sides(order: Dict[str, Any]) -> str:
         return "     ".join(re.sub(r"\s+/\s+", " ", x) for x in both if x)
     m = _SIDE_RE.search(order.get("notes") or "")
     back = m.group(1).strip().strip("'\"") if m else ""
-    back = re.split(r"\s*;\s*", back)[0][:60]
+    back = re.split(r"\s*;\s*", back)[0]
     return f"{name}     {back}" if back and name else name
 
 
@@ -469,9 +469,12 @@ def fit_rows(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Dict[st
 
 def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
     """Everything to engrave for one label, as its SKU and quantity need: (item, its order row, name, how many)."""
-    out = []
+    out: List[Tuple[str, Dict[str, Any], str, int]] = []
     told: set = set()
-    for item, o, name, n in _pieces(fit_rows(orders, title, qty), title, qty):
+    rows = fit_rows(orders, title, qty)
+    for item, o, name, n in _pieces(rows, title, qty):
+        if str(name).strip() == "-":
+            name = ""  # "Asha | - | Ravi": the second piece's name isn't given yet
         extra = list(getattr(name, "extra", []))
         if extra:  # a name written again isn't one more name
             kept = {_key(str(x)) for i, r, x, _ in out if r is o and i == item} | {_key(str(name))}
@@ -482,7 +485,33 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
         if extra != list(getattr(name, "extra", [])):
             name = PieceName(str(name), extra, getattr(name, "back", ""))
         out.append((item, o, name, n))
-    return out
+    return _every_piece(out, rows, title, qty)
+
+
+def _every_piece(pieces: List[Tuple[str, Dict[str, Any], str, int]], rows: List[Dict[str, Any]], title: str,
+                 qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
+    """Rule (Master Prompt): the SKU and the label's quantity decide how many pieces there are, whatever quantity the
+    customer wrote. Too few names: shared out evenly (1 name for 3 pieces: all 3; 2 names for 4: 2 each), else the rest
+    have no name yet (6 names for 10 pieces: 4 are blank on the label and asked for)."""
+    if not cat.has_set(title) or any(o.get("_shared") for o in rows):
+        return pieces  # what the SKU holds isn't checked, or the order is on several labels
+    counts = cat.set_counts(title)
+    for item in cat.items_in(title):
+        mine = [k for k, p in enumerate(pieces) if same_item(p[0], item)]
+        have = sum(pieces[k][3] for k in mine)
+        short = max(1, qty) * next((c for i, c in counts.items() if same_item(i, item)), 1) - have
+        if not mine or short <= 0:
+            continue
+        if short % have == 0 and have == len(mine) and all(pieces[k][2] for k in mine):
+            for k in mine:
+                pieces[k] = (*pieces[k][:3], 1 + short // have)
+            continue
+        kind, o, name, n = pieces[mine[-1]]
+        if name:
+            pieces.insert(mine[-1] + 1, (kind, o, "", short))
+        else:
+            pieces[mine[-1]] = (kind, o, "", n + short)
+    return pieces
 
 
 def _pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
@@ -710,7 +739,7 @@ def two_sides(order: Dict[str, Any], name: str) -> Tuple[str, str]:
     back = getattr(name, "back", "")
     if not back:
         m = _SIDE_RE.search(order.get("notes") or "")
-        back = re.split(r"\s*;\s*", m.group(1).strip().strip("'\"") if m else "")[0][:60]
+        back = re.split(r"\s*;\s*", m.group(1).strip().strip("'\"") if m else "")[0]
     return str(name), back
 
 
@@ -723,12 +752,15 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
     given, orders = orders, fit_rows(orders, title, qty)
     out: List[Tuple[str, List[str]]] = []
     has_combo = len(cat.items_in(title)) > 1 or len({i for o in orders for i in items_of(o)}) > 1
-    for item, o, name, n in label_pieces(orders, title, qty):
+    pieces = label_pieces(orders, title, qty)
+    for item, o, name, n in pieces:
         sec = txt_section(item, title, products) if item else "unknown"
         if not sec:
             continue  # belt: nothing to engrave
         if not name:
-            out.append(("missing", [(o.get("order_id") or detected or "no order ID") + (f" ({item})" if has_combo and item else "")]))
+            short = n > 1 and not has_combo and any(x for _, _, x, _ in pieces)  # 6 names for 10 pieces: "(4 names)"
+            out.append(("missing", [(o.get("order_id") or detected or "no order ID")
+                                    + (f" ({item})" if has_combo and item else f" ({n} names)" if short else "")]))
             continue
         caption = [ln.strip() for ln in (o.get("caption") or "").splitlines() if ln.strip()]
         # Rule (Master Prompt): extra names are listed "(extra)" until staff confirm the payment, then without it

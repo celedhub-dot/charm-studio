@@ -1,5 +1,6 @@
 """What is on one order: its items, and the name, charm and extras of each."""
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -8,14 +9,33 @@ import catalogue as cat
 import charms
 import engraving
 from label_pdf import _EMOJI_RUN
-from core import EXTRA_CHARM_PRICE, EXTRA_NAME_PRICE, EXTRA_PEN_PRICE, RULE_CHARMS
+from core import EXTRA_CHARM_PRICE, EXTRA_NAME_PRICE, EXTRA_PEN_PRICE, RULE_CHARMS, log
 from products import CUSTOM_CHARMS
+
+
+# How much of a customer's details is kept, in letters. An order has up to 50 pieces, each with a front and a back name:
+# no real order comes near these, they only stop a runaway text (owner, 29 Dec 2026: a customer's 10 names were cut to 6).
+KEEP = {"order_id": 40, "product_name": 6000, "colour": 3000, "charm": 3000, "quantity": 10, "notes": 1000, "caption": 1000,
+        "extra_charms": 3000, "extra_pens": 3000}
+KEEP_NOTES = 3000  # all the notes of one order together
+KEEP_PIECE = 300  # one piece's name: both sides, with their lines
+
+
+def whole(value: Any, limit: int) -> str:
+    """The value, at most `limit` letters: when it must be cut, after a whole piece ("A | B") or note ("x; y"), never
+    inside a name, and the log says so."""
+    value = str(value or "").strip()
+    if len(value) <= limit:
+        return value
+    log.warning("A customer's detail of %d letters was cut to %d", len(value), limit)
+    cut = next((at for at in (value.rfind(sep, 0, limit + 1) for sep in ("|", ";", "\n")) if at > 0), limit)
+    return value[:cut].strip()
 
 
 def clean_caption(value: Any) -> str:
     """A passport cover caption: up to 4 lines, each kept as the customer wrote it."""
     lines = [ln.strip() for ln in re.split(r"\s*(?:\n|\r|\|)\s*", str(value or "")) if ln.strip()]
-    return "\n".join(ln[:60] for ln in lines[:4])
+    return "\n".join(whole(ln, 200) for ln in lines[:4])
 
 
 def capitalize_engraving_name(name: str) -> str:
@@ -80,7 +100,7 @@ def piece_charms(names_value: str, charm: str, before: str = "") -> str:
         parts = split_charms(charm)  # "11, 44, 3" for three names
 
     def plain(text: str) -> str:
-        return "".join(ch for ch in text.casefold() if ch.isalnum())
+        return "".join(ch for ch in text.casefold() if ch.isalnum() or unicodedata.category(ch).startswith("M"))  # Hindi vowels too
 
     def whose(label: str) -> int:
         """Which name a label means ("Vrushalo" -> Vrushali); -1 when it's none of them or unclear."""
@@ -89,6 +109,8 @@ def piece_charms(names_value: str, charm: str, before: str = "") -> str:
             forms = [plain(name)] + [plain(x) for x in re.split(r"\s*[:=]\s*", name) if x.strip()]
             scores.append((max(1.0 if f == want else SequenceMatcher(None, f, want).ratio() for f in forms), i))
         scores.sort(reverse=True)
+        if want and [s for s, _ in scores].count(1.0) == 1:
+            return scores[0][1]  # exactly this name, however much another looks like it (Ankit, Ankita)
         return scores[0][1] if want and scores[0][0] >= 0.75 and scores[0][0] - scores[1][0] >= 0.1 else -1
 
     labelled = [re.match(r"([^:=|]{1,60}?)\s*[:=]\s*(.+)$", p) for p in parts]
@@ -184,7 +206,7 @@ def keep_emojis(name: str, said: str) -> str:
         if re.search(_EMOJI_RUN, value):
             out.append(part)  # already has its emojis
             continue
-        hit = re.search(rf"({_EMOJI_RUN}\s?)?{re.escape(value)}(\s?{_EMOJI_RUN})?", said, re.I)
+        hit = re.search(rf"({_EMOJI_RUN}[^\S\r\n]?)?{re.escape(value)}([^\S\r\n]?{_EMOJI_RUN})?", said, re.I)
         if hit and (hit.group(1) or hit.group(2)):
             out.append(label + (hit.group(1) or "") + said[hit.start() + len(hit.group(1) or ""):hit.start() + len(hit.group(1) or "") + len(value)]
                        + (hit.group(2) or ""))
@@ -194,15 +216,19 @@ def keep_emojis(name: str, said: str) -> str:
 
 
 def per_item(value: str, items: List[str], one_for_all: bool = True) -> Dict[str, str]:
-    """'Wallet: Aarav | Keychain: Riya' -> {wallet: Aarav, metal keychain: Riya}. A value with no item labels
-    (one name for the whole combo) goes on every item when one_for_all."""
+    """'Wallet: Aarav | Keychain: Riya' -> {wallet: Aarav, metal keychain: Riya}. An item named again is its next set:
+    "Diary: Asha | Pen: Asha | Diary: Ravi | Pen: Ravi" -> "Asha | Ravi" on both. A value with no item labels (one name
+    for the whole combo) goes on every item when one_for_all."""
     out: Dict[str, str] = {}
-    labelled = False
+    last = ""  # the item the value before was for
     for part in re.split(r"\s*[|\n;]\s*", value or ""):
         m = re.match(r"\s*([A-Za-z ]{2,20}?)\s*[:=\-]\s*(.+)", part)
         if not m:
             continue
         label, val = m.group(1).strip().lower(), m.group(2).strip()
+        if last and label in ("back", "back side") and re.match(r"front\b", out[last].rsplit(" | ", 1)[-1], re.I):
+            out[last] += f", {part.strip()}"  # "Keychain: Front: Asha | Back: Ravi": one keychain's two sides
+            continue
         # "Sunglass cover" is the sunglasses cover and "Keychain combo" the keychain: the item a label names wins;
         # the last-word guess ("...cover") is only for labels that name no item, so it can't take another item's value
         kinds = cat.items_in(label)
@@ -211,11 +237,11 @@ def per_item(value: str, items: List[str], one_for_all: bool = True) -> Dict[str
                 continue  # an item the listing doesn't name: nothing to match the label against
             if kinds and any(engraving.same_item(k, i) for k in kinds) or not kinds and label and (
                     label in i or i.split()[-1].startswith(label.split()[-1][:4])):
-                out.setdefault(i, val[:80])
-                labelled = True
+                out[i] = f"{out[i]} | {val}" if i in out else val
+                last = i
                 break
-    if not labelled and one_for_all and (value or "").strip():
-        return {i: value.strip()[:80] for i in items}  # Rule: one name given for a combo = that name on every item
+    if not out and one_for_all and (value or "").strip():
+        return {i: value.strip() for i in items}  # Rule: one name given for a combo = that name on every item
     return out
 
 
@@ -298,7 +324,7 @@ def merge_extra_pens(saved: str, new: str) -> str:
             out.append(x)
         elif got.count("-") > have.count("-") and x == "-":
             out.append(x)
-    return " | ".join(out)[:300]
+    return whole(" | ".join(out), KEEP["extra_pens"])
 
 
 EXTRA_CHARM_NOTE = ("Extra names and charms are ₹20 each. Please pay with the QR code we're sending and share the payment "

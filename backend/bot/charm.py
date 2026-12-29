@@ -129,7 +129,7 @@ def _resolve_charm(fields: Dict[str, str]) -> None:
         value = fields["charm"] = piece_charms(fields.get("product_name") or "", value)  # one charm per name
     if not value or fields.get("_charm_ok") == value:
         return
-    if "|" in value or len(split_charms(value)) > 1:  # several charms, or a charm per combo item
+    if "|" in value or ":" in value and fields.get("_items") or len(split_charms(value)) > 1:  # several charms, or a charm per combo item
         resolved = resolve_charm_text(value)
         if resolved is None:
             fields.pop("charm", None)  # a number off the chart: ask again

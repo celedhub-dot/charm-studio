@@ -16,7 +16,7 @@ from logins import api
 from order_ids import clean_order_id, norm_id, parse_order_date
 from whatsapp import is_bsuid
 from pieces import (
-    _PAID, capitalize_engraving_name, charm_spot, clean_buyer_name, clean_caption, drop_names, piece_charms,
+    KEEP, _PAID, capitalize_engraving_name, charm_spot, clean_buyer_name, clean_caption, drop_names, piece_charms, whole,
 )
 
 
@@ -47,10 +47,10 @@ def build_order(data: Dict[str, Any]) -> Dict[str, Any]:
         "product_name": capitalize_engraving_name(name) if source in ("whatsapp", "pending", "screenshot") else name,
         "charm": piece_charms(name, str(data.get("charm") or "")),
         "notes": str(data.get("notes") or "").strip(),
-        "colour": str(data.get("colour") or "").strip()[:300],
+        "colour": whole(data.get("colour"), KEEP["colour"]),
         "quantity": str(data.get("quantity") or "").strip()[:20],
         "caption": clean_caption(data.get("caption")),
-        "extra_charms": str(data.get("extra_charms") or "").strip()[:200],
+        "extra_charms": whole(data.get("extra_charms"), KEEP["extra_charms"]),
         "buyer_name": clean_buyer_name(data.get("buyer_name")),
         "source": source,
         "channel": str(data.get("channel") or ""),

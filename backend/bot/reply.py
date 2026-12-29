@@ -8,13 +8,15 @@ from form_sync import order_form_id
 from bot.language import chat_language
 from bot.menu import send_follow_buttons
 from bot.colours_out import _colour_orders, _named_orders, ask_colour_out
+from bot.details import gives_details
 from bot.message import Message, closing_word, read_chat
+from bot.reading import schedule_read
 from bot.first_answers import (
     change_or_query, charm_help, choose_language, delivery_or_photo, for_the_team, form_or_button, greeting, new_chat,
-    only_an_s_code, order_form_button, reply_to_ask, start_again, stay_quiet,
+    only_an_s_code, order_form_button, reply_to_ask, staff_in_chat, start_again, stay_quiet,
 )
 from bot.collect import (
-    ask_what_is_missing, check_order_id, choose_from_sets, find_order_id, finish_details, late_details, photo,
+    ask_what_is_missing, check_order_id, choose_from_sets, find_order_id, finish_details, late_details, names_on_the_order, photo,
     product_from_words, read_details, saved_order, start_details, take_details,
 )
 from bot.save_order import save_order
@@ -47,10 +49,14 @@ STEPS = (
     take_details,
     check_order_id,
     late_details,  # they belong to an order that is here already
+    names_on_the_order,  # a waiting order can hold names already
     finish_details,
     save_order,  # nothing is missing
     ask_what_is_missing,
 )
+
+
+ANSWERS_ONLY = (new_chat, charm_help, delivery_or_photo, for_the_team)  # they answer the message and save no detail of it
 
 
 async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
@@ -66,7 +72,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         ask = await db().fetchval("SELECT details_ask FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", biz, customer) if saved else None
         if isinstance(ask, dict) and any(e.get("need") for e in ask.get("entries") or []):
             return  # an item's details are still asked: the buttons follow the last answer, never hide the question
-        if saved:
+        if saved and not await staff_in_chat(biz, customer):
             await send_follow_buttons(cfg, customer, saved[-1], await chat_language(biz, customer, ""))
     except Exception:  # noqa: BLE001  (the order is saved and confirmed already)
         log.exception("Could not send the follow buttons")
@@ -79,6 +85,8 @@ async def _handle_with_colours(cfg: Dict[str, Any], customer: str, text: str):
     before = {r["id"]: r["colour"] for r in await _colour_orders(cfg["logical_id"], customer)}
     await _handle_bot_message(cfg, customer, text)
     try:
+        if await staff_in_chat(cfg["logical_id"], customer):
+            return
         await ask_colour_out(cfg, customer, before, since, any(ln.strip() == "Order form" for ln in text.splitlines()))
     except Exception:  # noqa: BLE001  (the order is saved; the label still says Check Colour)
         log.exception("Could not check the colours out of stock")
@@ -93,4 +101,6 @@ async def _handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     msg = Message(cfg, customer, text, biz)
     for step in STEPS:
         if await step(msg):
+            if step in ANSWERS_ONLY and gives_details(msg.cleaned):
+                await schedule_read(biz, customer)  # "Asha, charm 5, kab tak milega?": their details are read from the chat
             return

@@ -9,15 +9,15 @@ from core import BOT_RULE, ORDER_SELECT, SETTINGS, db, row_dict
 from order_ids import detect_ids, norm_id, parse_order_date
 from whatsapp import send_wa
 from pieces import (
-    EXTRA_CHARM_NOTE, OFF_CHART_REPLY, capitalize_engraving_name, charms_by_name, clean_caption, combo_charms, combo_names,
-    item_label, item_takes_charm, limit_charms, name_parts, piece_charms,
+    EXTRA_CHARM_NOTE, KEEP_NOTES, OFF_CHART_REPLY, capitalize_engraving_name, charms_by_name, clean_caption, combo_charms, combo_names,
+    item_label, item_takes_charm, limit_charms, name_parts, piece_charms, whole,
 )
 from orders import insert_order
 from form_sync import order_form_id
 from bot.words import bot_text, fill_template
 from bot.language import localize_reply
 from bot.charm import save_extra_pens
-from bot.details import all_given, form_sent_for, send_order_form
+from bot.details import all_given, form_sent_for, next_to_saved, send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import save_form_sets, sets_text
 from bot.payment import ask_extra_payment
@@ -67,8 +67,32 @@ async def save_order(msg: Message) -> bool:
     return True
 
 
-async def _save_row(data: Dict[str, Any], pre_id: Any = None) -> Dict[str, Any]:
+def with_saved(old: Dict[str, Any], data: Dict[str, Any], names_too: bool) -> Dict[str, Any]:
+    """What the row of a waiting order holds already (staff's note, a gift wrap, names read earlier) is never wiped by the
+    details that complete it: notes are added, a colour or caption stays when no new one came, and one name sent for a
+    row with several goes next to them. `names_too`: False for a combo's item and for the form, which gives every name."""
+    out = {**data, "colour": data.get("colour") or old.get("colour") or "", "caption": data.get("caption") or old.get("caption") or ""}
+    new = {k: data[k] for k in ("product_name", "charm") if data.get(k)}
+    if old.get("product_name") and not data.get("product_name"):
+        out["product_name"] = old["product_name"]
+    elif names_too and len(name_parts(old.get("product_name") or "")) > 1:
+        next_to_saved({**old, "notes": ""}, new, ("product_name", "charm"))
+        out.update(product_name=new.get("product_name") or old["product_name"], charm=new.get("charm") or old.get("charm") or "")
+    given = [x.strip() for x in f"{data.get('notes') or ''}; {new.get('notes') or ''}".split(";") if x.strip()]
+    before = [x.strip() for x in (old.get("notes") or "").split(";") if x.strip()]
+    if data.get("charm"):
+        before = [x for x in before if not x.startswith("Check charm:")]  # answered now
+    if any(x.startswith("Item:") for x in given):
+        before = [x for x in before if not x.startswith("Item:")]
+    told = " ; ".join(given).casefold()
+    out["notes"] = whole("; ".join([x for x in before if x.casefold() not in told] + list(dict.fromkeys(given))), KEEP_NOTES)
+    return out
+
+
+async def _save_row(data: Dict[str, Any], pre_id: Any = None, names_too: bool = False) -> Dict[str, Any]:
     """One piece of the order. `pre_id`: the order that was saved from its screenshot; it is filled in instead."""
+    old = row_dict(await db().fetchrow(f"SELECT {ORDER_SELECT} FROM orders WHERE id=$1", pre_id)) if pre_id else None
+    data = with_saved(old, data, names_too) if old else data
     data = {**data, "product_name": capitalize_engraving_name(data["product_name"])}
     data["charm"] = piece_charms(data["product_name"], data["charm"])
     if not pre_id:
@@ -95,14 +119,15 @@ async def _save_per_screenshot(msg: Message, base: Dict[str, Any], shot_ids: Lis
         one = {**base, "order_id": oid, "product_name": capitalize_engraving_name(name_list[k]) if paired else "",
                "notes": base["notes"] if paired else "; ".join(filter(None, (
                    f"Names given for {len(shot_ids)} orders: {given}", base["notes"])))}
-        pid = await db().fetchval(
-            "SELECT id FROM orders WHERE channel=$1 AND customer_phone=$2 AND source IN ('screenshot','pending') "
+        pid = await db().fetchrow(
+            f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND source IN ('screenshot','pending') "
             "AND regexp_replace(upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g')),'^OD(?=[0-9])','')=$3 LIMIT 1",
             msg.biz, msg.customer, oid)
         if pid:
+            one = with_saved(row_dict(pid), one, True)  # a name the order has already stays
             row = row_dict(await db().fetchrow(
                 f"UPDATE orders SET product_name=$2, charm=$3, notes=$4, source='whatsapp' WHERE id=$1 RETURNING {ORDER_SELECT}",
-                pid, one["product_name"], one["charm"], one["notes"]))
+                pid["id"], one["product_name"], one["charm"], one["notes"]))
         else:
             row = await insert_order(one)
         first = first or row
@@ -144,7 +169,8 @@ async def _save_one(msg: Message, base: Dict[str, Any], pre_id: Any, waiting: Li
     notes = base["notes"]
     if item in ("metal pen", "glitter pen", "pen", "diary", "kada"):
         notes = "; ".join(filter(None, (f"Item: {item_label(item)}", notes)))
-    return await _save_row({**base, "notes": notes, "charm": charm, "extra_charms": extra}, pre_id)
+    from_form = any(line.strip() == "Order form" for line in msg.text.splitlines())
+    return await _save_row({**base, "notes": notes, "charm": charm, "extra_charms": extra}, pre_id, names_too=not from_form and not msg.fields.get("_row"))
 
 
 async def _summary(msg: Message, order: Dict[str, Any], shown: Optional[Dict[str, Any]], waiting: List[str]) -> str:

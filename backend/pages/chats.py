@@ -13,6 +13,7 @@ from ai import ai_ready
 from whatsapp import MEDIA_CACHE, _api_error, bot_stays_out, is_group_chat, message_preview, send_wa
 from orders import save_buyer_name
 from customer_list import bulk_chats
+from pieces import KEEP, KEEP_NOTES
 from bot.team import BULK_WORDS_RE
 from bot.screenshots import read_screenshot, save_extracted_order, screenshot_note
 from bot.reading import read_order_details
@@ -189,11 +190,11 @@ PENDING_FIELDS = ("product_name", "charm", "colour", "quantity", "notes")
 
 
 class PendingIn(BaseModel):
-    product_name: str = Field("", max_length=300)
-    charm: str = Field("", max_length=200)
-    colour: str = Field("", max_length=100)
+    product_name: str = Field("", max_length=KEEP["product_name"])
+    charm: str = Field("", max_length=KEEP["charm"])
+    colour: str = Field("", max_length=KEEP["colour"])
     quantity: str = Field("", max_length=20)
-    notes: str = Field("", max_length=1000)
+    notes: str = Field("", max_length=KEEP_NOTES)
 
 
 async def _pending(label: str, phone: str) -> List[Dict[str, Any]]:
