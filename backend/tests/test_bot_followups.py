@@ -63,6 +63,42 @@ with shop as c:
         out = say(P(3), "pens for Ravi and Dev, and charm 7", turn=gives(extra_pens="Ravi | Dev", charm="7"))
         o = order(P(3), A(3))
         check(o["extra_pens"] == "Ravi | Dev" and o["charm"].startswith("7 "), "their names and a new charm in one message", (out, o))
+        out = say(P(3), "Add 2 pens", turn=gives(extra_pens="- | -"))
+        check(order(P(3), A(3))["extra_pens"] == "Ravi | Dev" and "₹160" not in out, "the same 2 pens asked again are not 2 more", (out, order(P(3), A(3))))
+        shop.run(s.ask_extra_payment, shop.cfg, P(3), A(3), "English")
+        query = lambda n: shop.run(s.db().fetchval, "SELECT inquiry_topic || ' ' || inquiry_status FROM wa_contacts WHERE customer_phone=$1", P(n))  # noqa: E731
+        check(query(3) == "payment open", "the payment is waited for", query(3))
+        out = say(P(3), "ji nahi, extra pen nahi chahiye", turn=gives(extra_pens="Ravi | Dev | -"))
+        check(not order(P(3), A(3))["extra_pens"] and "nothing to pay" in out and "₹" not in out and query(3) == "payment resolved",
+              "'no extra pen': the pens and the payment request go", (out, order(P(3), A(3)), query(3)))
+        for n, words, turn, names in ((60, "Diary aur pen dono pe naam Asha hi likhna", gives(product_name="Asha", extra_pens="-"), "Asha"),
+                                      (61, "2 no name = Ravi", gives(extra_pens="Ravi"), "Asha | Ravi"),
+                                      (62, "Diary with pen\nAsha", gives(extra_pens="Asha"), "Asha")):
+            shop.save(P(n), A(n), product_name="Asha", charm="5 (Infinite love)")
+            out = say(P(n), words, turn=turn)
+            check(not order(P(n), A(n))["extra_pens"] and "₹40" not in out and order(P(n), A(n))["product_name"] == names,
+                  f"{words!r} is no extra pen, and no name is lost", (out, order(P(n), A(n))))
+        out = say(P(63), f"{A(63)} wallet aur pen, name Asha, charm 5", turn=gives(order_id=A(63), product_name="Asha", charm="5", extra_pens="-"))
+        check(not order(P(63), A(63))["extra_pens"] and "₹40" not in out, "'wallet aur pen' with the order: nothing extra", (out, order(P(63), A(63))))
+        shop.save(P(64), A(64), product_name="Asha", charm="5 (Infinite love)")
+        say(P(64), "1 extra pen for Ravi", turn=gives(extra_pens="Ravi"))
+        shop.run(s.confirm_extra_charms, order(P(64), A(64))["id"], s.ExtraCharmsIn(confirm=True))
+        out = say(P(64), "add one more pen for Dev", turn=gives(extra_pens="Dev"))
+        check(order(P(64), A(64))["extra_pens"] == "Ravi (paid for extra) | Dev" and "₹40" in out and "₹80" not in out, "a pen already paid is not charged again",
+              (out, order(P(64), A(64))))
+        shop.sent.clear()
+        shop.run(s.ask_extra_payment, shop.cfg, P(64), A(64), "English")
+        check("Extra pen: 1 (₹40 each)" in str(shop.sent) and "Total: ₹40" in str(shop.sent), "the payment request is for the new pen only", shop.sent)
+        shop.run(s.confirm_extra_charms, order(P(64), A(64))["id"], s.ExtraCharmsIn(confirm=False))
+        o = order(P(64), A(64))
+        check(o["extra_pens"] == "Ravi" and o["extra_paid"], "the new pen is dropped, the paid one stays", o)
+        with shop.live_form():
+            shop.save(P(65), A(65), product_name="Asha", charm="5 (Infinite love)")
+            for words in ("please add my name Anu", "Name: Anu, Address: 12 Rose Street", "add charm no 5"):
+                out = say(P(65), words, turn=gives(product_name="Anu"))
+                check("Rs 20" not in out and "₹20" not in out, f"{words!r}: no Rs 20", out)
+            out = say(P(65), "add one more charm, no 7")
+            check("Rs 20" in out or "₹20" in out, "one more charm is Rs 20", out)
         shop.save(P(4), A(4), product_name="Asha", charm="5 (Infinite love)")
         with shop.instead(send_charm_chart=no):
             out = say(P(4), "I am not sure charm 5 is not wrong?")

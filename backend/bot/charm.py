@@ -9,7 +9,6 @@ from pieces import (
     CHARM_CHART, name_parts, off_chart, piece_charms, resolve_charm_text, split_charms,
 )
 from bot.words import CHARM_CHART_NOTE
-from bot.language import localize_reply
 
 
 CHARM_HELP_RE = re.compile(
