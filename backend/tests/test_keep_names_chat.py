@@ -46,6 +46,10 @@ with shop as c:
         before = order(P(1), A(1))["product_name"]
         out = say(P(1), "ek naam change karna hai, Farhan", turn=gives(product_name="Farhan"))
         check(order(P(1), A(1))["product_name"] == before and "Farhan" in out and "1. Asha" in out, "which one isn't said: asked with the numbered list", (out, order(P(1), A(1))))
+        charms = order(P(1), A(1))["charm"]
+        out = say(P(1), "Farhan, charm 20", turn=gives(product_name="Farhan", charm="20"))
+        o = order(P(1), A(1))
+        check(o["product_name"] == before and o["charm"] == charms and "Farhan, charm 20" in out, "a name and a charm that aren't clear: neither is written, one question", (out, o))
         out = say(P(1), "10 - Farhan", turn=gives(product_name="10: Farhan"))
         check(order(P(1), A(1))["product_name"] == before.replace("Omkar", "Farhan"), "their number is the answer", (out, order(P(1), A(1))))
         shop.save(P(2), A(2), product_name="Front: Sunrise, Back: Asha | Front: Sunrise, Back: Ravi", quantity="2")

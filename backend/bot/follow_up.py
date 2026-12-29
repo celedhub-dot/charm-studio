@@ -31,7 +31,7 @@ from bot.form import save_form_sets, sets_text
 from bot.ask_ai import ai_bot_turn
 from bot.payment import ask_extra_payment
 from bot.keep_names import (
-    WHICH_CHARM, WHICH_NAME, for_ai, join_charms, join_names, moved_charms, on_rows, pieces_of, row_items, which_one,
+    for_ai, join_charms, join_names, moved_charms, on_rows, pieces_of, row_items, which_one,
 )
 
 
@@ -137,14 +137,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
     if understood.get("product_name"):
         understood["product_name"] = keep_emojis(understood["product_name"], said)
     on_items: Dict[str, List[str]] = {}  # a combo's new names and charms, row by row
-    ask = ""  # it isn't clear which piece or item a name or charm is for: asked, and nothing is written over
+    unclear: Dict[str, str] = {}  # not clear which piece or item it is for: asked, and nothing is written over
     given = understood.get("product_name") or ""
     filled = any(ln.strip() == "Order form" for ln in said.splitlines())  # the form gives the whole order again
     if given and kinds:
         found = on_rows(kinds, [r["product_name"] or "" for r in rows], given, said)
         understood.pop("product_name")
         if found is None:
-            ask = await which_one(WHICH_NAME, all_names, given, language)
+            unclear["product_name"] = given
         else:
             on_items["product_name"] = [capitalize_engraving_name(x) for x in found[0]]
             if found[1]:
@@ -152,8 +152,7 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
     elif given and not filled:
         full = join_names(current["product_name"], given, said, pieces, items=items)
         if full is None:
-            understood.pop("product_name")
-            ask = await which_one(WHICH_NAME, current["product_name"], given, language)
+            unclear["product_name"] = understood.pop("product_name")
         else:
             understood["product_name"] = full
     m = PREFIX_RE.search(said)
@@ -187,19 +186,24 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         if found:
             on_items["charm"] = [found[0][takes.index(k)] if k in takes else rows[k]["charm"] or "" for k in range(len(kinds))]
         elif takes:
-            ask = ask or await which_one(WHICH_CHARM, " | ".join(f"{item_label(kinds[k])}: {rows[k]['charm'] or '-'}" for k in takes),
-                                         understood.pop("charm"), language)
+            unclear["charm"] = understood.pop("charm")
+            if "product_name" not in unclear:  # only the items that take a charm
+                all_names = " | ".join(f"{item_label(kinds[k])}: {rows[k]['product_name'] or '-'}" for k in takes)
     elif understood.get("charm"):  # a charm per name; "Vrushali 44" changes only hers
         full = join_charms(names_now, charms_now, understood["charm"], said, items)
         if full is None:
-            ask = ask or await which_one(WHICH_CHARM, names_now, understood.pop("charm"), language)
+            unclear["charm"] = understood.pop("charm")
         else:
             understood["charm"] = full
     elif charms_now != current["charm"]:
         understood["charm"] = charms_now
     if understood.get("colour") and "|" in current["colour"] and not kinds:
-        understood["colour"] = join_charms(names_now, current["colour"], understood["colour"], said, items, charm=False) \
-            or f"{current['colour']}, {understood['colour']}"  # which piece it is for isn't clear: staff see both
+        full = join_charms(names_now, current["colour"], understood["colour"], said, items, charm=False)
+        if full is None:
+            unclear["colour"] = understood.pop("colour")
+        else:
+            understood["colour"] = full
+    ask = await which_one(all_names if kinds else names_now, unclear, language)
     if understood.get("charm") and off_chart(understood["charm"]):
         understood.pop("charm")
         ask = "\n\n".join(filter(None, (ask, await localize_reply(OFF_CHART_REPLY, language))))

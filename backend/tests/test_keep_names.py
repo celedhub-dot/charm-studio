@@ -20,7 +20,7 @@ import order_form as F  # noqa: E402
 from bot.details import _next_to_saved  # noqa: E402
 from bot.form import _with_other_side, form_set_rows  # noqa: E402
 from bot.keep_names import (  # noqa: E402
-    WHICH_NAME, fill_charms, join_charms, join_names, longer_list, moved_charms, named_charms, numbered, on_rows, pieces_of,
+    WHICH_ONE, fill_charms, grown_list, join_charms, join_names, longer_list, moved_charms, named_charms, numbered, on_rows, pieces_of,
     row_items, which_one,
 )
 
@@ -64,6 +64,10 @@ check(join_names(SIX, "Neha", "Neha"), None, "how many pieces isn't known: not g
 check(join_names(SIX, "Neha", "Neha", more=True), SIX + " | Neha", "names sent one after another before the order is complete")
 check(join_names("Asha | Ravi", "Meena | Kabir", "Meena Kabir", 4), "Asha | Ravi | Meena | Kabir", "two and two for four pieces")
 check(join_names("Asha | Ravi", "Meena | Kabir", "Meena Kabir"), "Meena | Kabir", "two new names for two pieces")
+check(join_names("Asha | Ravi", "Meena | Kabir", "Meena Kabir", more=True), "Asha | Ravi | Meena | Kabir", "two and two before the order is complete")
+check(join_names("Asha | Ravi", "Meena | Kabir", "sorry, change to Meena Kabir", more=True), "Meena | Kabir", "unless they correct them")
+check(join_names("Asha", "Ravi", "Ravi", 2, more=True), "Asha | Ravi", "the second name of two")
+check(join_names("Asha", "Ravi", "Ravi", more=True), "Ravi", "one name, one new name, one piece: as before")
 check(join_names("", "1: Asha | 2: Ravi"), "Asha | Ravi", "a first list with numbers")
 check(join_names("Asha", "Ravi", "Ravi"), "Ravi", "one name, one new name: as before")
 
@@ -79,6 +83,8 @@ check(join_names("Home", "Back: Ravi"), two("Ravi", "Home"), "a back side added 
 print("A combo's items")
 check(join_names("Wallet: Asha | Pen: Ravi", "Pen: Dev", "pen pe Dev"), "Wallet: Asha | Pen: Dev", "only the pen's name changes")
 check(join_names("Wallet: Asha", "Pen: Dev"), "Wallet: Asha | Pen: Dev", "the pen's name is added")
+check(join_names("Wallet: Asha", "Dev", "Dev", items=["wallet", "pen"]), "Wallet: Asha | Pen: Dev", "the item that had no name yet")
+check(join_names("Wallet: Asha", "Dev", "Dev", items=["wallet", "pen", "diary"]), None, "two items without a name: not guessed")
 check(join_names("Diary: Asha | Pen: Asha | Diary: Ravi | Pen: Ravi", "Diary: Ravi Rao", "Ravi Rao"),
       "Diary: Asha | Pen: Asha | Diary: Ravi Rao | Pen: Ravi", "the second set's diary")
 
@@ -112,6 +118,7 @@ check(cj("Asha | Ravi", "5 | 7", "44"), None, "a bare charm and two different on
 check(cj("Asha | Ravi", "5 | 7", "44", "same charm for all 44"), "44", "one for all when they say so")
 check(cj("Asha | Ravi", "5 | 7", "1 | 2"), "1 | 2", "a charm for every name")
 check(cj("Asha | Ravi", "5 | 7", "3: 44"), None, "a number beyond the list")
+check(cj("Wallet: Asha | Passport cover: Ravi", "Wallet: 5", "46", "46", ["wallet", "passport cover"]), "Wallet: 5 | Passport cover: 46", "a combo: the item that had no charm yet")
 check(cj("Asha", "5", "44"), "44", "one piece: as before")
 check(join_charms("Asha | Ravi", "Blue | Red", "Ravi: Black", charm=False), "Blue | Black", "one piece's colour changes")
 check(join_charms("Asha | Ravi", "Blue | Red", "Black", charm=False), None, "a colour for one of two pieces: not guessed")
@@ -138,7 +145,11 @@ print("How many pieces, and the question which one")
 check(pieces_of(order(quantity="10")), 10, "the quantity the customer gave")
 check(pieces_of(order(quantity="2"), {"order_id": "111", "entries": [{"row": "r1", "of": 4}]}), 4, "the label's number of pieces comes first")
 check(pieces_of(order(quantity="")), 0, "not known")
-check(asyncio.run(which_one(WHICH_NAME, "Asha | -", "Rohan", "English")), WHICH_NAME + "\n2 - Rohan\n\n1. Asha\n2. ?", "the saved list with its numbers")
+ask = lambda names, **new: asyncio.run(which_one(names, new, "English"))  # noqa: E731
+check(ask("Asha | -", product_name="Rohan"), WHICH_ONE + "\n2 - Rohan\n\n1. Asha\n2. ?", "the saved list with its numbers")
+check(ask("Asha | Ravi", product_name="Rohan", charm="12", colour="Black").splitlines()[1], "2 - Rohan, charm 12, Black", "one question for all that isn't clear")
+check(ask("Wallet: Asha | Pen: Ravi", product_name="Rohan").splitlines()[1], "Pen: Rohan", "a combo: by its item")
+check(ask("Asha | Ravi"), "", "all clear: no question")
 
 print("Details for an order that is saved already")
 new = {"product_name": "Rohan", "notes": "gift wrap"}
@@ -151,6 +162,9 @@ check({k: bare(v) for k, v in new.items()}, {"product_name": "Asha | Rohan"}, "o
 new = {"product_name": "Asha | Ravi | Meena", "charm": "5 | 7 | 9"}
 grown = _next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7"), new, ())
 check(({k: bare(v) for k, v in new.items()}, sorted(grown)), ({"product_name": "Asha | Ravi | Meena", "charm": "5 | 7 | 9"}, ["charm", "product_name"]), "a longer list with its charms")
+check(grown_list(order(product_name="Asha"), "Asha | Ravi"), "Asha", "one piece: a second name is an extra, not a piece")
+check(grown_list(order(product_name="Asha", quantity="2"), "Asha | Ravi"), "Asha | Ravi", "two pieces: the second name is saved")
+check(grown_list(order(product_name="Asha | Ravi", extra_names="Meena"), "Asha | Ravi | Meena"), "Asha | Ravi", "a paid extra name is never one more piece")
 new = {"product_name": "Rohan"}
 check((_next_to_saved(order(product_name="Asha | Ravi"), new, ()), new), ([], {"product_name": "Rohan"}), "another name without a correction: not written over")
 

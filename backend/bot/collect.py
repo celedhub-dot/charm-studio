@@ -34,7 +34,7 @@ from bot.ask_ai import ai_bot_turn
 from bot.payment import ask_extra_payment
 from bot.follow_up import follow_up
 from bot.message import Message
-from bot.keep_names import WHICH_CHARM, WHICH_NAME, for_ai, join_charms, join_names, moved_charms, which_one
+from bot.keep_names import for_ai, join_charms, join_names, moved_charms, which_one
 
 NEW_ORDER_RE = re.compile(r"\b(?:new|another|second|2nd|one more|ek aur|dusra)\s+order\b", re.I)
 
@@ -268,11 +268,12 @@ async def _take_names(msg: Message) -> None:
     if any(ln.strip() == "Order form" for ln in said.splitlines()):
         return
     items = [i for i in (fields.get("_items") or "").split(",") if i]
-    names, charm, ask = fields.get("product_name") or "", fields.get("charm") or "", ""
+    names, charm = fields.get("product_name") or "", fields.get("charm") or ""
+    unclear: Dict[str, str] = {}  # not clear which piece it is for: asked, and nothing is written over
     if names and new.get("product_name"):
         full = join_names(names, new["product_name"], said, _pieces({**fields, **new}), more=True, items=items)
         if full is None:
-            ask = await which_one(WHICH_NAME, names, new.pop("product_name"), msg.language)
+            unclear["product_name"] = new.pop("product_name")
         else:
             new["product_name"] = full
             charm = moved_charms(names, charm, full)
@@ -280,16 +281,15 @@ async def _take_names(msg: Message) -> None:
     if charm and new.get("charm"):
         full = join_charms(names, charm, new["charm"], said, items)
         if full is None:
-            ask = ask or await which_one(WHICH_CHARM, names, new.pop("charm"), msg.language)
+            unclear["charm"] = new.pop("charm")
         else:
             new["charm"] = full
     elif charm != (fields.get("charm") or ""):
         new["charm"] = charm
     old, note = fields.get("notes") or "", new.get("notes") or ""
-    if old and note and old.casefold() not in note.casefold():
-        new["notes"] = old if note.casefold() in old.casefold() else whole(f"{old}; {note}", KEEP["notes"])
-    if ask:
-        msg.answer = "\n\n".join(filter(None, (msg.answer, ask)))
+    if old not in ("", "-") and note and old.casefold() not in note.casefold():  # "-": no notes
+        new["notes"] = old if note == "-" or note.casefold() in old.casefold() else whole(f"{old}; {note}", KEEP["notes"])
+    msg.answer = "\n\n".join(filter(None, (msg.answer, await which_one(names, unclear, msg.language))))
 
 
 async def _take_understood(msg: Message) -> None:

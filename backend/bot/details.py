@@ -9,7 +9,7 @@ from order_ids import detect_ids, parse_order_date
 from whatsapp import _cache_media, send_payload, send_wa, wa_upload
 from pieces import KEEP, KEEP_NOTES, capitalize_engraving_name, combo_names, item_label, name_parts, piece_charms, whole
 from form_sync import form_data, order_form_id
-from bot.keep_names import fill_charms, join_charms, join_names, longer_list, moved_charms, pieces_of
+from bot.keep_names import fill_charms, grown_list, join_charms, join_names, moved_charms, pieces_of
 from bot.words import (
     BAD_ID_QUESTION, BAD_ID_QUESTION_MEESHO, COMBO_NAME_QUESTION, FEWER_FOLLOWUPS, GUIDE_NOTE, ID_GUIDE_NOTE,
     ORDER_ID_GUIDE, ORDER_ID_GUIDE_MEESHO, PIECE_CHARM_QUESTION, PRODUCT_QUESTION, SET_STAFF_REPLY, SKIP_WORDS,
@@ -347,7 +347,8 @@ def _next_to_saved(order: Any, new: Dict[str, Any], corrections: Any) -> List[st
     names, charm, unclear, grown = order["product_name"] or "", order["charm"] or "", [], []
     given_names, given_charm, full = new.get("product_name") or "", new.get("charm") or "", ""
     if names and given_names:
-        full = join_names(names, given_names, "", pieces_of(order)) if "product_name" in corrections else longer_list(names, given_names)
+        full = join_names(names, given_names, "", pieces_of(order)) if "product_name" in corrections else \
+            grown_list(order, given_names, new.get("quantity"))
         if full is None:
             unclear.append(f"Check name: {new.pop('product_name')}")
         elif full != names:

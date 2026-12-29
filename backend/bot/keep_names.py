@@ -19,8 +19,7 @@ REMOVING_RE = re.compile(r"\b(?:remov\w*|delet\w*|cancel\w*|drop|hata\w*|nikal\w
 FOR_ALL_RE = re.compile(r"\b(?:all|same|every|each|both|sab|sabhi|sabme|sabpe|har|dono|teeno)\b|सब|दोनों", re.I)
 
 
-WHICH_NAME = "Which one should have this name? Please send its number with the name, like this:"
-WHICH_CHARM = "Which one is this charm for? Please send its number with the charm, like this:"
+WHICH_ONE = "Which one is this for? Please send its number first, like this:"
 
 
 def _parts(value: str) -> List[str]:
@@ -109,9 +108,14 @@ def _with_items(value: str, items: List[str]) -> str:
     return " | ".join(f"{item_label(i)}: {value}" for i in items) if len(items) > 1 and value and len(_parts(value)) == 1 else value
 
 
-def _on_items(old: List[str], got: List[str], said: str) -> Optional[str]:
+def _on_items(old: List[str], got: List[str], said: str, items: List[str] = ()) -> Optional[str]:
     """A name without its item, for a combo whose items have a name each: which item it is for (None: not clear)."""
     values = [x.split(":", 1)[1].strip() for x in old]
+    open_ = [i for i in items if not any(engraving.same_item(i, k) for x in old for k in cat.items_in(x.split(":", 1)[0]))]
+    if open_ and len(got) == 1 and not FOR_ALL_RE.search(said) and not CHANGING_RE.search(said):
+        said_items = [i for i in open_ if any(engraving.same_item(i, k) for k in cat.items_in(said))]
+        at = said_items if len(said_items) == 1 else open_ if not cat.items_in(said) else []
+        return " | ".join(old + [f"{item_label(at[0])}: {got[0]}"]) if len(at) == 1 else None  # the item that had none yet
     if len(got) > 1 or len({_plain(v) for v in values}) == 1 or FOR_ALL_RE.search(said):
         return " | ".join(got)  # one name on every item, as saved before; or a list, as the customer wrote it
     kinds = [cat.items_in(x.split(":", 1)[0])[0] for x in old]
@@ -120,6 +124,11 @@ def _on_items(old: List[str], got: List[str], said: str) -> Optional[str]:
     if at is None:
         return None
     return " | ".join(f"{x.split(':', 1)[0]}: {got[0]}" if k == at else x for k, x in enumerate(old))
+
+
+def front_or_back(name: str) -> bool:
+    side = sides_of(name)
+    return bool(side["front"] or side["back"])
 
 
 def _spot(name: str, names: List[str], used: List[int], said: str, given: List[str]) -> Optional[int]:
@@ -160,11 +169,11 @@ def join_names(saved: str, new: str, said: str = "", pieces: int = 0, more: bool
         out = _by_item(old, got, said)
         return None if out is None else " | ".join(out)
     if _labelled(old):
-        return _on_items(old, got, said)
+        return _on_items(old, got, said, items)
     if _labelled(got):
         return new
     if more and pieces > 1 and len(old) == len(got) == 1 and new != "-" and not CHANGING_RE.search(said) \
-            and not FOR_ALL_RE.search(said) and not any(sides_of(new).values()) and _spot(new, old, [], said, [_plain(new)]) is None:
+            and not FOR_ALL_RE.search(said) and not front_or_back(new) and _spot(new, old, [], said, [_plain(new)]) is None:
         return f"{saved} | {new}"  # the names of a bigger order, sent one after another
     if len(old) == len(got) == 1:
         side = sides_of(new)
@@ -179,7 +188,8 @@ def join_names(saved: str, new: str, said: str = "", pieces: int = 0, more: bool
     if len(got) < len(old) and not rest:
         return " | ".join(got) if REMOVING_RE.search(said) else saved  # names we have: fewer only when they say so
     if len(got) >= len(old):
-        added = len(rest) == len(got) and not CHANGING_RE.search(said) and pieces >= len(old) + len(got)
+        # other names than the saved ones: the next pieces' when the order has room for them, or its pieces aren't known yet
+        added = len(rest) == len(got) and not CHANGING_RE.search(said) and (pieces >= len(old) + len(got) or more and not pieces)
         return " | ".join(old + got if added else got)
     out, used = old + ["-"] * (min(pieces, MOST_PIECES) - len(old)), []
     for x in rest:
@@ -220,6 +230,19 @@ def longer_list(saved: str, read: str) -> str:
     return " | ".join(got) if any(g != "-" for o, g in zip(have, given) if o == "-") or len(got) > len(old) else saved
 
 
+def grown_list(order: Any, read: str, quantity: str = "") -> str:
+    """longer_list for a saved order. One saved name grows only when more pieces were ordered: a second name on one piece is
+    an extra (Rs 20), kept in its own place, and an extra name or pen is never counted as another piece."""
+    saved = order.get("product_name") or ""
+    full, had = longer_list(saved, read), _parts(saved)
+    if had and len(_parts(full)) > len(had) and not _labelled(_parts(full)):
+        extras = [_plain(x) for c in ("extra_names", "extra_pens") for x in _parts(order.get(c) or "")]
+        more = len(had) > 1 or any(str(q or "").strip().isdigit() and int(q) > 1 for q in (order.get("quantity"), quantity))
+        if not more or any(_plain(x) in extras for x in _parts(full) if x not in had):
+            return saved
+    return full
+
+
 def moved_charms(before_names: str, before_charms: str, names_value: str) -> str:
     """The saved charms after the list of names grew: each stays with its own name, a new piece has "-" ("5 | 44 | -").
     One charm for all pieces stays as it is."""
@@ -239,11 +262,12 @@ def join_charms(names_value: str, saved: str, new: str, said: str = "", items: L
     """The charms of all pieces after the customer's new ones, in the order of the names ("3: 44", "Ravi: 44" or one for
     all). None: it isn't clear which piece a charm is for, so nothing may be written over. charm=False: colours."""
     saved, new = (saved or "").strip(), (new or "").strip()
+    takes = [i for i in items if not charm or cat.takes_charm(i)]
     if saved and _labelled(_parts(new)) and not _labelled(_parts(saved)):
-        saved = _with_items(saved, [i for i in items if not charm or cat.takes_charm(i)])
+        saved = _with_items(saved, takes)
     old, got = [x.strip() for x in saved.split("|") if x.strip()], [x.strip() for x in new.split("|") if x.strip()]
     if _labelled(old):
-        joined = _by_item(old, got, said) if _labelled(got) else [y] if (y := _on_items(old, got, said)) is not None else None
+        joined = _by_item(old, got, said) if _labelled(got) else [y] if (y := _on_items(old, got, said, takes)) is not None else None
         return None if joined is None else " | ".join(joined)
     names = name_parts(names_value)
     if len(names) < 2 or not new:
@@ -336,9 +360,14 @@ def pieces_of(order: Any, ask: Any = None) -> int:
     return min(int(qty), MOST_PIECES) if qty.isdigit() and not engraving.items_of(dict(order)) else 0
 
 
-async def which_one(question: str, names_value: str, new: str, language: str) -> str:
-    """The question which piece a name or charm is for, with the saved list. The names themselves are never translated."""
-    names, new = _parts(names_value), ", ".join(m.group(2) if (m := _NUMBER_RE.match(x)) else x for x in _parts(new))
+async def which_one(names_value: str, unclear: Dict[str, str], language: str) -> str:
+    """The question which piece a new name, charm or colour is for, with the saved list ("" when all is clear). The names
+    themselves are never translated."""
+    if not unclear:
+        return ""
+    names = _parts(names_value)
+    plain = {k: ", ".join(_NUMBER_RE.sub(r"\2", x) for x in _parts(v)) for k, v in unclear.items()}
+    new = ", ".join(f"charm {v}" if k == "charm" else v for k, v in plain.items())
     told = f"{names[-1].split(':', 1)[0]}: {new}" if _labelled(names) else f"{len(names)} - {new}"
-    return "\n".join([await localize_reply(question, language), told, "",
+    return "\n".join([await localize_reply(WHICH_ONE, language), told, "",
                       *(names if _labelled(names) else [f"{k}. {'?' if n == '-' else n}" for k, n in enumerate(names, 1)])])
