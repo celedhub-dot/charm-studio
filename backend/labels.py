@@ -176,6 +176,21 @@ def caption_lines(order: Dict[str, Any]) -> List[str]:
     return [f"  {ln.strip()}" for ln in (order.get("caption") or "").splitlines() if ln.strip()][:4]
 
 
+LABEL_NOTE = 400  # letters of a note on the label: a longer one would make the names too small to read
+
+
+def label_note(notes: Any) -> str:
+    """The note as the label prints it. A very long one is shortened and says where the rest is; what staff must check
+    ("Check charm: 88") always stays."""
+    note = one_line(notes)
+    if len(note) <= LABEL_NOTE:
+        return note
+    checks = [x for x in note.split("; ") if x.startswith("Check")]
+    told = "; ".join(x for x in note.split("; ") if not x.startswith("Check"))
+    told = told if len(told) <= LABEL_NOTE else told[:LABEL_NOTE].rsplit(" ", 1)[0] + " ... (READ THE FULL NOTE ON THE ORDERS PAGE)"
+    return "; ".join([told, *checks])
+
+
 def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
     """The customisation box for one order: the name (large), its caption lines (passport covers), charm, notes.
     check: a bulk order whose names and labels don't add up, so all names are shown for the packer to check."""
@@ -193,7 +208,7 @@ def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
         + caption_lines(order) + pens
         + [
             f"Charm: {one_line(order.get('charm')) or '-'}" + (f" · Colour: {one_line(order['colour'])}" if order.get("colour") else ""),
-            f"Notes: {one_line(order.get('notes')) or '-'}",
+            f"Notes: {label_note(order.get('notes')) or '-'}",
         ],
         RED if check else GREEN,
     )
@@ -215,7 +230,7 @@ def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
         lines.insert(1, Alert(EXTRA_NOTE))
     notes = next((n for n in (re.sub(r"(?:^|;\s*)Item:[^;]*", "", o.get("notes") or "").strip("; ") for o in items) if n), "")
     if notes:
-        lines.append(f"Notes: {one_line(notes)}")
+        lines.append(f"Notes: {label_note(notes)}")
     return ("CUSTOMISATION", lines, GREEN)
 
 
@@ -502,7 +517,7 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     notes = next((n for n in (re.sub(r"(?:^|;\s*)(?:Item:[^;]*|Replaces cancelled order[^;]*)", "", o.get("notes") or "").strip("; ")
                               for o in rows) if n), "")
     if notes:
-        lines.append(f"Notes: {one_line(notes)}")
+        lines.append(f"Notes: {label_note(notes)}")
     return (f"CUSTOMISATION\tQty: {qty}", lines, GREEN)
 
 

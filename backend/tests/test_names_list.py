@@ -162,4 +162,10 @@ print("A long reply goes out in several messages")
 parts = server.text_parts("\n".join(f"{k}. {two(n)}" for k, n in enumerate(NAMES * 15, 1)))
 check(len(parts) > 1 and all(len(p) <= 4000 for p in parts) and sum(p.count("Front:") for p in parts) == 150, "cut after a line, nothing left out", [len(p) for p in parts])
 check(all(re.match(r"\d+\. ", p) for p in parts) and server.text_parts("Thanks") == ["Thanks"], "each message starts with a whole line")
+
+print("A very long note on the label")
+long_note = "Item: Wallet; " + "please print in gold and pack each one alone " * 20 + "; Check charm: 88"
+shown = server.label_note(long_note)
+check(len(shown) < 520 and "READ THE FULL NOTE ON THE ORDERS PAGE" in shown and shown.endswith("Check charm: 88"), "shortened with a pointer, and what staff must check stays", shown)
+check(server.label_note("gift wrap; Check charm: 88") == "gift wrap; Check charm: 88" and server.label_note(None) == "", "a normal note is printed as it is")
 print(f"\nALL {passed} CHECKS PASSED")
