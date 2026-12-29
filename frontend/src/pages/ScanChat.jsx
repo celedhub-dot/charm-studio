@@ -187,7 +187,7 @@ export default function ScanChat() {
     } catch (e) {
       setError(errorMessage(e, "Couldn't read the scanned labels"));
     }
-  }, []);
+  }, [mode]);
   useEffect(() => {
     load();
     const t = setInterval(load, 10000);
