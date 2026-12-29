@@ -7,7 +7,7 @@ import catalogue as cat
 from core import BOT_RULE, chat_catalogue_shop, chat_platform, db
 from order_ids import detect_ids
 from products import CATALOGUE
-from pieces import item_label, per_item
+from pieces import KEEP_PIECE, item_label, per_item, whole
 from bot.words import SET_QUESTION
 from bot.charm import chart_for_ai
 
@@ -120,7 +120,7 @@ def item_answers(said: str) -> List[tuple]:
         if not rest or cat.items_in(rest):
             continue
         m = _ITEM_CHARM_RE.fullmatch(rest)
-        out.append((items[0], "charm", m.group(1)) if m else (items[0], "name", rest[:60]))
+        out.append((items[0], "charm", m.group(1)) if m else (items[0], "name", whole(rest, KEEP_PIECE)))
         last = items[0] if not m else None
     return out
 

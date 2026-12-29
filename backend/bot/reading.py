@@ -75,7 +75,7 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
             "SELECT body, created_at FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' "
             "AND source IN ('staff','phone_app') AND body<>'' AND created_at >= $3::timestamptz - interval '2 hours' AND created_at <= $4::timestamptz "
             "ORDER BY created_at, id", label, customer, rows[0]["created_at"], rows[-1]["created_at"])
-        lines += [(s["created_at"], "Shop staff said: " + " ".join(s["body"].split())[:400]) for s in staff]
+        lines += [(s["created_at"], "Shop staff said: " + " ".join(s["body"].split())[:2000]) for s in staff]
         lines.sort(key=lambda x: x[0])
     transcript = without_buyer("\n".join(body for _, body in lines))
     if rows and rows[0]["pending_details"]:
@@ -87,7 +87,7 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
     if ai_ready():
         try:
             found = parse_orders(await claude_text(
-                CHAT_EXTRACT_SYSTEM, f"Today: {shop_today().isoformat()}\n\n{transcript}", max_tokens=2000, effort="medium"))
+                CHAT_EXTRACT_SYSTEM, f"Today: {shop_today().isoformat()}\n\n{transcript}", max_tokens=8000, effort="medium"))
             used_ai = True
         except Exception:  # noqa: BLE001
             log.exception("AI order reading failed; falling back to order-ID patterns")

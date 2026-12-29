@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from core import BOT_RULE, ORDER_SELECT, chat_platform, chat_rule_mode, db, log
 from order_ids import detect_ids, parse_order_date
 from whatsapp import _cache_media, send_payload, send_wa, wa_upload
-from pieces import capitalize_engraving_name, combo_names, item_label, name_parts, piece_charms
+from pieces import KEEP, capitalize_engraving_name, combo_names, item_label, name_parts, piece_charms, whole
 from form_sync import form_data, order_form_id
 from bot.words import (
     BAD_ID_QUESTION, BAD_ID_QUESTION_MEESHO, COMBO_NAME_QUESTION, FEWER_FOLLOWUPS, GUIDE_NOTE, ID_GUIDE_NOTE,
@@ -220,7 +220,7 @@ def pattern_details(text: str) -> Dict[str, str]:
     m = _NOTES_RE.search(text)
     if m:
         note = m.group("v").strip(" :-'\"")
-        found["notes"] = "" if note.lower().strip(" .!") in SKIP_WORDS else note[:200]
+        found["notes"] = "" if note.lower().strip(" .!") in SKIP_WORDS else whole(note, KEEP["notes"])
     elif re.search(r"\bgift[\s-]?wrap", text, re.I):
         found["notes"] = "gift wrap"
     return found
@@ -260,10 +260,10 @@ def numbered_reply(text: str, menu: List[str]) -> Dict[str, str]:
             if 1 <= n <= len(menu):
                 value = re.sub(r"^(?:order\s*id|name|colou?r|charm(?:\s*(?:no\.?|number))?|qty|quantity)\s*[:=-]?\s*", "", value, flags=re.I)
                 if value:
-                    out[menu[n - 1]] = value[:60]
+                    out[menu[n - 1]] = whole(value, KEEP[menu[n - 1]])
     elif len(lines) == len(menu) and detect_ids(lines[0]) and menu[0] == "order_id":
         for key, value in zip(menu, lines):
-            out[key] = detect_ids(value)[0] if key == "order_id" and detect_ids(value) else value[:60]
+            out[key] = detect_ids(value)[0] if key == "order_id" and detect_ids(value) else whole(value, KEEP[key])
     if "order_id" in out and detect_ids(out["order_id"]):
         out["order_id"] = detect_ids(out["order_id"])[0]
     return out

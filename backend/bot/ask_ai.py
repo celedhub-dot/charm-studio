@@ -11,7 +11,7 @@ from core import BOT_RULE, COLOURS_OUT, SETTINGS, db, log, now_utc, platform_lin
 from order_ids import parse_order_date, shop_today
 from ai import claude_text, parse_json_any
 from whatsapp import STAFF_PICTURE_NOTE
-from pieces import EXTRA_LIMITS, EXTRA_PRICES, pen_names
+from pieces import EXTRA_LIMITS, EXTRA_PRICES, KEEP, pen_names, whole
 from bot.words import SHIPPING_FACTS
 from bot.language import _translation_preamble, with_english
 from bot.learning import LEARNED
@@ -131,7 +131,7 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
     )
     convo = "\n".join(
         json.dumps({"speaker": "customer" if m["direction"] == "in" else m.get("source") or "shop",
-                    "at": str(m.get("created_at", "")), "message": order_form.first_set(m["body"])[:1200]}, ensure_ascii=False) for m in (history or [])
+                    "at": str(m.get("created_at", "")), "message": order_form.first_set(m["body"])[:4096]}, ensure_ascii=False) for m in (history or [])
     ) or "(none)"
     prompt = (
         f"Today: {shop_today().isoformat()}\n"
@@ -154,7 +154,7 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
         f"NEW customer message(s) to read (may also appear at the end of history):\n{order_form.first_set(text)}"
     )
     try:
-        raw = await claude_text(BOT_TURN_SYSTEM, prompt, max_tokens=3000, effort="medium")
+        raw = await claude_text(BOT_TURN_SYSTEM, prompt, max_tokens=8000, effort="medium")  # room for 50 names after its thinking
     except Exception:  # noqa: BLE001
         log.exception("Bot AI turn failed")
         return None
@@ -163,15 +163,14 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
         data = data[0] if data else {}
     if not isinstance(data, dict):
         return None
-    limits = {"order_id": 40, "product_name": 300, "colour": 300, "charm": 200, "quantity": 10, "notes": 200, "caption": 300}
-    out = {k: str(data.get(k) or "").strip()[: limits[k]] for k in DETAIL_KEYS}
+    out = {k: whole(data.get(k), KEEP[k]) for k in DETAIL_KEYS}
     out = {k: v for k, v in out.items() if v}
     d = parse_order_date(data.get("order_date"))
     if d:
         out["order_date"] = d.isoformat()
     if data.get("no_notes") is True and "notes" not in out:
         out["notes"] = ""
-    pens = " | ".join(pen_names(str(data.get("extra_pens") or "")))[:300]
+    pens = whole(" | ".join(pen_names(str(data.get("extra_pens") or ""))), KEEP["extra_pens"])
     if pens:
         out["extra_pens"] = pens
     action = data.get("action")

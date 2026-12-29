@@ -324,8 +324,11 @@ async def pdf_annotate(
                 if not check and output != "txt" and order.get("customer_phone") and order.get("channel"):
                     miss = label_missing(items or [order], title, qty, listings[i])
                     if miss and not any(a["order_id"] == order["order_id"] for a in asks):
-                        asks.append({"order_id": order["order_id"], "channel": order["channel"],
-                                     "phone": order["customer_phone"], "entries": miss})
+                        # the label itself, to work out again what is missing when the customer answers
+                        about = {"title": title, "qty": qty, "rows": {o["id"]: o["quantity"] for o in items or [order]},
+                                 "listing": {k: (listings[i] or {}).get(k) or "" for k in ("sku", "products_fixed")}}
+                        asks.append({"order_id": order["order_id"], "channel": order["channel"], "phone": order["customer_phone"],
+                                     "entries": miss, "label": None if order.get("_shared") else about})
                 notes_q = [] if check else await query_alerts(items or [order])
                 if box:  # each product by its name, with its own name and charm (per set when the label has 2+)
                     stamps.append(add_alerts(box, notes_q))

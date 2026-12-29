@@ -9,7 +9,7 @@ from core import PARTIAL_SOURCES, db, row_dict
 from order_ids import bad_od_id, detect_ids, ids_match, norm_id
 from ai import ai_ready
 from whatsapp import send_wa
-from pieces import capitalize_engraving_name, combo_names, keep_emojis, merge_extra_pens, name_parts, piece_charms
+from pieces import KEEP, capitalize_engraving_name, combo_names, keep_emojis, merge_extra_pens, name_parts, piece_charms, whole
 from bot.words import (
     CHANGE_RE, FEWER_FOLLOWUPS, SKIP_WORDS, STEP_KEYS, S_CODE_REPLY, WHICH_ORDER, fill_template,
 )
@@ -230,7 +230,7 @@ async def take_details(msg: Message) -> bool:
     elif len(said.split()) >= 6:
         _fill_in(msg, labelled)
         if not labelled and not ids and not msg.is_new and STEP_KEYS[step] == "notes":
-            fields["notes"] = said[:200]  # a long answer to "Any notes?" (never a whole sentence as an ID/name/charm)
+            fields["notes"] = whole(said, KEEP["notes"])  # a long answer to "Any notes?" (never a whole sentence as an ID/name/charm)
     elif any(not step_filled(fields, k) for k in labelled):
         _fill_in(msg, labelled)  # a short message with labelled details still missing, e.g. "name AARAV, heart charm"
     elif msg.is_new and not re.search(r"\d", msg.cleaned):
@@ -383,7 +383,7 @@ async def save_draft(label: str, customer: str, fields: Dict[str, str]) -> None:
     oid = fields.get("order_id") or ""
     if not oid or oid.startswith("wa-") or S_CODE_RE.fullmatch(oid) or bad_od_id(oid):
         return
-    got = {k: (fields.get(k) or "")[:2000] for k in ("product_name", "charm", "colour", "quantity") if fields.get(k)}
+    got = {k: whole(fields.get(k), KEEP[k]) for k in ("product_name", "charm", "colour", "quantity") if fields.get(k)}
     if fields.get("_charm_pick"):
         got.pop("charm", None)  # "crown" fits several numbers: not a charm yet
     row = await save_extracted_order(label, customer, {"order_id": oid, "source": "pending", **got})

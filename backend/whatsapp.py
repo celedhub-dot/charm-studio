@@ -5,7 +5,7 @@ import re
 import uuid
 from collections import OrderedDict
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import HTTPException, Request
@@ -152,9 +152,30 @@ async def graph_call(cfg: Dict[str, Any], method: str, path: str, **kw: Any) -> 
                                     headers={"Authorization": f"Bearer {cfg['token']}"}, **kw)
 
 
+WA_TEXT_LIMIT = 4000  # WhatsApp refuses a text over 4096 letters
+
+
+def text_parts(text: str, limit: int = WA_TEXT_LIMIT) -> List[str]:
+    """A long reply (a bulk order's 50 names) as several messages, cut after a line, else between two names or words."""
+    out = []
+    while len(text) > limit:
+        cut = next((at for at in (text.rfind(sep, limit // 2, limit) for sep in ("\n", " | ", " ")) if at > 0), limit)
+        out.append(text[:cut].rstrip())
+        text = text[cut:].lstrip(" |\n")
+    return out + [text]
+
+
 async def send_wa(cfg: Dict[str, Any], to: str, text: str, source: str = "bot") -> httpx.Response:
     if source == "bot":
-        text = one_platform(text)
+        *first, text = text_parts(one_platform(text))
+        for part in first:
+            resp = await _send_text(cfg, to, part, source)
+            if resp.status_code >= 300:
+                return resp
+    return await _send_text(cfg, to, text, source)
+
+
+async def _send_text(cfg: Dict[str, Any], to: str, text: str, source: str) -> httpx.Response:
     body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to, "type": "text", "text": {"body": text}}
     return await send_payload(cfg, to, body, kind="text", text=text, source=source)
 

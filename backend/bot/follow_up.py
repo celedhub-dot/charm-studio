@@ -13,8 +13,8 @@ from order_ids import detect_ids
 from ai import ai_ready
 from whatsapp import send_wa
 from pieces import (
-    NO_CHARM_REPLY, OFF_CHART_REPLY, capitalize_engraving_name, charms_by_name, clean_caption, item_label,
-    keep_emojis, name_parts, off_chart, piece_charms,
+    KEEP, KEEP_NOTES, NO_CHARM_REPLY, OFF_CHART_REPLY, capitalize_engraving_name, charms_by_name, clean_caption,
+    item_label, keep_emojis, name_parts, off_chart, piece_charms, whole,
 )
 from orders import insert_order
 from bot.words import BULK_REPLY, _follow_up_reply, fill_template
@@ -183,7 +183,7 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         elif k == "caption":
             v = clean_caption(v)
         if v and v != current[k]:
-            changes[k] = v[:2000]  # a bulk order can have many names
+            changes[k] = whole(v, KEEP[k])
     if another_piece(current, changes, said):
         # Rule: "Blue purse: 20, Ram" then "Lavender purse: 9, Aradhana" on a 2-piece order is the second piece's
         # details: they are added after the first, never written over them
@@ -221,7 +221,7 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
     if changes.get("quantity") and len(rows) > 1 and changes["quantity"].strip() == str(len(rows) + len(added)):
         changes.pop("quantity")  # "4 items" in a 4-in-1 combo counts its items, not how many of this one
     if note and note.lower() not in current["notes"].lower():
-        changes["notes"] = (f"{current['notes']}; {note}" if current["notes"] else note)[:300]
+        changes["notes"] = whole(f"{current['notes']}; {note}" if current["notes"] else note, KEEP_NOTES)
     if added and not changes:
         head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
         await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, head + "\n" + "\n".join(added), out_note))))
