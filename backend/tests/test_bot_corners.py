@@ -150,7 +150,7 @@ with shop as c:
         takes(41, A(41))
         takes(41, B(41), name="Zoya", charm="6")
         say(P(41), "restart")
-        out = say(P(41), form.format(A(41), 13), turn=gives(order_id=A(41), product_name="Asha", charm="12", extra_pens="Dev"))
+        out = say(P(41), form.format(A(41), 13) + "\n1 extra pen for Dev", turn=gives(order_id=A(41), product_name="Asha", charm="12", extra_pens="Dev"))
         o = order(P(41), A(41))
         check(o["quantity"] == "2" and o["extra_pens"] == "Dev" and draft(P(41)) is None and "Set 2" in out, "a form for an older order: both sets and the extra pen go there", (out, o))
         with shop.live_form():

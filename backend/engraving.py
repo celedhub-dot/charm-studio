@@ -776,10 +776,12 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
     # Rule: extra pens the customer asked for (Rs 40 each) are engraved as pens, "(extra)" until staff confirm payment
     for o in given:
         for name in [x.strip() for x in (o.get("extra_pens") or "").split("|") if x.strip()]:
+            paid = o.get("extra_paid") or name.endswith(" (paid for extra)")
+            name = name.removesuffix(" (paid for extra)")
             if name == "-":
                 out.append(("missing", [(o.get("order_id") or detected or "no order ID") + " (extra pen)"]))
             else:
-                out.append((txt_section("pen", "pen"), [name if o.get("extra_paid") else f"{name} (extra)"]))
+                out.append((txt_section("pen", "pen"), [name if paid else f"{name} (extra)"]))
     return out
 
 

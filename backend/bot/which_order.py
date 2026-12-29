@@ -38,23 +38,44 @@ OLDER_ORDER_RE = re.compile(r"\b(?:first|1st|old|older|earlier|previous|pehle|pe
 EDIT_WHAT_RE = re.compile(r"\b(?:names?|naam|nam|charms?|spelling|details?|colou?r|rang|letters?|logo|symbol|prefix)\b"
                           r"|नाम|चार्म|रंग", re.I)
 EDIT_VERB_RE = re.compile(r"\b(?:chng|chnge|replace|remove|hata\w*|nikal\w*)\b|बदल|गलत|हटा", re.I)
-EXTRA_ASK_RE = re.compile(r"\b(?:add\w*|extra|one\s+more|another|additional|ek\s+aur|aur\s+ek|bhi\s+(?:add|lag\w*|dal\w*)"
-                          r"|as\s+well)\b", re.I)
-NO_EXTRA_RE = re.compile(r"\b(?:no|not|don'?t|without)\s+(?:need\w*\s+)?(?:any\s+)?(?:extra|add\w*)\b"
+_CHARM = r"(?:charms?|logos?|symbols?|prefix)"
+_ITEMS = r"(?:key\s*chains?|wallets?|purse|diar(?:y|ies)|dairy|pens?|covers?|passport|orders?|sides?|m|me|mein|main|par|pe|pr|on|for|in)"
+# one more than the order has: "one more charm", "extra name", "31 bhi add karna hai"; not "additional details", "another
+# side", "another keychain name Ravi", "name bhi dalna hai"
+EXTRA_ASK_RE = re.compile(rf"\b(?:extra|one\s+more|\d\s+more|another|additional|ek\s+aur|aur\s+ek)\s+(?:(?!{_ITEMS}\b)\w+\s+)?(?:names?|naam|nam|{_CHARM})\b"
+                          rf"|\b(?:names?|naam|nam|{_CHARM})\s+extra\s+(?:add|lag|chah|dal)\w*|\b{_CHARM}\s+(?:\w+\s+){{0,2}}?as\s+well\b(?!\s+as\b)"
+                          r"|(?<!\bname )(?<!\bnaam )(?<!\bnam )\bbhi\s+(?:add|lag\w*|dal\w*)\b", re.I)
+# "add charm 5", "2 charm add ho sakte hai"; "Address", "additional" and "added" are not "add"
+_ADD_RE = re.compile(rf"\badd\b(?:[^\w\n]+\w+){{0,4}}?[^\w\n]+(?<!\bno ){_CHARM}\b|(?<!\bno )\b{_CHARM}\b(?:[^\w\n]+\w+){{0,3}}?[^\w\n]+add\b", re.I)
+# "add my name and charm" gives both details; "why extra charge", "what extra name" and "is there another charm" are questions
+_BOTH_RE = re.compile(rf"\bnames?\s+(?:and|&|aur|n)\s+(?:\w+\s+){{0,2}}{_CHARM}\b", re.I)
+_CHARGE_TALK_RE = re.compile(r"\bwhy\b|\bk[iy]u\w*\b|\bkyo\w*\b|\bshows?\b|\bsaid\b|\bcharg(?:e|ed|ing)\b|\bwhat\s+extra\b|\bis\s+there\s+another\b", re.I)
+_TO_ANOTHER_RE = re.compile(r"\bto\s+another\s+name\b", re.I)  # "change it to another name": a change
+_ONE_MORE = r"(?:extra|add|additional|another|more|bhi)"
+NO_EXTRA_RE = re.compile(rf"\b(?:no|not|don'?t|without|bina|bagair)\s+(?:(?:need|want|require)\w*\s+(?:of\s+|for\s+)?)?(?:any\s+|an\s+)?{_ONE_MORE}\b"
+                         r"|\b(?:remov\w*|cancel\w*|hata\w*)\b.{0,20}\bextra\b|\bextra\b.{0,20}\b(?:remov\w*|cancel\w*|hata\w*)\b"
                          r"|\b(?:extra|add\w*)\b.{0,25}\b(?:nahi|nahin|nhi|mat|mt|not\s+need\w*|no\s+need|not\s+required)\b", re.I)
 PER_ITEM_RE = re.compile(r"\b(?:different|alag|alg|separate\w*|dusr\w*|each|har\s+ek|dono\s+pe?r?)\b", re.I)
 
 
-def edit_asked(text: str) -> str:
+def edit_asked(text: str, charm: str = "?") -> str:
     """Owner (19 Dec 2026): the customer wants to change the order's details, read from the chat's keywords:
     "extra" (add a charm, name or logo: Rs 20 each), "names" (a different name on each item), "change" (name, charm,
     colour, spelling: "order me name change karwana hai", "Change 19 to 5 charm", "colour change ho skta hai"), or ""
-    ("any update on my name?" is a chase; "no extra charm needed" answers the Rs 20 question)."""
-    said = CHASE_RE.sub(" ", text or "")
+    ("any update on my name?" is a chase; "no extra charm needed" answers the Rs 20 question). "Add my name Asha" gives a
+    detail: it is read like any other, and so is "add charm 5" while the order has no charm, or has that one. charm: the
+    order's charm."""
+    said = CHASE_RE.sub(" ", (text or "").replace("’", "'"))
     if not EDIT_WHAT_RE.search(said):
         return ""
-    if EXTRA_ASK_RE.search(said):
-        return "" if NO_EXTRA_RE.search(said) else "extra"
+    numbers = {int(x) for x in re.findall(r"(?<!\d)\d{1,2}(?!\d)", said)}
+    first = not charm or bool(numbers) and numbers <= {int(x) for x in re.findall(r"(?<!\d)\d{1,2}(?!\d)", charm)}
+    if _TO_ANOTHER_RE.search(said):
+        return "change"
+    if EXTRA_ASK_RE.search(said) or _ADD_RE.search(said) and not first and not _BOTH_RE.search(said) and not CHANGE_RE.search(said):
+        if not NO_EXTRA_RE.search(said):
+            return "" if _CHARGE_TALK_RE.search(said) else "extra"
+        return "change" if EDIT_VERB_RE.search(said) else ""
     if PER_ITEM_RE.search(said) and re.search(r"\bnames?\b|\bnaam\b|\bnam\b|नाम", said, re.I):
         return "names"
     return "change" if CHANGE_RE.search(said) or EDIT_VERB_RE.search(said) else ""

@@ -1,16 +1,14 @@
-"""Charms in a chat: which one was meant, the chart picture, charms that are out of stock, and extra pens."""
+"""Charms in a chat: which one was meant, the chart picture, charms that are out of stock."""
 import re
 from typing import Any, Dict, List, Tuple
 
 import charms
-from core import DEFAULT_SETTINGS, EXTRA_PEN_PRICE, SETTINGS, db, log
+from core import DEFAULT_SETTINGS, SETTINGS, db, log
 from whatsapp import _cache_media, send_payload, wa_upload
 from pieces import (
-    CHARM_CHART, EXTRA_PEN_NAME_ASK, EXTRA_PEN_NOTE, merge_extra_pens, name_parts, off_chart, pen_names, piece_charms,
-    resolve_charm_text, split_charms,
+    CHARM_CHART, name_parts, off_chart, piece_charms, resolve_charm_text, split_charms,
 )
 from bot.words import CHARM_CHART_NOTE
-from bot.language import localize_reply
 
 
 CHARM_HELP_RE = re.compile(
@@ -184,31 +182,3 @@ async def send_charm_chart(cfg: Dict[str, Any], customer: str, caption: str) -> 
     except Exception as exc:  # noqa: BLE001  (never block the reply: fall back to text)
         log.warning("Could not send the charm chart: %s", type(exc).__name__)
     return False
-
-
-_NUM_WORDS = {"one": 1, "ek": 1, "a": 1, "an": 1, "two": 2, "do": 2, "three": 3, "teen": 3, "four": 4, "char": 4, "five": 5, "paanch": 5}
-EXTRA_PEN_RE = re.compile(r"\b(\d{1,2}|one|two|three|four|five|ek|do|teen|char|paanch|an?)?\s*(?:more|extra|additional|aur|another)\s+pens?\b"
-                          r"|\bpens?\s+(?:extra|aur)\b", re.I)
-
-
-def extra_pens_said(text: str) -> str:
-    """'add 2 more pens' -> '- | -' (one '-' per extra pen whose name isn't given yet); '' when no extra pen is asked."""
-    m = EXTRA_PEN_RE.search(text or "")
-    if not m:
-        return ""
-    word = (m.group(1) or "").lower() if m.lastindex else ""
-    n = int(word) if word.isdigit() else _NUM_WORDS.get(word, 1)
-    return " | ".join(["-"] * max(1, min(n, 20)))
-
-
-async def save_extra_pens(order: Dict[str, Any], new: str, language: str) -> str:
-    """Rule: extra pens are Rs 40 each, added after staff confirm the payment. Saves them on the order (waiting for
-    payment) and returns the message for the customer: the price, and a request for any name not given yet."""
-    pens = merge_extra_pens(order.get("extra_pens") or "", new)
-    await db().execute("UPDATE orders SET extra_pens=$2, extra_paid=false WHERE id=$1", order["id"], pens)
-    order["extra_pens"] = pens
-    n = len(pen_names(pens))
-    text = EXTRA_PEN_NOTE.format(price=EXTRA_PEN_PRICE, total=EXTRA_PEN_PRICE * n)
-    if "-" in pen_names(pens):
-        text += "\n" + EXTRA_PEN_NAME_ASK
-    return await localize_reply(text, language)

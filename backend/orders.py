@@ -16,7 +16,7 @@ from logins import api
 from order_ids import clean_order_id, norm_id, parse_order_date
 from whatsapp import is_bsuid
 from pieces import (
-    KEEP, _PAID, capitalize_engraving_name, charm_spot, clean_buyer_name, clean_caption, drop_names, piece_charms, whole,
+    KEEP, _PAID, capitalize_engraving_name, charm_spot, clean_buyer_name, clean_caption, drop_names, pen_names, piece_charms, whole,
 )
 
 
@@ -159,10 +159,12 @@ async def confirm_extra_charms(oid: str, payload: ExtraCharmsIn):
                 await db().execute("DELETE FROM orders WHERE id=$1", r["id"])
             elif left_name != r["product_name"]:
                 await db().execute("UPDATE orders SET product_name=$2, charm=$3 WHERE id=$1", r["id"], left_name, left_charm)
+    paid_pens = " | ".join(x.removesuffix(_PAID) for x in pen_names(row["extra_pens"]) if x.endswith(_PAID))
     updated = await db().fetchrow(
         f"UPDATE orders SET charm = $2, product_name = $3, extra_charms = '', extra_names = '', extra_paid = $4, "
-        f"extra_pens = CASE WHEN $4 THEN extra_pens ELSE '' END "  # paid pens stay on the label as "(paid for extra)"
-        f"WHERE id = $1 RETURNING {ORDER_SELECT}", oid, charm, name, payload.confirm)
+        f"extra_pens = $5 "  # paid pens stay on the label as "(paid for extra)", also when a later one is dropped
+        f"WHERE id = $1 RETURNING {ORDER_SELECT}", oid, charm, name, payload.confirm or bool(paid_pens),
+        " | ".join(x.removesuffix(_PAID) for x in pen_names(row["extra_pens"])) if payload.confirm else paid_pens)
     return row_dict(updated)
 
 

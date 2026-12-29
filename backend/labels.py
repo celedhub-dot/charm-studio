@@ -347,10 +347,11 @@ def extra_pen_lines(rows: List[Dict[str, Any]]) -> Tuple[List[str], bool]:
     then "(paid for extra)". (lines, payment still due)."""
     lines, due = [], False
     for o in rows:
-        mark = _PAID if o.get("extra_paid") else " (extra)"
         for name in pen_names(o.get("extra_pens") or ""):
-            lines.append(Big(f"Pen  Name - {one_line(name) if name != '-' else '? (ask the customer)'}{mark}"))
-            due = due or not o.get("extra_paid")
+            paid = o.get("extra_paid") or name.endswith(_PAID)
+            name = one_line(name.removesuffix(_PAID))
+            lines.append(Big(f"Pen  Name - {name if name != '-' else '? (ask the customer)'}{_PAID if paid else ' (extra)'}"))
+            due = due or not paid
     return lines, due
 
 
@@ -366,7 +367,7 @@ def piece_extras(item: str, o: Dict[str, Any], name: str, charm: str, n: int) ->
         return names, []
     each = [c for c in split_charms(charm) if c != "-"]
     allowed = free_charms(item, engraving.caption_cover(o)) * max(1, n)
-    return names, each[allowed:] if len(each) > allowed else []
+    return names, [c for c in dict.fromkeys(each[allowed:]) if c not in each[:allowed]]  # the same charm again is not one more charm
 
 
 def own_charms(o: Dict[str, Any]) -> bool:
