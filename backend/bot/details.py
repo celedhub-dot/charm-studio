@@ -347,7 +347,7 @@ DO UPDATE SET step = EXCLUDED.step, fields = EXCLUDED.fields, updated_at = now()
 """
 
 
-def _next_to_saved(order: Any, new: Dict[str, Any], corrections: Any) -> List[str]:
+def next_to_saved(order: Any, new: Dict[str, Any], corrections: Any) -> List[str]:
     """New names, charms and notes for an order that has some already. Changes `new` to what is saved: a correction of one
     name changes that one, a longer list takes the place of a shorter one, a note is added; what can't be placed goes in
     the notes for staff, never lost. Returns the details that may be written over the saved ones."""
@@ -401,7 +401,7 @@ async def fill_late_details(label, customer, fields, *, corrections=()):
         if len(rows) != 1:
             return None
         order = rows[0]
-        grown = _next_to_saved(order, supplied, corrections if oid else ())
+        grown = next_to_saved(order, supplied, corrections if oid else ())
         if not oid and any(k not in grown and order[k] and str(order[k]).strip().casefold() != str(v).strip().casefold()
                            for k,v in supplied.items()):
             return None

@@ -25,7 +25,7 @@ from bot.charm import (
     without_out,
 )
 from bot.product import chat_product, product_context, professional_keychain
-from bot.details import pattern_details, send_order_form
+from bot.details import gives_details, pattern_details, send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import save_form_sets, sets_text
 from bot.ask_ai import ai_bot_turn
@@ -93,6 +93,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
             await send_wa(cfg, customer, msg)
         if shown.get("extra"):
             await ask_extra_payment(cfg, customer, order["order_id"], language)
+        rest = said  # what they typed next to the form ("Gift message: Happy Birthday") is read like any other message
+        for body in [m["body"] or "" for m in history if m["direction"] == "in"]:
+            rest = rest.replace(body.strip(), "") if body.startswith("Order form") else rest
+        rest = rest.strip()
+        now = await db().fetchrow(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 "
+                                  "ORDER BY created_at, id LIMIT 1", order["channel"], customer, order["order_id"])
+        if now and "Order form" not in rest and (gives_details(rest) or len(rest.split()) > 2):
+            await follow_up(cfg, customer, now, rest, history, language)
         return
     if order_form.quantity(said) == 1 and current["quantity"].strip() not in ("", "0", "1", "01"):
         await db().execute("UPDATE orders SET quantity='' WHERE channel=$1 AND customer_phone=$2 AND order_id=$3",
@@ -271,7 +279,7 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
                 value = rows[k][col] or "" if out_in(value) else value
             if value and value != (rows[k][col] or ""):
                 on_rows_now.setdefault(rows[k]["id"], {})[col] = whole(value, KEEP[col])
-    if (changes or added or on_rows_now) and bulk_talk(said, history, order) and not SAVED_ORDER_RE.search(said):
+    if (changes or added or on_rows_now or unclear) and bulk_talk(said, history, order) and not SAVED_ORDER_RE.search(said):
         # Rule: talk about a NEW or bulk order ("27 piece hai", "mix colours kar dena") never changes the saved order;
         # the team answers it (price, names, colours of the new pieces).
         await flag_staff_inquiry(order["channel"], customer, "additional_quantity", said, order["order_id"])

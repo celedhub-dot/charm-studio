@@ -17,8 +17,10 @@ from whole_app import server  # noqa: E402,F401
 import asyncio  # noqa: E402
 import ai  # noqa: E402
 import order_form as F  # noqa: E402
+import pieces  # noqa: E402
 from bot import product  # noqa: E402
-from bot.details import _next_to_saved, gives_details  # noqa: E402
+from bot.save_order import with_saved  # noqa: E402
+from bot.details import next_to_saved, gives_details  # noqa: E402
 from bot.form import _with_other_side, form_set_rows  # noqa: E402
 from bot.keep_names import (  # noqa: E402
     WHICH_ONE, fill_charms, grown_list, join_charms, join_names, longer_list, moved_charms, named_charms, numbered, on_rows, pieces_of,
@@ -156,20 +158,20 @@ check(ask("Asha | Ravi"), "", "all clear: no question")
 
 print("Details for an order that is saved already")
 new = {"product_name": "Rohan", "notes": "gift wrap"}
-grown = _next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7", notes="red box"), new, ("product_name", "notes"))
+grown = next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7", notes="red box"), new, ("product_name", "notes"))
 check(new["notes"], "red box; gift wrap; Check name: Rohan", "a name that can't be placed goes in the notes, and the old note stays")
 check("product_name" in new, False, "and the saved names stay")
 new = {"product_name": "2: Rohan"}
-_next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7"), new, ("product_name",))
+next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7"), new, ("product_name",))
 check({k: bare(v) for k, v in new.items()}, {"product_name": "Asha | Rohan"}, "one name by its number")
 new = {"product_name": "Asha | Ravi | Meena", "charm": "5 | 7 | 9"}
-grown = _next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7"), new, ())
+grown = next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7"), new, ())
 check(({k: bare(v) for k, v in new.items()}, sorted(grown)), ({"product_name": "Asha | Ravi | Meena", "charm": "5 | 7 | 9"}, ["charm", "product_name"]), "a longer list with its charms")
 check(grown_list(order(product_name="Asha"), "Asha | Ravi"), "Asha", "one piece: a second name is an extra, not a piece")
 check(grown_list(order(product_name="Asha", quantity="2"), "Asha | Ravi"), "Asha | Ravi", "two pieces: the second name is saved")
 check(grown_list(order(product_name="Asha | Ravi", extra_names="Meena"), "Asha | Ravi | Meena"), "Asha | Ravi", "a paid extra name is never one more piece")
 new = {"product_name": "Rohan"}
-check((_next_to_saved(order(product_name="Asha | Ravi"), new, ()), new), ([], {"product_name": "Rohan"}), "another name without a correction: not written over")
+check((next_to_saved(order(product_name="Asha | Ravi"), new, ()), new), ([], {"product_name": "Rohan"}), "another name without a correction: not written over")
 
 print("The AI's answer about a chat")
 one = lambda oid, name, charm="": {"order_id": oid, "product_name": name, "charm": charm}  # noqa: E731
@@ -197,6 +199,21 @@ check([p["a_charm"], p["b_charm"]], ["5", "46"], "each charm in its own item's b
 p = F.prefill("1", "Asha | Ravi", "46 (Red heart), 52 (Om) | 5")
 check(p["a_charm"], "46, 52", "two charms of one name are never cut")
 check(F.prefill("1", "Asha | Ravi", "7")["a_charm"], "7", "one charm for all names is shown")
+
+print("A waiting order that holds something already")
+row = {"product_name": "Asha | Ravi", "charm": "5 | 9", "notes": "Item: Wallet; gift wrap; Check charm: 88", "colour": "Black", "caption": "", "quantity": "2"}
+done = with_saved(row, {"product_name": "Om", "charm": "7", "notes": "Item: Pen; pack nicely", "colour": "", "caption": ""}, True)
+check((done["product_name"], done["charm"], done["colour"]), ("Asha | Ravi", "5 | 9", "Black"), "one name for a row with two: neither is wiped")
+check(done["notes"], "gift wrap; Item: Pen; pack nicely; Check name: Om; Check charm: 7", "the old note stays, what is unclear is told to staff")
+done = with_saved({**row, "product_name": "", "charm": ""}, {"product_name": "Om", "charm": "7", "notes": "Gift wrap", "colour": "Tan", "caption": "Hi"}, True)
+check((done["product_name"], done["charm"], done["notes"], done["colour"]), ("Om", "7", "Item: Wallet; Gift wrap", "Tan"), "an empty row is filled in, a note isn't doubled")
+done = with_saved(row, {"product_name": "Om | Dev", "charm": "1 | 2", "notes": "", "colour": ""}, False)
+check((done["product_name"], done["charm"]), ("Om | Dev", "1 | 2"), "the form gives every name")
+
+print("Names that look alike")
+check(pieces.piece_charms("Ankit | Ankita", "Ankita: 11 | Ankit: 44"), "44 (Bow) | 11 (Small camera)", "Ankit and Ankita keep their own charm")
+check(pieces.piece_charms("राम | रमा", "रमा: 11 | राम: 44"), "44 (Bow) | 11 (Small camera)", "also in Hindi")
+check(pieces.keep_emojis("Asha | Ravi | Meena", "Asha ❤️\nRavi\nMeena"), "Asha ❤️ | Ravi | Meena", "an emoji stays with its own name")
 
 print("The box for more than 10 sets")
 more = lambda raw, sets=12, sig=(1, 1, ""): F._more_lines(raw, sets, sig)  # noqa: E731

@@ -1,5 +1,6 @@
 """What is on one order: its items, and the name, charm and extras of each."""
 import re
+import unicodedata
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
@@ -99,7 +100,7 @@ def piece_charms(names_value: str, charm: str, before: str = "") -> str:
         parts = split_charms(charm)  # "11, 44, 3" for three names
 
     def plain(text: str) -> str:
-        return "".join(ch for ch in text.casefold() if ch.isalnum())
+        return "".join(ch for ch in text.casefold() if ch.isalnum() or unicodedata.category(ch).startswith("M"))  # Hindi vowels too
 
     def whose(label: str) -> int:
         """Which name a label means ("Vrushalo" -> Vrushali); -1 when it's none of them or unclear."""
@@ -108,6 +109,8 @@ def piece_charms(names_value: str, charm: str, before: str = "") -> str:
             forms = [plain(name)] + [plain(x) for x in re.split(r"\s*[:=]\s*", name) if x.strip()]
             scores.append((max(1.0 if f == want else SequenceMatcher(None, f, want).ratio() for f in forms), i))
         scores.sort(reverse=True)
+        if want and [s for s, _ in scores].count(1.0) == 1:
+            return scores[0][1]  # exactly this name, however much another looks like it (Ankit, Ankita)
         return scores[0][1] if want and scores[0][0] >= 0.75 and scores[0][0] - scores[1][0] >= 0.1 else -1
 
     labelled = [re.match(r"([^:=|]{1,60}?)\s*[:=]\s*(.+)$", p) for p in parts]
@@ -203,7 +206,7 @@ def keep_emojis(name: str, said: str) -> str:
         if re.search(_EMOJI_RUN, value):
             out.append(part)  # already has its emojis
             continue
-        hit = re.search(rf"({_EMOJI_RUN}\s?)?{re.escape(value)}(\s?{_EMOJI_RUN})?", said, re.I)
+        hit = re.search(rf"({_EMOJI_RUN}[^\S\r\n]?)?{re.escape(value)}([^\S\r\n]?{_EMOJI_RUN})?", said, re.I)
         if hit and (hit.group(1) or hit.group(2)):
             out.append(label + (hit.group(1) or "") + said[hit.start() + len(hit.group(1) or ""):hit.start() + len(hit.group(1) or "") + len(value)]
                        + (hit.group(2) or ""))

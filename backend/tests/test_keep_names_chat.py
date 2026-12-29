@@ -99,6 +99,19 @@ with shop as c:
         shop.run(s.read_order_details, LABEL, P(6))
         check(order(P(6), A(6))["product_name"] == "Asha | Ravi", "details without an Order ID and the one ID without details belong together", order(P(6), A(6)))
 
+    with shop.part("A form with typed words, a waiting order, a bulk talk"):
+        both = "Order form\nQuantity: 2\nOrder ID: {}\nWallet - Name: Asha, Charm: 12\nSet 2: Wallet - Name: Ravi, Charm: 13"
+        shop.save(P(10), A(10), product_name="Asha", charm="5 (Infinite love)")
+        shop.run(s.record_message, LABEL, P(10), "in", "text", both.format(A(10)))
+        shop.run(s.record_message, LABEL, P(10), "in", "text", "Gift message: Happy Birthday from Meena")
+        out = say(P(10), both.format(A(10)) + "\nGift message: Happy Birthday from Meena", gives(notes="Gift message: Happy Birthday from Meena"))
+        o = order(P(10), A(10))
+        check(o["product_name"] == "Asha | Ravi" and "Happy Birthday from Meena" in o["notes"], "what is typed next to the form is kept too", (out, o))
+        shop.save(P(11), A(11), product_name="Asha | Ravi", charm="", notes="gift wrap", source="pending")
+        out = say(P(11), f"Order ID {A(11)} Name Asha, Ravi charm 5", gives(order_id=A(11), product_name="Asha | Ravi", charm="5"))
+        o = order(P(11), A(11))
+        check("gift wrap" in o["notes"] and o["product_name"] == "Asha | Ravi", "completing a waiting order keeps the note on it", (out, o))
+
     with shop.part("While staff are in the chat"):
         form = "Order form\nQuantity: 2\nOrder ID: {}\nWallet - Name: Asha, Charm: 12\nSet 2: Wallet - Name: Ravi, Charm: 13"
         shop.save(P(7), A(7), product_name="Asha", charm="5 (Infinite love)")

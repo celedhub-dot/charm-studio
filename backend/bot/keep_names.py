@@ -370,7 +370,7 @@ async def which_one(names_value: str, unclear: Dict[str, str], language: str) ->
         return ""
     names = _parts(names_value)
     plain = {k: ", ".join(_NUMBER_RE.sub(r"\2", x) for x in _parts(v)) for k, v in unclear.items()}
-    new = ", ".join(f"charm {v}" if k == "charm" else v for k, v in plain.items())
+    new = ", ".join(f"charm {v}" if k == "charm" and "charm" not in v.lower() else v for k, v in plain.items())
     told = f"{names[-1].split(':', 1)[0]}: {new}" if _labelled(names) else f"{len(names)} - {new}"
     return "\n".join([await localize_reply(WHICH_ONE, language), told, "",
                       *(names if _labelled(names) else [f"{k}. {'?' if n == '-' else n}" for k, n in enumerate(names, 1)])])
