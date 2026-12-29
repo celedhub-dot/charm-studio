@@ -121,6 +121,12 @@ def set_charm(value: str) -> Tuple[str, str]:
     return ", ".join(out) or "-", ""
 
 
+def _notes_kept(saved: Any, names: Any) -> List[str]:
+    """A row's notes without the checks that the form answers: its charms, and its names when it gives them."""
+    answered = ("Check charm:", "Check name:") if names else ("Check charm:",)
+    return [x for x in (p.strip() for p in (saved or "").split(";")) if x and not x.startswith(answered)]
+
+
 def form_set_rows(text: str, saved: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Owner (20 Dec 2026): a form filled for 2 or more sets, as order rows: one per item, its names and charms "Set 1 |
     Set 2 | ..." in order (a blank box is Set 1's; a longer name saved before is kept). The label still takes only what
@@ -245,7 +251,7 @@ async def save_twins(channel: str, customer: str, order_id: str, kind: str, item
     if not done:
         return {"done": [], "extra": False}
     base = target or first
-    notes = [x for x in (p.strip() for p in (base["notes"] or "").split(";")) if x and not x.startswith(("Check charm:", "Item:"))]
+    notes = [x for x in _notes_kept(base["notes"], any(d[1] for d in done)) if not x.startswith("Item:")]
     notes = ([f"Item: {item_label(kind)}"] if tagged else []) + notes + ([f"Check charm: {', '.join(checks)}"] if checks else [])
     joined = lambda k: " | ".join(d[k] or "-" for d in done) if any(d[k] for d in done) else ""  # noqa: E731
     names, colour = " | ".join([d[1] for d in done] + x_names), joined(3)
@@ -316,7 +322,7 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
         x_names, x_charms = x_names or kept_names, x_charms or kept_charms
         extra = extra or bool(x_names or x_charms)
         problems = [f"{label} {v}" for label, v in (("charm", "" if old.get("charm") else bad), ("extra charm", x_bad)) if v]
-        notes = [x for x in (p.strip() for p in (old.get("notes") or "").split(";")) if x and not x.startswith("Check charm:")]
+        notes = _notes_kept(old.get("notes"), it["name"])
         if combo and kind:
             notes = [f"Item: {item_label(kind)}"] + [x for x in notes if not x.startswith("Item:")]
         if problems:
@@ -392,7 +398,7 @@ async def save_form_sets(channel: str, customer: str, order_id: str, text: str) 
         target = (same or [r for r in left if not engraving.items_of(r)] or (left if len(merged) == 1 else []) or [None])[0]
         base = target or first
         # a check from an earlier form is replaced; a combo's rows say which item they are
-        notes = [x for x in (p.strip() for p in (base["notes"] or "").split(";")) if x and not x.startswith("Check charm:")]
+        notes = _notes_kept(base["notes"], row["product_name"])
         if len(rows) > 1 and row["item"]:
             notes = [f"Item: {item_label(row['item'])}"] * (len(merged) > 1) + [x for x in notes if not x.startswith("Item:")]
         notes_text = "; ".join(notes + ([row["check"]] if row["check"] else []))
