@@ -172,7 +172,7 @@ with shop as c:
         check(says(go("PUT", "/settings/ai", json={"extract_effort": "huge"}), 400, "effort"), "an unknown AI effort")
         check(says(go("POST", "/catalogue/product-names", json={"name": "Royal Wallet", "item": "odd"}), 400) and go("POST", "/catalogue/product-names", json={"name": " Royal  Wallet 9 ", "item": "wallet"}).json() == {"name": "Royal Wallet 9", "item": "wallet"}
               and says(go("POST", "/catalogue/product-names", json={"name": "royal wallet 9", "item": "wallet"}), 409), "a product name is added once")
-        check(says(go("PUT", "/catalogue/listing", json={"shop": "S", "marketplace": "amazon", "sku": "X", "products": [{"name": "Royal Wallet 9"}]}), 400), "a listing of an unknown marketplace")
+        check(says(go("PUT", "/catalogue/listing", json={"shop": "S", "marketplace": "etsy", "sku": "X", "products": [{"name": "Royal Wallet 9"}]}), 400), "a listing of an unknown marketplace")
         check(says(go("POST", "/catalogue/import", data={"shop": " "}, files={"file": ("a.xlsx", b"x")}), 400, "shop") and says(go("POST", "/catalogue/import", data={"shop": "S"}, files={"file": ("a.xlsx", b"x")}), 400), "a listings file without a shop, or one that can't be read")
         check(go("GET", "/direct-price/skus", params={"q": "a"}).json() == {"skus": []}, "one letter finds no SKU")
 

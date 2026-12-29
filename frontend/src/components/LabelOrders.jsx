@@ -221,9 +221,9 @@ function Legend({ parts }) {
 }
 
 // The same numbers as a table. columns: [{ name, of }]
-function DayTable({ days, columns, parts }) {
+function DayTable({ days, columns, parts, wide }) {
   return (
-    <details className="min-w-0 text-sm lg:col-span-2">
+    <details className={wide ? "min-w-0 text-sm lg:col-span-2" : "min-w-0 text-sm"}>
       <summary className="cursor-pointer text-forest">Show as a table</summary>
       <div className="overflow-x-auto">
         <table className="mt-2 w-full text-right tabular-nums">
@@ -304,7 +304,7 @@ function Trend({ days, shops, onOpen }) {
               testId={`trend-${m}`} parts={parts} note={note(market[m])} />
           ))}
           {amazon > 0 && <p className="text-xs text-muted lg:col-span-2">Amazon had {num(amazon)} {amazon === 1 ? "order" : "orders"} in these 7 days, counted in the numbers and shop graphs above.</p>}
-          <DayTable days={days} columns={TREND_MARKETS.map((m) => ({ name: MARKET[m], of: market[m] }))} parts={parts} />
+          <DayTable wide days={days} columns={TREND_MARKETS.map((m) => ({ name: MARKET[m], of: market[m] }))} parts={parts} />
         </CardContent>
       </Card>
     </>
@@ -329,7 +329,7 @@ function OrderRow({ o }) {
           <Badge variant={o.real ? "default" : "accent"}>{o.real ? "Real" : "Fake"}</Badge>
           <Badge variant={o.payment === "cod" ? "danger" : "neutral"} className={!o.real && o.payment === "cod" ? "bg-red-600 text-white" : ""}>{o.payment ? PAY[o.payment] : "Payment not known"}</Badge>
         </div>
-        <div className="mt-1 text-xs text-muted">{SHOP[o.shop]} · {MARKET[o.market]} · Label {o.day && dayName(o.day, { day: "numeric", month: "short" })}</div>
+        <div className="mt-1 text-xs text-muted">{SHOP[o.shop]} · {MARKET[o.market] || "Marketplace not known"} · Label {o.day && dayName(o.day, { day: "numeric", month: "short" })}</div>
         <div className="mt-1 text-ink">{o.product || o.sku || "Product not read from the label"} <span className="text-muted">× {o.qty}</span></div>
         {(o.name || o.charm) && <div className="mt-0.5 text-xs text-muted">{[o.name && `Name: ${o.name}`, o.charm && `Charm: ${o.charm}`].filter(Boolean).join(" · ")}</div>}
       </div>

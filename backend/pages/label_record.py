@@ -101,8 +101,7 @@ async def sync_business_os_now():
     await db().execute("UPDATE label_outbox SET next_at = now() WHERE done_at IS NULL AND next_at > now() AND error <> ''")
     _label_sync_wake.set()
     await load_photos()
-    if time.time() - _photos["asked"] > 60:
-        await fresh_photos(now=True)
+    await fresh_photos(now=True, gap=60)
     return await business_os_sync()
 
 
@@ -201,7 +200,7 @@ async def connect_business_os(body: BusinessOsIn):
     _photos.update(start)
     await save_setting("business_os", {"url": url, "key_enc": secret_box.encrypt(body.key), "at": now_utc().isoformat()})
     if body.history:  # labels made before: their details only, because the PDFs weren't kept
-        old = [{"page": 0, "order_id": r["order_id"], "code": "", "channel": label_sync.market_of(r["market"], r["order_id"]), "sku": r["sku"],
+        old = [{"page": 0, "order_id": "" if r["code"] else r["order_id"], "code": r["code"], "channel": label_sync.market_of(r["market"], r["order_id"]), "sku": r["sku"],
                 "title": r["product"], "qty": r["qty"], "shop": r["shop"], "pay": r["payment"], "buyer": r["buyer"], "address": r["address"],
                 "city": r["city"], "state": r["state"], "pincode": r["pincode"], "custom": label_sync.custom_text([r["order"]] if r["order"] else []),
                 "at": r["at"].isoformat() if r["at"] else None} for r in await label_order_rows()]

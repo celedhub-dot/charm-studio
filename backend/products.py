@@ -69,12 +69,13 @@ NEW_SKUS = ("FROM label_new_skus n WHERE NOT n.dismissed AND NOT EXISTS (SELECT 
 
 async def note_new_skus(found: Dict[Tuple[str, str], str]) -> None:
     """Rule: an SKU printed on a label that the product list doesn't have (or whose products can't be read) is listed
-    under Products > New from labels for staff to fill in."""
+    under Products > New from labels for staff to fill in. One that staff removed stays removed."""
     try:
         for (market, sku), desc in found.items():
             await db().execute(
-                "INSERT INTO label_new_skus (marketplace, sku, title) VALUES ($1, $2, $3) ON CONFLICT (marketplace, sku) "
-                "DO UPDATE SET seen = label_new_skus.seen + 1, last_seen = now(), source = 'label', dismissed = false, "
+                "INSERT INTO label_new_skus (marketplace, sku, title) SELECT $1::text, $2::text, $3::text WHERE NOT EXISTS (SELECT 1 FROM label_new_skus n "
+                f"WHERE n.dismissed AND n.marketplace IN ('', $1::text) AND {SKU_KEY.format('n.sku')} = {SKU_KEY.format('$2::text')}) ON CONFLICT (marketplace, sku) "
+                "DO UPDATE SET seen = label_new_skus.seen + 1, last_seen = now(), source = 'label', "
                 "title = CASE WHEN EXCLUDED.title <> '' THEN EXCLUDED.title ELSE label_new_skus.title END",
                 market, sku, desc[:300])
     except Exception:  # noqa: BLE001
@@ -85,6 +86,11 @@ async def list_label_skus() -> None:
     """Owner (29 Dec 2026): every SKU on an uploaded label that isn't filled in Products waits there for its details, also one
     that needs no name or charm, one whose finished PDF is never downloaded, and Amazon's. What staff removed stays removed."""
     try:
+        # one that CELED OS told first waits like the others from its first label on; without a marketplace there, the label's row takes its place
+        seen = f"(SELECT channel, {SKU_KEY.format('sku')} AS k, max(last_seen) AS last FROM label_record WHERE sku <> '' AND channel <> '' GROUP BY 1, 2) l "
+        told = f"n.source = 'bos' AND NOT n.dismissed AND {SKU_KEY.format('n.sku')} = l.k"
+        await db().execute(f"UPDATE label_new_skus n SET source = 'label', last_seen = l.last FROM {seen} WHERE n.marketplace = l.channel AND {told}")
+        await db().execute(f"DELETE FROM label_new_skus n USING {seen} WHERE n.marketplace = '' AND {told}")
         await db().execute(
             "INSERT INTO label_new_skus (marketplace, sku, title, seen, source, first_seen, last_seen) "
             "SELECT l.channel, l.sku, left(regexp_replace(l.title, '\\s*\\[set:[^\\]]*\\]\\s*', ' ', 'gi'), 300), l.n, 'label', l.first, l.last FROM ("
@@ -93,7 +99,8 @@ async def list_label_skus() -> None:
             "FROM label_record WHERE sku <> '' AND channel <> '' GROUP BY 1, 2) l "
             f"WHERE NOT EXISTS (SELECT 1 FROM catalogue_products c WHERE {SKU_KEY.format('c.sku')} = l.k AND c.marketplace = l.channel AND c.products_fixed <> '') "
             f"AND NOT EXISTS (SELECT 1 FROM label_new_skus n WHERE {SKU_KEY.format('n.sku')} = l.k "
-            "AND (n.marketplace = l.channel OR (n.marketplace = '' AND NOT n.dismissed))) ON CONFLICT DO NOTHING")
+            "AND (n.marketplace = l.channel OR (n.marketplace = '' AND (n.dismissed OR NOT EXISTS (SELECT 1 FROM catalogue_products c "
+            f"WHERE {SKU_KEY.format('c.sku')} = l.k AND c.products_fixed <> ''))))) ON CONFLICT DO NOTHING")
     except Exception:  # noqa: BLE001
         log.exception("Listing the new SKUs of the labels failed")
 

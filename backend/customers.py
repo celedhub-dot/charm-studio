@@ -188,7 +188,8 @@ def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], re
         o["needs"] = o["needs"] or bool(lab.get("needs_custom") and lab.get("made", True))
         if lab.get("product"):
             o["products"].add(lab["product"])
-        o.setdefault("uploads", set()).add(lab.get("batch") or b)
+        if lab.get("made", True):
+            o.setdefault("uploads", set()).add(lab.get("batch") or b)
         p["marketplaces"].add(lab.get("marketplace") or "")
         seen = lab.get("last_seen")
         p["last"] = seen if p["last"] is None or (seen and seen > p["last"]) else p["last"]

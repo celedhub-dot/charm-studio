@@ -49,6 +49,11 @@ people = c.build([lab("OD1001", qty=3, batch="x"), lab("OD1002", qty=3, batch="x
 check(people[0]["category"] == "bulk", "two order IDs of 3 in the same label upload are Bulk")
 people = c.build([lab("OD1001", qty=3, batch="x"), lab("OD1002", qty=3, batch="y")], [], [])
 check(people[0]["category"] == "bulk", "3 + 3 on different days are Bulk too (owner, 25 Dec 2026)")
+blank = lambda oid, batch, **k: {"order_id": oid, "buyer_name": "Test Buyer", "address": "9 Test Road", "batch": batch, "needs_custom": True, **k}  # noqa: E731
+two = [blank("100000000000000001_1", "a"), blank("100000000000000002_1", "b")]
+check(not c.build([*two, blank("100000000000000001_2", "c", needs_custom=False, made=False), blank("100000000000000003_1", "d", made=False)], [], [])[0]["suspicious"],
+      "labels that were only uploaded are no proof")
+check(c.build([*two, blank("100000000000000003_1", "d")], [], [])[0]["suspicious"], "three that were made are")
 asked = [{"order_id": "1009", "product_name": "Asha", "charm": "", "customer_phone": "910000000009"}]
 check(c.build([], asked, [])[0]["category"] == "normal" and c.build([], asked, [], ["910000000009"])[0]["category"] == "bulk",
       "one piece, but the chat is bulk: Bulk")

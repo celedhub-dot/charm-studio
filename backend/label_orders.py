@@ -86,7 +86,9 @@ def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]]) ->
     saved, rows = Saved(orders), []
     chats: Dict[str, Counter] = defaultdict(Counter)
     for lab in labels:
-        market = market_of(lab.get("marketplace") or "", lab.get("order_id") or "")
+        code = lab.get("code") or ""  # no order ID could be read: its barcode number tells the marketplace, or nothing does
+        market = lab.get("marketplace") or ("flipkart" if code.startswith("FM") else "") if code else market_of(
+            lab.get("marketplace") or "", lab.get("order_id") or "")
         order = saved.find(lab.get("order_id") or "", market)
         given = customers.has_details(order)
         shop = _shop_of_channel((order or {}).get("channel") or "")
@@ -94,7 +96,7 @@ def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]]) ->
             chats[lab.get("batch") or ""][shop] += 1
         made = lab.get("first_seen")
         rows.append({
-            "order_id": lab.get("order_id") or "", "market": market, "shop": lab.get("shop") or "", "batch": lab.get("batch") or "",
+            "order_id": lab.get("order_id") or "", "code": code, "market": market, "shop": lab.get("shop") or "", "batch": lab.get("batch") or "",
             "payment": lab.get("payment") or "", "real": lab.get("needs_custom") is False or given or bool(lab.get("has_details")),
             "given": given or bool(lab.get("has_details")), "at": made, "day": made.astimezone(IST).date() if made else None,
             "buyer": lab.get("buyer_name") or "", "address": lab.get("address") or "", "city": lab.get("city") or "",
@@ -155,7 +157,7 @@ def advice(row: Dict[str, Any], today: date, needs: Dict[str, Any], person: Opti
     if row["real"]:
         return ("ok", "Details are given. Pack as the label says.") if row["given"] else ("ok", "This product needs no name or charm. Pack it.")
     want = " and ".join(x for x in ("name" if needs.get("name") else "", "charm" if needs.get("charm") else "") if x) or "name"
-    site = {"flipkart": "Flipkart", "meesho": "Meesho", "amazon": "Amazon"}[row["market"]]
+    site = {"flipkart": "Flipkart", "meesho": "Meesho", "amazon": "Amazon"}.get(row["market"], "marketplace's")
     cod = row["payment"] != "prepaid"
     if back:
         return "watch", f"This order already came back ({'RTO' if back == 'rto' else 'return'}). Check the parcel is received."

@@ -34,6 +34,7 @@ async def drop():
 
 asyncio.run(drop())
 
+import customer_list  # noqa: E402
 import label_orders as L  # noqa: E402
 import pymupdf  # noqa: E402
 from whole_app import server  # noqa: E402
@@ -223,6 +224,44 @@ with TestClient(server.app) as client:
     check(get("/label-orders", market="amazon").json()["orders"][0]["order_id"] == E, "and is in the list")
     check(put("MK Wallet", "AZ-Test-1", "amazon").status_code == 200 and get("/catalogue/new-skus/count").json()["count"] == 0, "it can be filled in")
     check(put("MK Wallet", "AZ-Test-1", "etsy").status_code == 400, "another marketplace can't")
+
+    print("Labels that are hard to read")
+    total = lambda: get("/label-orders/counts").json()["total"]["total"]  # noqa: E731
+
+    def again():  # read from the database again
+        server.labels_changed()
+        customer_list._customers["people"] = None
+
+    rec = "INSERT INTO label_record (order_key, code, order_id, channel, sku, title, buyer, shop, file) VALUES ($1, $2, $3, $4, $5, $6, $7, 'celed', 'labels.pdf')"
+    n, people = total(), get("/customers").json()["counts"]
+    asyncio.run(sql(rec, "code:FMPC0000000077", "FMPC0000000077", "", "", "", "", ""))
+    again()
+    check(total() == n + 1, "only the barcode could be read: an order all the same")
+    check(get("/label-orders", market="flipkart").json()["orders"][0]["order_id"] == "FMPC0000000077" and get("/customers").json()["counts"] == people,
+          "Flipkart by its barcode, and no nameless customer")
+    asyncio.run(sql(rec, "OD100000000000000077", "FMPC0000000077", "OD100000000000000077", "flipkart", "Wrapped-Key chain", "Custom Name Wallet", "Test Six"))
+    asyncio.run(sql(rec, "code:370000000078", "370000000078", "", "", "", "", ""))
+    again()
+    check(total() == n + 2, "read again with its order ID: the same parcel is counted once")
+    odd = next(o for o in get("/label-orders").json()["orders"] if o["order_id"] == "370000000078")
+    check(odd["market"] == "" and "marketplace" in odd["action"], "a barcode that tells no marketplace isn't called Meesho", odd)
+    kind = lambda oid: next(o["real"] for o in get("/label-orders").json()["orders"] if o["order_id"] == oid)  # noqa: E731
+    check(not kind("OD100000000000000077") and put("Test Plain Wallet", "Wrapped-Keychain", "flipkart").status_code == 200 and kind("OD100000000000000077"),
+          "an SKU that a label breaks over two lines is found in Products")
+    asyncio.run(sql("UPDATE catalogue_products SET active = false WHERE sku = 'Wrapped-Keychain'"))
+    client.portal.call(server.load_catalogue)
+    again()
+    check(kind("OD100000000000000077"), "taken off sale: its labels stay as they are")
+
+    print("An SKU that CELED OS told first")
+    asyncio.run(sql("INSERT INTO label_new_skus (marketplace, sku, title, seen, source) VALUES ('flipkart', 'Told-1', '', 0, 'bos'), ('', 'Told-2', '', 0, 'bos')"))
+    asyncio.run(sql("INSERT INTO catalogue_products (shop, marketplace, product_id, sku, title) VALUES ('S', 'flipkart', 'p1', 'Told-1', 'Custom Name Wallet'), "
+                    "('S', 'flipkart', 'p2', 'Told-2', 'Custom Name Wallet')"))
+    check(not {("flipkart", "Told-1"), ("", "Told-2")} & set(fresh()), "in Products, without its contents")
+    for i in (1, 2):
+        asyncio.run(sql(rec, f"OD10000000000000008{i}", f"FMPC000000008{i}", f"OD10000000000000008{i}", "flipkart", f"Told-{i}", "Custom Name Wallet", "Test Seven"))
+    client.portal.call(server.list_label_skus)
+    check({("flipkart", "Told-1"), ("flipkart", "Told-2")} <= set(fresh()) and ("", "Told-2") not in fresh(), "its first label puts it on the list", list(fresh()))
     st = get("/stats").json()
     check(st["total_orders"] == 0 and sum(st["today_by_source"].values()) == 0, "orders by chat")
     check(client.get("/api/label-orders/counts").status_code == 401, "only after login")

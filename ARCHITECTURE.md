@@ -48,13 +48,13 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `whatsapp.py` | Calls to Meta and 360dialog, sending messages and files, `record_message()` |
 | `products.py` | The product list held in memory (`CATALOGUE`), and which product an SKU is |
 | `pieces.py` | What is on one order: its items, and the name, charm and extras of each |
+| `all_labels.py` | Every uploaded label as one order, with what its product needs: for the Dashboard, the customer database and the returns check |
 | `orders.py` | Saving, changing and reading orders in the database |
 | `form_sync.py` | Keeps the order and query forms at Meta up to date (what stands on them: `order_form.py`, `query_form.py`) |
 | `customer_list.py` | The customer database (its rules: `customers.py`) |
 | `labels.py` | Reading a label PDF, matching each label to its order, and what is printed on it (the drawing: `label_pdf.py`) |
 | `business_os.py` | Sends the uploaded labels to the CELED Business OS, through the table `label_outbox` |
 | `label_record.py` | Every uploaded label with its barcode number, and what the Business OS sends: product photos, new SKUs, barcode numbers |
-| `all_labels.py` | Every uploaded label as one order, with what its product needs: for the Dashboard, the customer database and the returns check |
 | `chat_store.py` | One chat with its messages, the 24-hour window, which number a message goes out from |
 | `templates.py` | Message templates of Meta: reading, filling and sending them |
 | `bot/words.py` | The bot's fixed questions and answers |

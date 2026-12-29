@@ -179,6 +179,7 @@ async def customer_list() -> List[Dict[str, Any]]:
         uploaded_labels(), db().fetch("SELECT order_id, kind FROM customer_returns"), load_all_orders(),
         db().fetch("SELECT DISTINCT ON (customer_phone) customer_phone, name FROM wa_contacts WHERE name <> '' "
                    "ORDER BY customer_phone, last_message_at DESC"))
+    labels = [r for r in labels if r["buyer_name"]]  # a label nobody could read is an order on the Dashboard, not a customer
     returns = [{"order_id": r["order_id"], "kind": r["kind"]} for r in returns]
     names = {r["customer_phone"]: r["name"] for r in contacts}
     for o in orders:  # a WhatsApp-only customer's name: the label name they gave, else their WhatsApp name

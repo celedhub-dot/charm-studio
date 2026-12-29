@@ -146,6 +146,7 @@ function ColoursOut() {
   const [category, setCategory] = useState("");
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(false);
   const load = () => {
     setFailed("");
     return getItemColours().then((d) => {
@@ -189,13 +190,16 @@ function ColoursOut() {
       <button
         type="button"
         onClick={async () => {
+          setLoading(true);
           const now = await load(); // as it is saved now
+          setLoading(false);
           if (!now) return;
           setOut(outOf(now));
           setCategory("");
           setName("");
           setOpen(true);
         }}
+        disabled={loading}
         className="flex w-full items-center gap-4 rounded-2xl bg-forest px-5 py-4 text-left text-white shadow-card transition hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest"
         data-testid="colours-out-open"
       >
@@ -206,7 +210,7 @@ function ColoursOut() {
             {failed ? `${failed} Tap to try again.` : !data ? "Loading..." : saved.length ? `Now: ${saved.map(([n, c]) => `${n} (${c.join(", ")})`).join(", ")}` : "Every colour is in stock"}
           </span>
         </span>
-        <CaretRight size={22} weight="bold" className="shrink-0" />
+        {loading ? <Spinner /> : <CaretRight size={22} weight="bold" className="shrink-0" />}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-2xl">

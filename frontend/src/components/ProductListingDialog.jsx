@@ -76,15 +76,18 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
   // an SKU that is already saved: show what it holds now and fill the form
   const lookUp = async (skuArg, marketArg, titleArg = "") => {
     const sku = (typeof skuArg === "string" ? skuArg : form.sku).trim();
-    const market = typeof skuArg === "string" ? marketArg || "meesho" : form.marketplace;
+    const asked = typeof skuArg === "string" ? marketArg : ""; // opened for this marketplace's SKU, such as one of a label
+    const market = asked || form.marketplace;
     if (!sku) return;
     try {
       const d = await getListings(sku);
-      const hit = d.listings.find((l) => l.sku.toLowerCase() === sku.toLowerCase() && l.marketplace === market) ||
-        d.listings.find((l) => l.sku.toLowerCase() === sku.toLowerCase());
-      setFound(hit || null);
+      const own = d.listings.filter((l) => l.sku.toLowerCase() === sku.toLowerCase());
+      const hit = own.find((l) => l.marketplace === market) || own[0];
+      const elsewhere = Boolean(hit && asked && hit.marketplace !== asked); // only its products are taken over: this one is saved on its own
+      setFound(hit && !elsewhere ? hit : null);
+      if (elsewhere) setForm((f) => ({ ...f, shop: f.shop || hit.shop }));
+      else if (hit) setForm({ sku: hit.sku, marketplace: hit.marketplace, shop: hit.shop, title: titleArg && !hit.title ? titleArg : "", product_id: hit.product_id });
       if (hit) {
-        setForm({ sku: hit.sku, marketplace: hit.marketplace, shop: hit.shop, title: titleArg && !hit.title ? titleArg : "", product_id: hit.product_id });
         const list = [];
         (hit.products_fixed || "").split(",").map((s) => s.trim()).filter(Boolean).forEach((p) => {
           const m = p.match(/^(\d{1,2})\s+(.+)$/);
@@ -145,7 +148,7 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
             </div>
             <div className="space-y-1.5">
               <Label>Marketplace</Label>
-              <SimpleSelect value={form.marketplace} onValueChange={(v) => setForm({ ...form, marketplace: v })} options={MARKETS} testId="listing-market" />
+              <SimpleSelect value={form.marketplace} onValueChange={(v) => setForm({ ...form, marketplace: v, product_id: found?.marketplace === v ? found.product_id : "" })} options={MARKETS} testId="listing-market" />
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="listing-shop">Shop</Label>
@@ -161,7 +164,7 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
               <Input id="listing-title" data-testid="listing-title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
             </div>
           </div>
-          {found && (
+          {found && found.marketplace === form.marketplace && (
             <p className="rounded-lg bg-forest-50 px-3 py-2 text-xs text-forest" data-testid="listing-found">
               Already saved: {found.products_fixed || found.reads_as || "nothing set"}. Saving changes it.
             </p>

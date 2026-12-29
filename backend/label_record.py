@@ -13,6 +13,7 @@ from fastapi import HTTPException
 import label_orders
 import label_sync
 from core import db, log, now_utc, save_setting
+from customer_list import _customers
 from order_ids import id_digits
 from orders import labels_changed
 from products import SKU_KEY, list_label_skus, sku_key
@@ -46,7 +47,8 @@ async def record_labels(rows: List[Dict[str, Any]], filename: str) -> None:
                 "WHERE $2::text <> '' OR NOT EXISTS (SELECT 1 FROM label_record x WHERE x.order_key = $1::text AND x.code <> '') "
                 f"ON CONFLICT (order_key, code) DO UPDATE SET {keep}, qty = EXCLUDED.qty, "
                 "order_day = COALESCE(EXCLUDED.order_day, label_record.order_day), last_seen = now()", args)
-        labels_changed()  # the Dashboard counts them at once
+        labels_changed()  # the Dashboard and the Database page show them at once
+        _customers["people"] = None
         await list_label_skus()
     except Exception:  # noqa: BLE001
         log.exception("Recording the labels failed")
@@ -61,7 +63,7 @@ async def record_printed(rows: List[Dict[str, Any]]) -> None:
         log.exception("Recording the printed names failed")
 
 
-SHARE_S = 3 * 3600  # the online Business OS is asked for its SKUs, photos and barcode numbers this often, also when nobody uses this app
+SHARE_S = 3 * 3600  # the online Business OS is asked for its SKUs, photos and barcode numbers this often; after a sleep of this server, at once
 SHARE_RETRY_S = 3600  # after a try that failed
 SHARE_LOOK_S = 60  # how often the worker looks whether its time has come
 PHOTO_NAME = re.compile(r"[0-9a-f]{24}\.[a-z]{3,4}")
@@ -97,7 +99,8 @@ async def load_photos() -> None:
     if _photos["map"] is None:
         saved = {r["key"]: r["value"] for r in await db().fetch("SELECT key, value FROM app_settings WHERE key IN ('product_photos', 'business_os_next')")}
         set_photos(saved.get("product_photos") or {})
-        _photos.update(saved.get("business_os_next") or {})
+        state = saved.get("business_os_next") or {}
+        _photos.update(state if "asked" in state else {})  # saved before 29 Dec 2026: it could put the next question off for a day
 
 
 class NotShared(Exception):
@@ -118,14 +121,15 @@ async def shared_by(who: str) -> None:
     await save_setting("business_os_took", {"at": now_utc().isoformat(), "by": who})
 
 
-async def fresh_photos(now: bool = False) -> None:
+async def fresh_photos(now: bool = False, gap: float = 0) -> None:
     """What the online Business OS knows about SKUs. Each question costs it hosting credits, so it is asked every few hours: it says
-    itself when it has read something new (now=True), and the time of the next question outlives a restart of this server."""
+    itself when it has read something new (now=True), and the time of the next question outlives a restart of this server.
+    gap: seconds that must have passed since the last answer."""
     await load_photos()
     if not now and time.time() < _photos["next"]:
         return
     async with _photos_lock:
-        if not now and time.time() < _photos["next"]:
+        if (not now and time.time() < _photos["next"]) or time.time() - _photos["asked"] < gap:
             return
         link = await business_os()
         if not link:
