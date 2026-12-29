@@ -111,7 +111,7 @@ async def record_message(
             "INSERT INTO wa_messages (id, number_label, customer_phone, direction, kind, body, wa_message_id, "
             "status, source, error, created_at, media_id, media_mime, media_name) "
             "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT DO NOTHING RETURNING *",
-            str(uuid.uuid4()), label, phone, direction, kind, body[:4096], wa_message_id, status, source, error[:300], at,
+            str(uuid.uuid4()), label, phone, direction, kind, body[:20000 if body.startswith("Order form") else 4096], wa_message_id, status, source, error[:300], at,
             media.get("media_id", ""), media.get("media_mime", ""), media.get("media_name", ""),
         )
         if not row:

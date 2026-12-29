@@ -22,6 +22,18 @@ FORM_PHOTO_NOTE = "Photo sent with the order form"
 FORM_PHOTOS_RE = re.compile(r"^Photos: \d+$", re.M)  # the order form's last line; for staff and the label, not a detail
 
 
+def newest_forms(parts: List[str]) -> List[str]:
+    """The same form sent twice in one pause (a spelling corrected): only the last one counts, else its names would be two
+    pieces. A form for another order or another item stays."""
+    def about(p: str) -> Optional[tuple]:
+        m = re.search(r"^Order ID: (.+)$", p, re.M)
+        return (norm_id(m.group(1)) if m else "", set(re.findall(r"^(?:Set \d+: )?(.+?) - ", p, re.M))) if p.startswith("Order form") else None
+
+    forms = [about(p) for p in parts]
+    return [p for k, (p, f) in enumerate(zip(parts, forms))
+            if f is None or not any(g is not None and g[0] == f[0] and f[1] <= g[1] for g in forms[k + 1:])]
+
+
 async def bot_input(cfg: Dict[str, Any], label: str, customer: str, since: datetime) -> str:
     """The customer's messages since `since`, with what was read from their order screenshots."""
     await read_new_screenshots(cfg, label, customer, since)
@@ -40,7 +52,7 @@ async def bot_input(cfg: Dict[str, Any], label: str, customer: str, since: datet
         if r["kind"] == "image" and not body and not note:
             body = "[photo]"
         parts.append("\n".join(x for x in (body, note) if x))
-    return "\n".join(x for x in parts if x)
+    return "\n".join(x for x in newest_forms(parts) if x)
 
 
 def query_photos(msg: Dict[str, Any]) -> List[Dict[str, str]]:

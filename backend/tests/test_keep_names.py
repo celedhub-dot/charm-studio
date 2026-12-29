@@ -18,6 +18,7 @@ import asyncio  # noqa: E402
 import ai  # noqa: E402
 import order_form as F  # noqa: E402
 import pieces  # noqa: E402
+from bot.form import newest_forms  # noqa: E402
 from bot import product  # noqa: E402
 from bot.save_order import with_saved  # noqa: E402
 from bot.details import next_to_saved, gives_details  # noqa: E402
@@ -225,6 +226,12 @@ check(more("1. Asha\n2. Ravi\n3. Meena", 3), {2: ("Ravi", ""), 3: ("Meena", "")}
 check(more("Ravi, Meena, Dev", 4), {2: ("Ravi", ""), 3: ("Meena", ""), 4: ("Dev", "")}, "all names on one line")
 check(more("Flat 12, Rose Villa", 12, (1, 0, "")), {2: ("Flat 12, Rose Villa", "")}, "an item without a charm: numbers belong to the name")
 check(more("${form.more}"), {}, "a box the customer never opened")
+
+print("A form sent twice in one pause")
+form = "Order form\nOrder ID: 360000000000000801\nWallet - Name: {}, Charm: 12"
+check(newest_forms([form.format("Ravi"), "sorry", form.format("Ravii")]), ["sorry", form.format("Ravii")], "only the corrected one counts")
+other = [form.format("Ravi"), form.format("Dev").replace("801", "802"), form.format("Om").replace("Wallet", "Diary")]
+check(newest_forms(other), other, "a form for another order or another item stays")
 
 print("A combo's lines")
 lines = product.item_answers
