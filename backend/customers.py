@@ -162,7 +162,7 @@ def said_bulk(text: str) -> bool:
 
 def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], returns: Iterable[Dict[str, Any]],
           bulk_phones: Iterable[str] = ()) -> List[Dict[str, Any]]:
-    """The customer list. labels: label_customers rows; orders: saved orders (WhatsApp details); returns:
+    """The customer list. labels: rows of uploaded_labels(); orders: saved orders (WhatsApp details); returns:
     customer_returns rows; bulk_phones: phones of the chats that count as bulk. Each customer: name, phone, address, city, state, region, category, orders, pieces,
     suspicious (bool) and reasons."""
     orders = list(orders)
@@ -184,7 +184,8 @@ def build(labels: Iterable[Dict[str, Any]], orders: Iterable[Dict[str, Any]], re
         b = base_order(lab.get("order_id"))
         o = p["orders"].setdefault(b, {"order_id": lab.get("order_id") or b, "pieces": 0, "needs": False, "products": set()})
         o["pieces"] += int(lab.get("qty") or 1)
-        o["needs"] = o["needs"] or bool(lab.get("needs_custom"))
+        # missing details are proof only on a label that was made; one that was only uploaded counts as an order (and its return)
+        o["needs"] = o["needs"] or bool(lab.get("needs_custom") and lab.get("made", True))
         if lab.get("product"):
             o["products"].add(lab["product"])
         o.setdefault("uploads", set()).add(lab.get("batch") or b)

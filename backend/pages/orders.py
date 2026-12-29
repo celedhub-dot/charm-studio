@@ -457,7 +457,7 @@ async def label_order_counts():
 
 @api.get("/label-orders")
 async def label_order_list(day: str = "", shop: Literal["", "celed", "meestuffs", "unknown"] = "",
-                           market: Literal["", "flipkart", "meesho"] = "", kind: Literal["", "real", "fake"] = "",
+                           market: Literal["", "flipkart", "meesho", "amazon"] = "", kind: Literal["", "real", "fake"] = "",
                            pay: Literal["", "cod", "prepaid", "unknown"] = "", limit: int = 50, offset: int = 0):
     """The label orders behind one number of the dashboard, with the customer and what to do."""
     today = datetime.now(label_orders.IST).date()

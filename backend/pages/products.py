@@ -16,9 +16,10 @@ from products import (
     CUSTOM_CHARMS, ENGRAVING_KINDS, NEW_SKUS, SKU_KEY, _CAT_ROWS, engraving_kind, load_catalogue, product_table,
     sku_key,
 )
+from orders import labels_changed
 from pieces import free_charms
 from form_sync import ORDER_FORMS, form_is_current, sync_order_forms_safe
-from label_record import fresh_photos, in_background, label_counts, photo_of
+from label_record import label_counts, load_photos, photo_of
 
 
 @api.get("/catalogue/product-names")
@@ -215,8 +216,10 @@ async def new_skus_list(q: str = "", marketplace: str = ""):
     rows = [dict(r) for r in await db().fetch(
         f"SELECT n.marketplace, n.sku, n.title, n.seen, n.source, n.first_seen, n.last_seen {NEW_SKUS} "
         "AND ($1 = '' OR n.marketplace IN ('', $1)) ORDER BY n.last_seen DESC, n.sku LIMIT 300", marketplace)]
+    made = await label_counts()
     for r in rows:
         r["photo"] = photo_of(r["sku"])
+        r["seen"] = made.get((r["marketplace"], r["sku"].strip().lower())) or r["seen"]
     q = " ".join((q or "").split())[:120]
     return product_search.search(rows, q, (await catalogue_rows())[1] | product_search.vocabulary(rows))[0] if q else rows
 
@@ -224,7 +227,6 @@ async def new_skus_list(q: str = "", marketplace: str = ""):
 @api.get("/catalogue/new-skus/count")
 async def new_skus_count():
     """The number beside Products & SKUs in the menu. """
-    in_background(fresh_photos())
     return {"count": await db().fetchval(f"SELECT count(*) {NEW_SKUS}")}
 
 
@@ -250,7 +252,7 @@ async def catalogue_listings(q: str = "", limit: int = 50, offset: int = 0, mark
                       and (status not in ("active", "inactive") or d["active"] == (status == "active"))
                       and (contents not in ("set", "unset") or bool(d["products_fixed"]) == (contents == "set")))
     hits, groups = product_search.search([d for d in rows if keep(d)], q, vocab)
-    await fresh_photos()
+    await load_photos()
     made = await label_counts()
     page = [{**{k: v for k, v in d.items() if k != "_ts"}, "photo": photo_of(d["sku"], d["product_id"]),
              "labels": made.get((d["marketplace"], d["sku"].strip().lower()), 0)}
@@ -293,8 +295,8 @@ class ListingIn(BaseModel):
 @api.put("/catalogue/listing")
 async def save_listing(body: ListingIn):
     """Set what a listing holds by product name (single product or a combo of 2-10 items); a new SKU is added."""
-    if body.marketplace not in ("meesho", "flipkart"):
-        raise HTTPException(400, "Choose Meesho or Flipkart.")
+    if body.marketplace not in ("meesho", "flipkart", "amazon"):
+        raise HTTPException(400, "Choose Meesho, Flipkart or Amazon.")
     table = product_table()
     products: List[Tuple[str, int]] = []
     for p in body.products:
@@ -314,6 +316,7 @@ async def save_listing(body: ListingIn):
         shop, body.marketplace, pid, sku, title, ",".join(cat.items_in(title)), items, fixed, bool(body.title.strip()))
     await db().execute(f"DELETE FROM label_new_skus WHERE marketplace IN ('', $1) AND {SKU_KEY.format('sku')} = $2", body.marketplace, sku_key(sku))
     await load_catalogue()
+    labels_changed()  # whether its labels need a name or charm may be another now
     return {"shop": shop, "marketplace": body.marketplace, "product_id": pid, "sku": sku, "products_fixed": fixed, "items_fixed": items}
 
 

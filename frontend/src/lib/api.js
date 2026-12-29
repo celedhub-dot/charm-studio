@@ -364,5 +364,8 @@ export const importPriceCosts = (file) => {
   return api.post("/direct-price/import", form).then((r) => r.data);
 };
 export const getNewSkuCount = () => api.get("/catalogue/new-skus/count").then((r) => r.data.count);
+// Products & SKUs: the exchange with the CELED Business OS, and the button that does it at once.
+export const getOsSync = () => api.get("/business-os/sync").then((r) => r.data);
+export const syncOsNow = () => api.post("/business-os/sync", null, { timeout: 90000 }).then((r) => r.data);
 export const dismissNewSku = (marketplace, sku) => api.post("/catalogue/new-skus/dismiss", { marketplace, sku }).then((r) => r.data);
 export const saveListing = (data) => api.put("/catalogue/listing", data).then((r) => r.data);

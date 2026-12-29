@@ -150,6 +150,31 @@ try:
             check(got and (got["category"], got["colours"]) == ("Wallet", ["Black", "Tan"]), f"{who} see it in the list with its category and colours", got)
         check(do("POST", "/api/catalogue/items", ITEM).status_code == 409, "the same name again is not added twice")
 
+        print("Charms and colours out of stock")
+        SHOP_PAGE = lambda on: do("PATCH", "/api/employee", {"key": "show:set-shop", "enabled": on}, own)  # noqa: E731
+        bot = do("GET", "/api/settings", who=own).json()["bot"]
+        colours = lambda out, who=staff: do("PUT", "/api/catalogue/colours-out", {"out": out}, who)  # noqa: E731
+        seen = do("GET", "/api/settings").json()
+        check(set(seen) == {"shop", "labels", "label_order"}, "the page is off: staff don't get the bot's messages", sorted(seen))
+        check([do("PUT", "/api/settings/bot", {**bot, "charms_out": "3"}).status_code, colours({"Royal Test Wallet": ["Black"]}).status_code] == [403, 403], "and can't change the stock")
+        SHOP_PAGE(True)
+        seen = do("GET", "/api/settings").json()
+        check(seen["bot"] == bot and len(seen["charm_chart"]) == len(server.charms.CHARMS) and seen["defaults"]["bot"] and "ai" not in seen and "templates" not in seen,
+              "the owner switches it on: staff see the charms and the bot's messages, nothing else", sorted(seen))
+        r = do("PUT", "/api/settings/bot", {**seen["bot"], "charms_out": "44, 3"})  # what the button "Charms out of stock" sends
+        check(r.status_code == 200 and r.json()["bot"] == {**bot, "charms_out": "3, 44"} and server.charms_out() == [3, 44], "staff mark charms out of stock, the messages stay", r.text[:300])
+        check(set(r.json()) == set(seen), "the answer holds no more than what staff may see", sorted(r.json()))
+        r = colours({"Royal Test Wallet": ["Black"]})
+        got = next(i for i in do("GET", "/api/catalogue/item-colours", who=own).json()["items"] if i["name"] == "Royal Test Wallet")
+        check(r.status_code == 200 and got["out"] == ["Black"], "staff mark a colour out of stock, the owner sees it", r.text[:300])
+        check(do("PUT", "/api/settings/bot", {**seen["bot"], "charms_out": ""}).json()["bot"]["charms_out"] == "" and colours({}).status_code == 200 and server.COLOURS_OUT == {}, "and all back in stock")
+        SHOP_PAGE(False)
+        check("bot" not in do("GET", "/api/settings").json() and colours({}).status_code == 403, "off again")
+        do("PATCH", "/api/employee", {"key": "show:set-templates", "enabled": True}, own)
+        r = do("PUT", "/api/settings/templates", {"confirmation": {"name": "order_saved", "language": "en"}})
+        check(r.status_code == 200 and r.json()["templates"]["confirmation"]["name"] == "order_saved", "the Templates page gets back what staff saved on it", r.text[:300])
+        do("PATCH", "/api/employee", {"key": "show:set-templates", "enabled": False}, own)
+
         print("What stays with the owner")
         r = do("PATCH", CHAT + ASHA, {"saved": True, "booking": False})
         kept = asyncio.run(sql(f"SELECT booking_at FROM {S}wa_contacts WHERE customer_phone='{ASHA}'", f"SELECT 1 FROM {S}saved_contacts"))

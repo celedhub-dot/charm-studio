@@ -8,12 +8,13 @@ import NewItemDialog from "../components/NewItemForm";
 import ItemColours from "../components/ItemColours";
 import ProductPhoto from "../components/ProductPhoto";
 import LabelRecordDialog from "../components/LabelRecordDialog";
+import OsSync from "../components/OsSync";
 import { useSession } from "../lib/session";
 import { dismissNewSku, errorMessage, getItemColours, getListings, getNewSkus } from "../lib/api";
 import { formatDate } from "../lib/utils";
 
 const PAGE = 100;
-const MARKET = { meesho: "Meesho", flipkart: "Flipkart" };
+const MARKET = { meesho: "Meesho", flipkart: "Flipkart", amazon: "Amazon" };
 const NO_FILTERS = { marketplace: "", shop: "", status: "", contents: "" };
 const selectClass = "h-10 rounded-lg border border-line bg-white px-2 text-sm";
 
@@ -42,6 +43,7 @@ export default function Products() {
   const [labelsOf, setLabelsOf] = useState(null); // the SKU whose labels are shown; {} = all labels
   const { me } = useSession();
   const canLabels = me?.role !== "employee" || (me.permissions.includes("labels") && me.permissions.includes("customers")); // they show customers
+  const canSync = me?.role !== "employee" || me.permissions.includes("create");
   const [total, setTotal] = useState(0);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
@@ -151,6 +153,7 @@ export default function Products() {
             <option value="">All marketplaces</option>
             <option value="meesho">Meesho</option>
             <option value="flipkart">Flipkart</option>
+            <option value="amazon">Amazon</option>
           </select>
           <select className={selectClass} value={filters.shop} onChange={(e) => setFilter("shop", e.target.value)} data-testid="filter-shop">
             <option value="">All shops</option>
@@ -194,7 +197,7 @@ export default function Products() {
       <Card>
         <CardHeader>
           <CardTitle>New SKUs: fill in the details {fresh?.length ? `(${fresh.length})` : ""}</CardTitle>
-          <CardDescription>SKUs from the Business OS or from your labels that aren't in the product list yet, or whose products couldn't be read. Say what each one holds, and it leaves this list.</CardDescription>
+          <CardDescription>SKUs from the Business OS or from uploaded labels that aren't filled yet, also those that need no name or charm. Say what each one holds, and it moves to All SKUs.</CardDescription>
         </CardHeader>
         <CardContent>
           {fresh === null ? (
@@ -244,6 +247,8 @@ export default function Products() {
           )}
         </CardContent>
       </Card>
+
+      <OsSync canSync={canSync} onSynced={saved} />
 
       <Card>
         <CardHeader>

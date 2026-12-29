@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FloppyDisk, ArrowCounterClockwise, ChatCircleText, CheckCircle, Prohibit, CaretRight, Palette } from "@phosphor-icons/react";
-import { getItemColours, saveColoursOut, saveSettings, errorMessage } from "../../lib/api";
+import { getItemColours, getSettings, saveColoursOut, saveSettings, errorMessage } from "../../lib/api";
 import { useSession } from "../../lib/session";
 import { Label, Textarea, Spinner } from "../../components/ui/primitives";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/overlays";
@@ -46,7 +46,23 @@ function CharmsOut() {
   const [open, setOpen] = useState(false);
   const [out, setOut] = useState([]);
   const [saving, setSaving] = useState(false);
+  const [loading, setLoading] = useState(false);
   const toggle = (n) => setOut((list) => (list.includes(n) ? list.filter((x) => x !== n) : [...list, n]));
+
+  // read again each time: somebody else may have changed the list or the bot's wording since this page was opened
+  const show = async () => {
+    setLoading(true);
+    try {
+      const now = await getSettings();
+      setSettings(now);
+      setOut(numbers(now.bot?.charms_out));
+      setOpen(true);
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const save = async () => {
     setSaving(true);
@@ -65,10 +81,8 @@ function CharmsOut() {
     <>
       <button
         type="button"
-        onClick={() => {
-          setOut(saved);
-          setOpen(true);
-        }}
+        onClick={show}
+        disabled={loading}
         className="flex w-full items-center gap-4 rounded-2xl bg-terracotta px-5 py-4 text-left text-white shadow-card transition hover:brightness-95 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-terracotta"
         data-testid="charms-out-open"
       >
@@ -79,7 +93,7 @@ function CharmsOut() {
             {saved.length ? `Now: ${saved.map((n) => `${n} (${chart.find((c) => c.id === n)?.name || "?"})`).join(", ")}` : "Every charm is in stock"}
           </span>
         </span>
-        <CaretRight size={22} weight="bold" className="shrink-0" />
+        {loading ? <Spinner /> : <CaretRight size={22} weight="bold" className="shrink-0" />}
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-3xl">
@@ -134,7 +148,10 @@ function ColoursOut() {
   const [saving, setSaving] = useState(false);
   const load = () => {
     setFailed("");
-    return getItemColours().then(setData).catch((err) => setFailed(errorMessage(err)));
+    return getItemColours().then((d) => {
+      setData(d);
+      return d;
+    }).catch((err) => setFailed(errorMessage(err)));
   };
   useEffect(() => {
     load();
@@ -171,9 +188,10 @@ function ColoursOut() {
     <>
       <button
         type="button"
-        onClick={() => {
-          if (!data) return load();
-          setOut(outOf(data));
+        onClick={async () => {
+          const now = await load(); // as it is saved now
+          if (!now) return;
+          setOut(outOf(now));
           setCategory("");
           setName("");
           setOpen(true);

@@ -16,6 +16,7 @@ const KINDS = [
 const MARKETS = [
   { value: "meesho", label: "Meesho" },
   { value: "flipkart", label: "Flipkart" },
+  { value: "amazon", label: "Amazon" },
 ];
 const EMPTY = { sku: "", marketplace: "meesho", shop: "", title: "", product_id: "" };
 

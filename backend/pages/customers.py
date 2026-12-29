@@ -11,6 +11,7 @@ import customers
 from core import db
 from logins import api
 from order_ids import shop_today
+from all_labels import uploaded_labels
 from customer_list import _customers, customer_list, shown_customers
 
 
@@ -123,6 +124,6 @@ async def upload_customer_returns(file: UploadFile = File(...)):
             [(r["order_id"], r["kind"], r["reason"], r["date"], (file.filename or "")[:120]) for r in found])
     _customers["people"] = None  # the page shows the new returns straight away
     keys = {customers.base_order(r["order_id"]) for r in found}
-    on_labels = sum(1 for r in await db().fetch("SELECT order_id FROM label_customers") if customers.base_order(r["order_id"]) in keys)
+    on_labels = sum(1 for r in await uploaded_labels() if customers.base_order(r["order_id"]) in keys)
     return {"saved": len(found), "rto": sum(r["kind"] == "rto" for r in found), "returns": sum(r["kind"] == "return" for r in found),
             "on_labels": on_labels}

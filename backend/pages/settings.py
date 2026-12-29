@@ -19,7 +19,7 @@ from core import (
     RESET_PASSWORD, SETTINGS, WA_ALL, WA_GRAPH_VERSION, active_numbers, apply_bot_rule, db, load_settings, log,
     save_setting,
 )
-from logins import api, employee_permissions, public
+from logins import api, employee_permissions, permitted, public
 from ai import AI_MODEL, AI_PROVIDER, EFFORTS, EXTRACT_CHOICES, ai_ready, extract_default
 from whatsapp import D360_BASE, _api_error, all_verify_tokens, public_base_url
 from form_sync import ORDER_FORM_STATE, sync_order_forms_safe
@@ -209,20 +209,27 @@ async def publish_order_form():
 
 @api.get("/settings")
 async def get_settings():
-    if employee_permissions.get() is not None:
-        return {key: SETTINGS.get(key, {}) for key in ("shop", "labels", "label_order")}
-    return all_settings()
+    return visible_settings()
 
 
-def all_settings() -> Dict[str, Any]:
-    """The owner's settings, with the charm chart's numbers and names for the out-of-stock picker."""
-    return {**SETTINGS, "defaults": DEFAULT_SETTINGS, "charm_chart": [{"id": n, "name": c[0]} for n, c in sorted(charms.CHARMS.items())]}
+# What a staff login gets of the settings, and the page of Settings it needs ("": every login)
+STAFF_SETTINGS = {"shop": "", "labels": "", "label_order": "", "bot": "set-shop", "templates": "set-templates"}
+
+
+def visible_settings() -> Dict[str, Any]:
+    """The settings this login works with, and the charm chart's numbers and names for the out-of-stock picker. Staff get
+    the part of a page once the owner switches it on: without it the page is empty and can't save."""
+    chart = [{"id": n, "name": c[0]} for n, c in sorted(charms.CHARMS.items())]
+    if employee_permissions.get() is None:
+        return {**SETTINGS, "defaults": DEFAULT_SETTINGS, "charm_chart": chart}
+    seen = {key: SETTINGS.get(key, {}) for key, page in STAFF_SETTINGS.items() if not page or permitted(f"show:{page}")}
+    return {**seen, "defaults": {"bot": DEFAULT_SETTINGS["bot"]}, "charm_chart": chart} if "bot" in seen else seen
 
 
 async def _save_section(section: str, value: Dict[str, Any]):
     await save_setting(section, value)
     await load_settings()
-    return all_settings()
+    return visible_settings()
 
 
 @api.put("/settings/shop")

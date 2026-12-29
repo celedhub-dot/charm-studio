@@ -53,7 +53,8 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `customer_list.py` | The customer database (its rules: `customers.py`) |
 | `labels.py` | Reading a label PDF, matching each label to its order, and what is printed on it (the drawing: `label_pdf.py`) |
 | `business_os.py` | Sends the uploaded labels to the CELED Business OS, through the table `label_outbox` |
-| `label_record.py` | Every uploaded label with its barcode number, and the product photos |
+| `label_record.py` | Every uploaded label with its barcode number, and what the Business OS sends: product photos, new SKUs, barcode numbers |
+| `all_labels.py` | Every uploaded label as one order, with what its product needs: for the Dashboard, the customer database and the returns check |
 | `chat_store.py` | One chat with its messages, the 24-hour window, which number a message goes out from |
 | `templates.py` | Message templates of Meta: reading, filling and sending them |
 | `bot/words.py` | The bot's fixed questions and answers |
@@ -98,7 +99,7 @@ Files with rules only, used by many of these: `charms.py`, `catalogue.py`, `engr
 
 Tests use the app through `tests/whole_app.py`, which finds a function in whichever file it lives and replaces it everywhere at once.
 
-At the start `server.py` creates the asyncpg pool (optionally in `DB_SCHEMA`), runs `schema.sql` (idempotent), loads the in-memory copies (`ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS`, `CATALOGUE`, reloaded after every change, single process), imports legacy `WA_*` numbers once, and starts six workers: waiting chat reads and bot replies, names on screenshots, learning, the order form at Meta, waiting webhooks, and labels for the Business OS.
+At the start `server.py` creates the asyncpg pool (optionally in `DB_SCHEMA`), runs `schema.sql` (idempotent), loads the in-memory copies (`ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS`, `CATALOGUE`, reloaded after every change, single process), imports legacy `WA_*` numbers once, and starts seven workers: waiting chat reads and bot replies, names on screenshots, learning, the order form at Meta, waiting webhooks, labels for the Business OS, and asking it for its new SKUs and photos (every 3 hours).
 
 CORS exposes the headers the frontend reads, such as `X-Matched-Pages`, `X-Not-Found-Pages` and `Content-Disposition`.
 

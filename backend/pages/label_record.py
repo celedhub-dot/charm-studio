@@ -4,6 +4,8 @@ import base64
 import csv
 import io
 import re
+import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Tuple
 
 import httpx
@@ -19,7 +21,7 @@ from orders import label_order_rows
 from business_os import _label_sync_wake, business_os, queue_labels
 from label_record import (
     PHOTO_ROOM, _photo_bytes, _photo_turns, _photos, fresh_photos, in_background, label_details, label_filter,
-    load_photos, picture_kind, small_photo, take_codes, take_new_skus, take_photos,
+    load_photos, picture_kind, shared_by, small_photo, take_codes, take_new_skus, take_photos,
 )
 
 
@@ -37,6 +39,7 @@ async def share_from_business_os(body: ShareIn):
         await take_photos(body.photos)
     await take_new_skus(body.skus)
     await take_codes(body.codes)
+    await shared_by("pc")
     await load_photos()
     have = {r["name"] for r in await db().fetch("SELECT name FROM product_photo_files")}
     return {"photos": sorted(_photos["files"] - have),
@@ -74,10 +77,39 @@ async def look_at_business_os():
     return {"ok": True}
 
 
+def _iso(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat() if seconds else ""
+
+
+@api.get("/business-os/sync")
+async def business_os_sync():
+    """Products & SKUs: when labels last went to the Business OS, when its SKUs and photos last came, and what holds either up."""
+    await load_photos()
+    out = await db().fetchrow("SELECT max(done_at) AS sent, count(*) FILTER (WHERE done_at IS NULL) AS waiting, "
+                              "(array_agg(error ORDER BY created_at DESC) FILTER (WHERE done_at IS NULL AND error <> ''))[1] AS error FROM label_outbox")
+    took = await db().fetchval("SELECT value FROM app_settings WHERE key = 'business_os_took'") or {}
+    return {"connected": bool(await business_os()), "sent": out["sent"].isoformat() if out["sent"] else "", "waiting": out["waiting"], "send_error": out["error"] or "",
+            "took": took.get("at", ""), "took_from": took.get("by", ""), "online": _photos["online"], "error": _photos["error"],
+            "asked": _iso(_photos["asked"]), "next": _iso(_photos["next"])}
+
+
+@api.post("/business-os/sync")
+async def sync_business_os_now():
+    """The Sync now button: sends what is waiting and asks for new SKUs. The question goes out at most once a minute."""
+    if not await business_os():
+        raise HTTPException(400, "The Business OS isn't connected. Open Labels there and press Connect Label Studio.")
+    await db().execute("UPDATE label_outbox SET next_at = now() WHERE done_at IS NULL AND next_at > now() AND error <> ''")
+    _label_sync_wake.set()
+    await load_photos()
+    if time.time() - _photos["asked"] > 60:
+        await fresh_photos(now=True)
+    return await business_os_sync()
+
+
 @api.get("/catalogue/photo/{name}")
 async def product_photo(name: str):
     """One product photo of the Business OS: the copy kept here, else asked for once. Its name changes with the picture, so browsers may keep it."""
-    await fresh_photos()
+    await load_photos()
     if name not in _photos["files"]:
         raise HTTPException(404, "No such photo.")
     data = _photo_bytes.get(name)
@@ -108,7 +140,7 @@ async def label_record(q: str = "", sku: str = "", channel: Literal["", "flipkar
                        pay: Literal["", "cod", "prepaid"] = "", start: str = "", end: str = "", limit: int = 50, offset: int = 0):
     """Database > Label database, and Products & SKUs: the uploaded labels of one SKU, or all of them, newest first, with
     barcode number, order ID, customisation and customer. start and end: the days they were uploaded."""
-    await fresh_photos()
+    await load_photos()
     where, args = label_filter(q, sku, channel, shop, pay, start, end)
     found = await db().fetchval("SELECT count(*) FROM label_record" + where, *args)
     rows = await db().fetch(f"SELECT * FROM label_record{where} ORDER BY first_seen DESC, order_key, code LIMIT {max(1, min(limit, 100))} OFFSET {max(0, offset)}", *args)
@@ -164,8 +196,9 @@ async def connect_business_os(body: BusinessOsIn):
     url = body.url.strip().rstrip("/")
     if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?|http://(localhost|127\.0\.0\.1):\d+", url) or not body.key.startswith("label_"):
         raise HTTPException(400, "This is not the address of a Business OS.")
-    await save_setting("business_os_next", {"next": 0, "online": False})
-    _photos.update(next=0.0, online=False)
+    start = {"next": 0.0, "online": False, "error": "", "asked": 0.0}
+    await save_setting("business_os_next", start)
+    _photos.update(start)
     await save_setting("business_os", {"url": url, "key_enc": secret_box.encrypt(body.key), "at": now_utc().isoformat()})
     if body.history:  # labels made before: their details only, because the PDFs weren't kept
         old = [{"page": 0, "order_id": r["order_id"], "code": "", "channel": label_sync.market_of(r["market"], r["order_id"]), "sku": r["sku"],

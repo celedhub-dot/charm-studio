@@ -16,6 +16,7 @@ from logins import permitted
 from order_ids import detect_ids, id_digits
 from pieces import clean_buyer_name
 from orders import labels_changed, load_all_orders
+from all_labels import uploaded_labels
 
 
 async def label_chats(pages: List[Dict[str, Any]]) -> None:
@@ -175,10 +176,9 @@ async def bulk_chats() -> Dict[Tuple[str, str], str]:
 async def customer_list() -> List[Dict[str, Any]]:
     started = time.monotonic()
     bulk, labels, returns, orders, contacts = await asyncio.gather(bulk_chats(),   # at the same time: the database is far away
-        db().fetch("SELECT * FROM label_customers"), db().fetch("SELECT order_id, kind FROM customer_returns"), load_all_orders(),
+        uploaded_labels(), db().fetch("SELECT order_id, kind FROM customer_returns"), load_all_orders(),
         db().fetch("SELECT DISTINCT ON (customer_phone) customer_phone, name FROM wa_contacts WHERE name <> '' "
                    "ORDER BY customer_phone, last_message_at DESC"))
-    labels = [dict(r) for r in labels]
     returns = [{"order_id": r["order_id"], "kind": r["kind"]} for r in returns]
     names = {r["customer_phone"]: r["name"] for r in contacts}
     for o in orders:  # a WhatsApp-only customer's name: the label name they gave, else their WhatsApp name

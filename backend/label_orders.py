@@ -1,7 +1,7 @@
-"""Orders by label (owner, 26 Dec 2026): every label made in Label Studio is one order, Real or Fake.
+"""Orders by label (owner, 26 and 29 Dec 2026): every label uploaded in Label Studio is one order, Real or Fake.
 - Real: the product needs no name and no charm, or a name or charm was given (saved in the app, or printed on the label).
 - Fake: the product needs a name or a charm and neither was given. Split into COD and Prepaid, as printed on the label.
-The day is the day the label was first made (Indian time). No database access here."""
+The day is the day the label was first uploaded (Indian time). No database access here."""
 import re
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -11,7 +11,7 @@ import customers
 
 IST = timezone(timedelta(hours=5, minutes=30))
 SHOPS = {"celed": "CELED HUB", "meestuffs": "Meestuffs", "": "Shop not known"}
-MARKETS = ("flipkart", "meesho")
+MARKETS = ("flipkart", "meesho", "amazon")
 PAYMENTS = ("cod", "prepaid", "")  # "": the label was made before 26 Dec 2026, when this wasn't saved yet
 OLD_AFTER = 2  # days: the parcel of an older label has most likely left
 
@@ -43,6 +43,8 @@ def shop_of(text: str) -> str:
 def market_of(marketplace: str, order_id: str) -> str:
     if marketplace in MARKETS:
         return marketplace
+    if re.fullmatch(r"\d{3}-\d{7}-\d{7}", order_id or ""):
+        return "amazon"
     return "flipkart" if (order_id or "").upper().startswith("OD") else "meesho"
 
 
@@ -128,7 +130,8 @@ def summary(rows: List[Dict[str, Any]], today: date, days: int = 7) -> Dict[str,
     for n in range(days - 1, -1, -1):
         d = today - timedelta(days=n)
         own = [r for r in rows if r["day"] == d]
-        trend.append({"date": d.isoformat(), **{m: _count(r for r in own if r["market"] == m) for m in MARKETS}})
+        trend.append({"date": d.isoformat(), **{m: _count(r for r in own if r["market"] == m) for m in MARKETS},
+                      "shops": {k or "unknown": _count(r for r in own if r["shop"] == k) for k in SHOPS}})
     week = {m: {r["shop"] for r in rows if r["market"] == m and r["day"] and timedelta(0) <= today - r["day"] < timedelta(days=days)}
             for m in MARKETS}  # whose orders the graphs show
     first = min((r["day"] for r in rows if r["day"]), default=None)
@@ -152,7 +155,7 @@ def advice(row: Dict[str, Any], today: date, needs: Dict[str, Any], person: Opti
     if row["real"]:
         return ("ok", "Details are given. Pack as the label says.") if row["given"] else ("ok", "This product needs no name or charm. Pack it.")
     want = " and ".join(x for x in ("name" if needs.get("name") else "", "charm" if needs.get("charm") else "") if x) or "name"
-    site = {"flipkart": "Flipkart", "meesho": "Meesho"}[row["market"]]
+    site = {"flipkart": "Flipkart", "meesho": "Meesho", "amazon": "Amazon"}[row["market"]]
     cod = row["payment"] != "prepaid"
     if back:
         return "watch", f"This order already came back ({'RTO' if back == 'rto' else 'return'}). Check the parcel is received."

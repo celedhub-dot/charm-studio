@@ -12,9 +12,10 @@ from fastapi import HTTPException
 
 import label_orders
 import label_sync
-from core import db, log, save_setting
+from core import db, log, now_utc, save_setting
 from order_ids import id_digits
-from products import SKU_KEY, sku_key
+from orders import labels_changed
+from products import SKU_KEY, list_label_skus, sku_key
 from business_os import business_os
 
 
@@ -45,6 +46,8 @@ async def record_labels(rows: List[Dict[str, Any]], filename: str) -> None:
                 "WHERE $2::text <> '' OR NOT EXISTS (SELECT 1 FROM label_record x WHERE x.order_key = $1::text AND x.code <> '') "
                 f"ON CONFLICT (order_key, code) DO UPDATE SET {keep}, qty = EXCLUDED.qty, "
                 "order_day = COALESCE(EXCLUDED.order_day, label_record.order_day), last_seen = now()", args)
+        labels_changed()  # the Dashboard counts them at once
+        await list_label_skus()
     except Exception:  # noqa: BLE001
         log.exception("Recording the labels failed")
 
@@ -58,10 +61,12 @@ async def record_printed(rows: List[Dict[str, Any]]) -> None:
         log.exception("Recording the printed names failed")
 
 
-PHOTOS_S = 6 * 3600  # the online Business OS is asked again after this time, only while somebody uses this app
+SHARE_S = 3 * 3600  # the online Business OS is asked for its SKUs, photos and barcode numbers this often, also when nobody uses this app
+SHARE_RETRY_S = 3600  # after a try that failed
+SHARE_LOOK_S = 60  # how often the worker looks whether its time has come
 PHOTO_NAME = re.compile(r"[0-9a-f]{24}\.[a-z]{3,4}")
 PHOTO_ROOM = 6_000_000  # bytes of pictures kept in memory: browsers keep them too
-_photos: Dict[str, Any] = {"next": 0.0, "online": False, "map": None, "near": {}, "files": set()}
+_photos: Dict[str, Any] = {"next": 0.0, "online": False, "error": "", "asked": 0.0, "map": None, "near": {}, "files": set()}
 _photos_lock = asyncio.Lock()
 _photo_bytes: "OrderedDict[str, bytes]" = OrderedDict()
 _photo_turns = asyncio.Semaphore(6)
@@ -95,9 +100,27 @@ async def load_photos() -> None:
         _photos.update(saved.get("business_os_next") or {})
 
 
+class NotShared(Exception):
+    pass
+
+
+def why_not_shared(r: httpx.Response) -> str:
+    """An older version of the online Business OS doesn't know the question and answers it like a visitor's: "Please sign in"."""
+    if r.status_code == 401 and "key" in r.text.lower():
+        return "The online CELED OS no longer accepts this connection. Connect Label Studio again there."
+    if r.status_code in (401, 404):
+        return "The online CELED OS is an older version that can't share its SKUs yet. Its newest version has to be put online."
+    return f"The online CELED OS answered with error {r.status_code}."
+
+
+async def shared_by(who: str) -> None:
+    """When SKUs and photos last came over: 'pc' (the Business OS on the owner's PC) or 'online'."""
+    await save_setting("business_os_took", {"at": now_utc().isoformat(), "by": who})
+
+
 async def fresh_photos(now: bool = False) -> None:
-    """What the online Business OS knows about SKUs. Each question costs it hosting credits, so it is asked rarely: it says itself
-    when it has read something new (now=True), and the time of the next question outlives a restart of this server."""
+    """What the online Business OS knows about SKUs. Each question costs it hosting credits, so it is asked every few hours: it says
+    itself when it has read something new (now=True), and the time of the next question outlives a restart of this server."""
     await load_photos()
     if not now and time.time() < _photos["next"]:
         return
@@ -107,20 +130,23 @@ async def fresh_photos(now: bool = False) -> None:
         link = await business_os()
         if not link:
             return
-        ok = False
+        error = ""
         try:
-            async with httpx.AsyncClient(timeout=12) as client:
+            async with httpx.AsyncClient(timeout=55) as client:
                 r = await client.get(f"{link['url']}/api/labelshare", headers={"Authorization": f"Bearer {link['key']}"})
-            r.raise_for_status()
+            if r.status_code != 200:
+                raise NotShared(why_not_shared(r))
             got = r.json()
             await take_photos(got["photos"])
             await take_new_skus(got.get("skus") or [])
             await take_codes([(o, c) for _, o, c in got.get("codes") or []])
-            ok = True
+            await shared_by("online")
         except Exception as exc:  # noqa: BLE001
-            log.warning("Product photos not read from the Business OS: %s", str(exc)[:200] or type(exc).__name__)
-        _photos.update(next=time.time() + (PHOTOS_S if ok else 4 * PHOTOS_S), online=ok)  # an older version there doesn't know this question
-        await save_setting("business_os_next", {"next": _photos["next"], "online": ok})
+            error = str(exc) if isinstance(exc, NotShared) else "The online CELED OS didn't answer."
+            log.warning("SKUs and photos not read from the Business OS: %s", str(exc)[:200] or type(exc).__name__)
+        state = {"next": time.time() + (SHARE_RETRY_S if error else SHARE_S), "online": not error, "error": error, "asked": time.time()}
+        _photos.update(state)
+        await save_setting("business_os_next", state)
 
 
 async def take_photos(photos: Dict[str, Any]) -> None:
@@ -246,3 +272,20 @@ async def label_details(rows: List[Any]) -> List[Dict[str, Any]]:
                     "order_day": ordered.isoformat() if ordered else "",
                     "day": r["first_seen"].astimezone(label_orders.IST).date().isoformat()})
     return out
+
+
+async def share_worker() -> None:
+    """Owner (29 Dec 2026): the two apps are kept the same regularly, without anybody opening a page. Labels go out by themselves
+    (label_sync_worker); this brings the Business OS's new SKUs, photos and barcode numbers in when their time has come."""
+    first = True
+    while True:
+        try:
+            if first:
+                await list_label_skus()
+                first = False
+            await fresh_photos()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Share worker error")
+        await asyncio.sleep(SHARE_LOOK_S)

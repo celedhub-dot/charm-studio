@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 import engraving
 import label_orders
+from all_labels import uploaded_labels
 from core import ORDER_COLUMNS, ORDER_SELECT, SOURCES, db, iso, now_utc, one_line, row_dict
 from logins import api
 from order_ids import clean_order_id, norm_id, parse_order_date
@@ -180,9 +181,9 @@ async def label_order_rows() -> List[Dict[str, Any]]:
             started = time.monotonic()
             version = _label_orders["version"]
             labels, orders = await asyncio.gather(
-                db().fetch("SELECT * FROM label_customers"),
+                uploaded_labels(),
                 db().fetch("SELECT order_id, product_name, charm, channel, customer_phone FROM orders ORDER BY created_at DESC"))
-            rows = await asyncio.to_thread(label_orders.build, [dict(r) for r in labels], [dict(r) for r in orders])
+            rows = await asyncio.to_thread(label_orders.build, labels, [dict(r) for r in orders])
             if version != _label_orders["version"]:
                 return rows  # a label PDF finished meanwhile: the next look reads again
             _label_orders.update(at=started, rows=rows)

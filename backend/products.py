@@ -81,4 +81,21 @@ async def note_new_skus(found: Dict[Tuple[str, str], str]) -> None:
         log.exception("Saving new SKUs from labels failed")
 
 
+async def list_label_skus() -> None:
+    """Owner (29 Dec 2026): every SKU on an uploaded label that isn't filled in Products waits there for its details, also one
+    that needs no name or charm, one whose finished PDF is never downloaded, and Amazon's. What staff removed stays removed."""
+    try:
+        await db().execute(
+            "INSERT INTO label_new_skus (marketplace, sku, title, seen, source, first_seen, last_seen) "
+            "SELECT l.channel, l.sku, left(regexp_replace(l.title, '\\s*\\[set:[^\\]]*\\]\\s*', ' ', 'gi'), 300), l.n, 'label', l.first, l.last FROM ("
+            f"SELECT channel, {SKU_KEY.format('sku')} AS k, (array_agg(sku ORDER BY last_seen DESC))[1] AS sku, "
+            "(array_agg(title ORDER BY title <> '' DESC, last_seen DESC))[1] AS title, count(*) AS n, min(first_seen) AS first, max(last_seen) AS last "
+            "FROM label_record WHERE sku <> '' AND channel <> '' GROUP BY 1, 2) l "
+            f"WHERE NOT EXISTS (SELECT 1 FROM catalogue_products c WHERE {SKU_KEY.format('c.sku')} = l.k AND c.marketplace = l.channel AND c.products_fixed <> '') "
+            f"AND NOT EXISTS (SELECT 1 FROM label_new_skus n WHERE {SKU_KEY.format('n.sku')} = l.k "
+            "AND (n.marketplace = l.channel OR (n.marketplace = '' AND NOT n.dismissed))) ON CONFLICT DO NOTHING")
+    except Exception:  # noqa: BLE001
+        log.exception("Listing the new SKUs of the labels failed")
+
+
 _CAT_ROWS: Dict[str, Any] = {"stamp": None, "checked": 0.0, "rows": [], "words": set()}
