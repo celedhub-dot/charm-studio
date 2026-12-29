@@ -273,6 +273,13 @@ def flow_text(categories: List[Dict[str, Any]], chart: str = "") -> str:
     return json.dumps(flow_json(categories, chart), ensure_ascii=False, separators=(",", ":"))
 
 
+def _short(charm: str) -> str:
+    """A charm for its box of 20 letters: "46 (Red heart), 52 (Om)" -> "46, 52". Never a part of one: too long is left
+    out, and what is saved stays."""
+    short = charm if len(charm) <= 20 else re.sub(r"\s*\([^)]*\)", "", charm)
+    return short if len(short) <= 20 else ""
+
+
 def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str, str]:
     """The form's starting data from what the chat already has: 'Pen: Asha | Diary: Asha' and '31' (or '31, 12')
     fill item 1, 2, ... in order. Every key is sent (Meta wants all the data the first screen declares)."""
@@ -281,7 +288,15 @@ def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str,
     parts = [p.strip() for p in (product_name or "").split(" | ") if p.split(":", 1)[-1].strip()]
     tagged = [re.match(r"(?!front|back)([A-Za-z &]{2,30}?)\s*:\s*(.+)$", p, re.I) for p in parts]
     charms = [c.split(":", 1)[-1].strip() for c in re.split(r"\s*\|\s*", charm or "")]
-    if len(charms) != len(parts):  # "31, 12": one after the other
+    own = [c.split(":", 1)[0].strip().lower() if ":" in c else "" for c in re.split(r"\s*\|\s*", charm or "")]
+    names_own = [m.group(1).lower() if m else "" for m in tagged]
+    if all(own) and all(names_own) and own != names_own and set(own) <= set(names_own):
+        waiting = list(zip(own, charms))  # "Wallet: 5 | Passport cover: 46": each charm goes in its own item's box
+        charms = []
+        for x in names_own:
+            at = next((k for k, (o, _) in enumerate(waiting) if o == x), None)
+            charms.append(waiting.pop(at)[1] if at is not None else "")
+    elif len(charms) != len(parts):  # "31, 12": one after the other
         charms = [c.split(":", 1)[-1].strip() for c in re.split(r"\s*[,|]\s*", charm or "") if c.strip()]
     labels = [m.group(1).lower() if m else "" for m in tagged]
     kinds = list(dict.fromkeys(labels))
@@ -298,16 +313,21 @@ def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str,
     put = lambda slot, n, f: _key(slot, f if n == 1 else f"s{n}_{f}")  # noqa: E731
     for (slot, n), part, m in zip(places, parts, tagged):
         name = (m.group(2) if m else part).strip()
-        if slot and sets > MAX_SETS and n > 1:
+        name = "" if name == "-" else name  # its name isn't given yet: an empty box
+        two = re.match(r"Front: (.*?), Back: (.*)$", name)
+        if slot and n == 1 and two and max(map(len, two.groups())) <= NAME_CHARS:
+            data[put(slot, n, "name")], data[put(slot, n, "back")] = two.groups()
+        elif slot and sets > MAX_SETS and n > 1:
             more.setdefault(slot, {}).setdefault(n, ["", ""])[0] = name
         elif slot and n <= MAX_SETS and len(name) <= NAME_CHARS:  # a longer saved name is kept unless a new one is typed
             data[put(slot, n, "name")] = name
     for i, c in enumerate(charms):
-        slot, n = places[i] if i < len(places) and len(charms) == len(parts) else (SLOTS[i] if i < len(SLOTS) and sets == 1 else "", 1)
+        slot, n = places[i] if i < len(places) and len(charms) == len(parts) else (
+            SLOTS[i] if i < len(SLOTS) and (sets == 1 or len(charms) == 1) else "", 1)  # one charm for all: Set 1's box
         if slot and sets > MAX_SETS and n > 1 and c not in ("", "-"):
-            more.setdefault(slot, {}).setdefault(n, ["", ""])[1] = c[:20]
+            more.setdefault(slot, {}).setdefault(n, ["", ""])[1] = _short(c)
         elif slot and n <= MAX_SETS and c not in ("", "-"):
-            data[put(slot, n, "charm")] = c[:20]
+            data[put(slot, n, "charm")] = _short(c)
     for slot, got in more.items():
         data[_key(slot, MORE)] = "\n".join(", ".join(filter(None, got.get(n, ["", ""]))) for n in range(2, sets + 1))
     return data
@@ -317,16 +337,32 @@ def _more_lines(raw: Any, sets: int, sig: Tuple[int, int, str]) -> Dict[int, Tup
     """The lines box: one line a set from Set 2, "name, charm" -> {2: (name, charm), ...}."""
     out: Dict[int, Tuple[str, str]] = {}
     lines = [x.strip() for x in re.split(r"[\n;]", str(raw or "")) if not str(raw or "").startswith("${")]
-    for n, line in zip(range(2, sets + 1), lines):
-        bits = [b.strip() for b in line.split(",") if b.strip()]
-        name = charm = ""
-        if sig[0] and sig[1] and bits and re.fullmatch(r"\d{1,2}", bits[-1]):
-            name, charm = ", ".join(bits[:-1]), bits[-1]
-        elif sig[0]:
-            name = ", ".join(bits)
-        elif sig[1]:
-            charm = ", ".join(bits)
-        out[n] = (" ".join(name.split())[:40], charm[:20])
+    while lines and not lines[-1]:
+        lines.pop()
+    if len(lines) == 1 and sig[0]:  # "Ravi, Meena, Dev": all names on one line
+        names = [x.strip() for x in lines[0].split(",") if x.strip()]
+        if len(names) == sets - 1 and not any(re.fullmatch(r"\d+", x) for x in names):
+            lines = names
+    told = [re.match(r"(?:set\s*)?(\d{1,2})\s*[.):\-]\s*(?=\D|\d+$)", x, re.I) for x in lines]  # "3. Meena", "Set 3: Meena"
+    numbers = [int(m.group(1)) for m in told if m]
+    if not numbers or len(numbers) != sum(map(bool, lines)) or len(set(numbers)) != len(numbers) or max(numbers) > sets:
+        places = range(2, sets + 1)  # not a numbered list: one line after the other
+        numbered = False
+    else:  # their own numbers; a list 1 to 11 for sets 2 to 12 starts at Set 2
+        shift = 1 if sorted(numbers) == list(range(1, sets)) else 0
+        places, numbered = [int(m.group(1)) + shift if m else 0 for m in told], True
+    for n, line, m in zip(places, lines, told):
+        line = line[m.end():] if m and numbered else line
+        name, charm = line.strip(" ,-"), ""
+        if sig[1]:
+            # after a comma, a dash or the word charm; "Virat 18" is a name with a number in it
+            c = re.search(r"(?:(?:^|[,\s\-]+)charms?\s*(?:no\.?|number)?\s*[:#\-]?\s*|^|\s*,\s*|\s+-\s*)(\d{1,2}(?:\s*[,&]\s*\d{1,2})*)\s*(?:\([^)]*\))?$", name, re.I)
+            if not sig[0]:
+                name, charm = "", c.group(1) if c else name
+            elif c:
+                name, charm = name[:c.start()].strip(" ,-"), c.group(1)
+        if n > 1 and (name or charm or not numbered):
+            out[n] = (" ".join(name.split())[:100], charm[:20])
     return out
 
 
@@ -456,12 +492,13 @@ def parse_items(text: str) -> List[Dict[str, str]]:
             ("name", "Name"), ("charm", "Charm"), ("colour", "Colour"), ("xname", "Extra name"), ("xcharm", "Extra charm"),
             ("caption", "Caption passport cover"))}
         front, back = _field(m.group(2), "Front side"), _field(m.group(2), "Back side")
-        name = f"Front: {front}, Back: {back}" if front and back else front or got["name"]
+        name = f"Front: {front}, Back: {back}" if front and back else front or back or got["name"]
         if got["caption"] != "yes" and re.search(r"passport", m.group(1), re.I) and " / " in name:
             # the 2nd and 3rd name boxes are free on a Caption passport cover only: else extra names (Rs 20 each)
             name, *more = [x.strip() for x in name.split(" / ") if x.strip()] or [""]
             got["xname"] = " | ".join(more + ([got["xname"]] if got["xname"] else []))
-        out.append({"title": m.group(1), **got, "name": "" if name == "-" else name})
+        out.append({"title": m.group(1), **got, "name": "" if name == "-" else name,
+                    "side": "" if bool(front) == bool(back) else "Front" if front else "Back"})
     return out
 
 
@@ -478,7 +515,7 @@ def parse_sets(text: str) -> List[Dict[str, Any]]:
             rest = m.group(2)
             field = lambda k: _field(rest, k)  # noqa: E731
             front, back = field("Front side"), field("Back side")
-            name = f"Front: {front}, Back: {back}" if front and back else front or field("Name")
+            name = f"Front: {front}, Back: {back}" if front and back else front or back or field("Name")
             items.append({"title": m.group(1), "names": ["" if name == "-" else name] + [SAME] * (sets - 1),
                           "charms": [field("Charm")] + [SAME] * (sets - 1), "colour": field("Colour")})
     seen: Dict[int, int] = {}  # the n-th line of a set is its n-th item with boxes

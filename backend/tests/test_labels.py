@@ -17,7 +17,7 @@ os.environ.setdefault("AI_PROVIDER", "anthropic")
 
 import label_pdf  # noqa: E402
 import pymupdf  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 
 passed = 0
 

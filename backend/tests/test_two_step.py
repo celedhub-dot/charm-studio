@@ -23,7 +23,7 @@ os.environ.update({"DB_SCHEMA": SCHEMA, "AUTH_SECRET": secrets.token_urlsafe(48)
                    "OLLAMA_API_KEY": "", "RESET_PASSWORD": "", "RESEND_API_KEY": "re_test_fake", "FRONTEND_URL": "http://localhost:3000",
                    "WA_NUMBERS": ""})
 
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 import security  # noqa: E402
 import employees  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

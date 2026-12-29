@@ -6,7 +6,7 @@ from pathlib import Path
 
 os.environ.setdefault("DATABASE_URL", "postgresql://unused@localhost:5432/unused")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 
 builds = []
 

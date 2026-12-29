@@ -1,6 +1,6 @@
 """Draws the label PDFs to print: the customisation box under each label, and the engraving list in front.
 
-A day's labels take a lot of work, so server.py runs this file as a separate program (make_filled_pdf): while it draws,
+A day's labels take a lot of work, so the app runs this file as a separate program (make_filled_pdf): while it draws,
 the server keeps answering the app, WhatsApp and Render's health check. On Render's free plan a busy server that doesn't
 answer for 5 seconds is restarted, which showed up as "Network Error" in Label Studio.
 Keep the imports light: they're loaded again for every PDF."""

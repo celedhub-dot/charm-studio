@@ -8,14 +8,14 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription, Badge, RowsS
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/overlays";
 import { Button } from "./ui/button";
 
-// Owner (26 Dec 2026): every label is one order. Real: details given, or none needed. Fake: a name or charm is needed and none came.
+// Owner (26 and 29 Dec 2026): every uploaded label is one order, also when its finished PDF was never downloaded.
+// Real: details given, or none needed. Fake: a name or charm is needed and none came.
 const REAL = "#2a78d6";
 const FAKE = "#e0662f";
 const COD = "#d92d20"; // Fake COD is red everywhere (owner, 26 Dec 2026)
 const PREPAID = "#f0a020";
 const UNKNOWN = "#a8a698";
-const MARKET_COLOR = { flipkart: "#4a3aa7", meesho: "#c2408a" };
-const MARKET = { flipkart: "Flipkart", meesho: "Meesho" };
+const MARKET = { flipkart: "Flipkart", meesho: "Meesho", amazon: "Amazon" };
 const SHOP = { celed: "CELED HUB", meestuffs: "Meestuffs", unknown: "Shop not known" };
 const PAY = { cod: "COD", prepaid: "Prepaid", unknown: "COD / Prepaid not known" };
 const SHOP_STYLE = { celed: "border-forest-200 bg-forest-50 text-forest", meestuffs: "border-violet-200 bg-violet-50 text-violet-800", unknown: "border-line bg-sand text-muted" };
@@ -79,7 +79,7 @@ function ShopTable({ shop, day, unknown, onOpen }) {
             </tr>
           </thead>
           <tbody>
-            {Object.keys(MARKET).map((m) => row(MARKET[m], shop.markets[m], m))}
+            {Object.keys(MARKET).filter((m) => m !== "amazon" || shop.markets[m]?.total > 0).map((m) => row(MARKET[m], shop.markets[m], m))}
             {row("Total", shop, "")}
           </tbody>
         </table>
@@ -138,24 +138,23 @@ const PARTS = [
   { key: "unknown", name: "Fake, COD / Prepaid not known", color: UNKNOWN, ink: "#1F2A1B", filter: { kind: "fake", pay: "unknown" } },
 ];
 
-// One marketplace, one column a day, every part with its number in the bar (beside it when the part is too thin).
-function DayChart({ days, market, parts, shops, height, note, onOpen, testId }) {
+// One shop or marketplace, one column a day, every part with its number in the bar (beside it when the part is too thin).
+// `of` gives a day's counts; `filter` opens the orders of what the graph shows; `most` sets the same scale for graphs side by side.
+function DayChart({ days, of, name, sub, parts, height, note, filter, most, onOpen, testId }) {
   const [at, setAt] = useState(null);
-  const most = Math.max(1, ...days.flatMap((d) => Object.keys(MARKET).map((m) => d[m].total))); // same scale for both
   const step = [5, 10, 20, 25, 50, 100, 200, 500, 1000, 5000].find((s) => most / s <= 4) || Math.ceil(most / 4);
   const top = Math.ceil(most / step) * step;
-  const W = 460, H = height, L = 30, B = 34, T = parts.length > 1 ? 32 : 12, slot = (W - L - 6) / days.length, bar = 34;
+  const W = 460, H = height, L = 30, B = 34, T = 32, slot = (W - L - 6) / days.length, bar = 34;
   const y = (v) => T + (H - T - B) * (1 - v / top);
-  const stacked = parts.length > 1;
   return (
     <figure className="min-w-0" data-testid={testId}>
       <figcaption className="mb-2 text-ink">
-        <span className="font-heading text-lg font-extrabold">{MARKET[market]}</span>{" "}
-        <span className="text-sm font-bold text-muted">({shops})</span>
+        <span className="font-heading text-lg font-extrabold">{name}</span>
+        {sub && <span className="text-sm font-bold text-muted"> ({sub})</span>}
         <span className="block text-sm text-muted">{note}</span>
       </figcaption>
       <div className="relative">
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="group" aria-label={`${MARKET[market]} (${shops}), last 7 days`}>
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="group" aria-label={`${name}${sub ? ` (${sub})` : ""}, last 7 days`}>
           {Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step).map((v) => (
             <g key={v}>
               <line x1={L} x2={W} y1={y(v)} y2={y(v)} stroke={v ? "#EDE9E0" : "#B9B4A7"} />
@@ -163,10 +162,10 @@ function DayChart({ days, market, parts, shops, height, note, onOpen, testId }) 
             </g>
           ))}
           {days.map((d, i) => {
-            const c = d[market], x = L + slot * i + (slot - bar) / 2;
+            const c = of(d), x = L + slot * i + (slot - bar) / 2;
             const shown = parts.filter((p) => c[p.key] > 0);
             let sum = 0, beside = Infinity;
-            const open = onOpen && c.total ? (more) => onOpen({ day: d.date, market, ...more }) : undefined;
+            const open = onOpen && c.total ? (more) => onOpen({ day: d.date, ...filter, ...more }) : undefined;
             const tell = `${dayName(d.date, { weekday: "long", day: "numeric", month: "short" })}: ${parts.map((p) => `${c[p.key]} ${p.name}`).join(", ")}`;
             return (
               <g key={d.date} tabIndex={0} role={open ? "button" : "img"} aria-label={tell} onClick={open && (() => open({}))} style={{ cursor: open ? "pointer" : "default", outline: "none" }}
@@ -180,7 +179,7 @@ function DayChart({ days, market, parts, shops, height, note, onOpen, testId }) 
                   const mid = a + h / 2;
                   if (!inside) beside = Math.min(mid, beside - 11);
                   return (
-                    <g key={p.key} onClick={open && stacked ? (e) => { e.stopPropagation(); open(p.filter); } : undefined}>
+                    <g key={p.key} onClick={open ? (e) => { e.stopPropagation(); open(p.filter); } : undefined}>
                       <path d={`M${x},${from}V${a + rad}Q${x},${a} ${x + rad},${a}H${x + bar - rad}Q${x + bar},${a} ${x + bar},${a + rad}V${from}Z`} fill={p.color} />
                       {k > 0 && <rect x={x} width={bar} y={from - 1} height={2} fill="#fff" />}
                       <text x={inside ? x + bar / 2 : x + bar + 2} y={(inside ? mid : beside) + 4} textAnchor={inside ? "middle" : "start"}
@@ -188,7 +187,7 @@ function DayChart({ days, market, parts, shops, height, note, onOpen, testId }) 
                     </g>
                   );
                 })}
-                {stacked && c.total > 0 && (
+                {c.total > 0 && (
                   <text x={x + bar / 2} y={y(c.total) - 19} textAnchor="middle" fontSize="11" fontWeight="700" fill="#1F2A1B">
                     {num(c.total)}<tspan x={x + bar / 2} dy="13">Fake {num(c.fake)}</tspan>
                   </text>
@@ -203,8 +202,8 @@ function DayChart({ days, market, parts, shops, height, note, onOpen, testId }) 
           <div className="pointer-events-none absolute -top-2 z-10 whitespace-nowrap rounded-lg border border-line bg-white px-3 py-2 text-xs shadow-lift"
             style={at < days.length / 2 ? { left: `${((L + slot * (at + 1)) / W) * 100}%` } : { right: `${((W - L - slot * at) / W) * 100}%` }}>
             <div className="font-semibold text-ink">{dayName(days[at].date, { weekday: "short", day: "numeric", month: "short" })}</div>
-            {parts.filter((p) => p.key !== "unknown" || days[at][market].unknown > 0).map((p) => (
-              <div key={p.key} className="flex items-center gap-1.5"><Dot color={p.color} /><b className="tabular-nums">{num(days[at][market][p.key])}</b> {p.name}</div>
+            {parts.filter((p) => p.key !== "unknown" || of(days[at]).unknown > 0).map((p) => (
+              <div key={p.key} className="flex items-center gap-1.5"><Dot color={p.color} /><b className="tabular-nums">{num(of(days[at])[p.key])}</b> {p.name}</div>
             ))}
           </div>
         )}
@@ -213,61 +212,99 @@ function DayChart({ days, market, parts, shops, height, note, onOpen, testId }) 
   );
 }
 
-// Two graphs of the last 7 days, each for Flipkart and Meesho: all orders of the day, and the same split in real and fake.
+function Legend({ parts }) {
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-ink">
+      {parts.map((p) => <span key={p.key} className="inline-flex items-center gap-1.5"><Dot color={p.color} />{p.name}</span>)}
+    </div>
+  );
+}
+
+// The same numbers as a table. columns: [{ name, of }]
+function DayTable({ days, columns, parts, wide }) {
+  return (
+    <details className={wide ? "min-w-0 text-sm lg:col-span-2" : "min-w-0 text-sm"}>
+      <summary className="cursor-pointer text-forest">Show as a table</summary>
+      <div className="overflow-x-auto">
+        <table className="mt-2 w-full text-right tabular-nums">
+          <thead className="text-xs text-muted">
+            <tr><th className="py-1 text-left font-medium">Day</th>{columns.flatMap((c) => parts.map((p) => <th key={c.name + p.key} className="px-2 font-medium">{[c.name, p.name].filter(Boolean).join(" ")}</th>))}</tr>
+          </thead>
+          <tbody>
+            {days.map((d) => (
+              <tr key={d.date} className="border-t border-line">
+                <th scope="row" className="whitespace-nowrap py-1.5 text-left font-medium">{dayName(d.date, { weekday: "short", day: "numeric", month: "short" })}</th>
+                {columns.flatMap((c) => parts.map((p) => <td key={c.name + p.key} className="px-2">{c.of(d)[p.key]}</td>))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
+const TREND_TITLE = "Real and Fake each day, last 7 days";
+const TREND_TEXT = "On top of each bar: all orders of that day, and how many are fake.";
+const TREND_MARKETS = ["flipkart", "meesho"];
+const TREND_SHOPS = ["celed", "meestuffs"];
+
+// The last 7 days in real and fake: a graph for each shop (owner, 29 Dec 2026), then one for each marketplace.
 function Trend({ days, shops, onOpen }) {
-  const markets = Object.keys(MARKET);
-  const sum = (m, k) => days.reduce((a, d) => a + d[m][k], 0);
+  const week = (of, k) => days.reduce((a, d) => a + (of(d)?.[k] || 0), 0);
+  const highest = (ofs) => Math.max(1, ...days.flatMap((d) => ofs.map((of) => of(d).total)));
+  const partsOf = (ofs) => PARTS.filter((p) => p.key !== "unknown" || ofs.some((of) => week(of, "unknown") > 0));
+  const note = (of) => `${num(week(of, "real"))} real, ${num(week(of, "fake"))} fake (${num(week(of, "cod"))} COD) in 7 days`;
   const names = { celed: "CELED", meestuffs: "Meestuffs", unknown: "shop not known" };
-  const whose = (m) => (shops?.[m]?.length ? shops[m] : ["celed", "meestuffs"]).map((k) => names[k]).join(" + ");
-  const parts = PARTS.filter((p) => p.key !== "unknown" || markets.some((m) => sum(m, "unknown") > 0));
+  const whose = (m) => (shops?.[m]?.length ? shops[m] : TREND_SHOPS).map((k) => names[k]).join(" + ");
+  const market = Object.fromEntries(TREND_MARKETS.map((m) => [m, (d) => d[m]]));
+  const parts = partsOf(Object.values(market));
+  const noShop = week((d) => d.shops?.unknown, "total");
+  const amazon = week((d) => d.amazon, "total");
   return (
     <>
-      <Card data-testid="label-daily">
-        <CardHeader>
-          <CardTitle>Orders each day, last 7 days</CardTitle>
-          <CardDescription>All label orders, real and fake together. The last bar is today.</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-6 lg:grid-cols-2">
-          {markets.map((m) => (
-            <DayChart key={m} days={days} market={m} shops={whose(m)} height={220} onOpen={onOpen} testId={`daily-${m}`}
-              note={`${num(sum(m, "total"))} orders in 7 days, ${num(days[days.length - 1][m].total)} today`}
-              parts={[{ key: "total", name: "orders", color: MARKET_COLOR[m], ink: "#fff", filter: {} }]} />
-          ))}
-        </CardContent>
-      </Card>
+      {days.every((d) => d.shops) && (
+        <div className="grid gap-4 xl:grid-cols-2">
+          {TREND_SHOPS.map((shop) => {
+            const of = (d) => d.shops[shop];
+            const own = partsOf([of]);
+            return (
+              <Card key={shop} data-testid={`label-trend-${shop}`}>
+                <CardHeader className="gap-2">
+                  <CardTitle>{SHOP[shop]}: {TREND_TITLE}</CardTitle>
+                  <CardDescription>{TREND_TEXT}</CardDescription>
+                  <Legend parts={own} />
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                  <DayChart days={days} of={of} name={SHOP[shop]} sub="all marketplaces" height={340} most={highest([of])} filter={{ shop }} onOpen={onOpen}
+                    testId={`trend-${shop}`} parts={own} note={note(of)} />
+                  <DayTable days={days} columns={[{ name: "", of }]} parts={own} />
+                </CardContent>
+              </Card>
+            );
+          })}
+          {noShop > 0 && (
+            <p className="text-xs text-muted xl:col-span-2" data-testid="trend-no-shop">
+              {num(noShop)} orders of these days have no shop name on their label, so they are in neither graph.
+            </p>
+          )}
+        </div>
+      )}
       <Card data-testid="label-trend">
         <CardHeader className="flex-row flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle>Real and Fake each day, last 7 days</CardTitle>
-            <CardDescription>On top of each bar: all orders of that day, and how many are fake.</CardDescription>
+            <CardTitle>Flipkart and Meesho: {TREND_TITLE}</CardTitle>
+            <CardDescription>{TREND_TEXT}</CardDescription>
           </div>
-          <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-ink">
-            {parts.map((p) => <span key={p.key} className="inline-flex items-center gap-1.5"><Dot color={p.color} />{p.name}</span>)}
-          </div>
+          <Legend parts={parts} />
         </CardHeader>
         <CardContent className="grid gap-6 lg:grid-cols-2">
-          {markets.map((m) => (
-            <DayChart key={m} days={days} market={m} shops={whose(m)} height={340} onOpen={onOpen} testId={`trend-${m}`} parts={parts}
-              note={`${num(sum(m, "real"))} real, ${num(sum(m, "fake"))} fake (${num(sum(m, "cod"))} COD) in 7 days`} />
+          {TREND_MARKETS.map((m) => (
+            <DayChart key={m} days={days} of={market[m]} name={MARKET[m]} sub={whose(m)} height={340} most={highest(Object.values(market))} filter={{ market: m }} onOpen={onOpen}
+              testId={`trend-${m}`} parts={parts} note={note(market[m])} />
           ))}
-          <details className="min-w-0 text-sm lg:col-span-2">
-            <summary className="cursor-pointer text-forest">Show as a table</summary>
-            <div className="overflow-x-auto">
-              <table className="mt-2 w-full text-right tabular-nums">
-                <thead className="text-xs text-muted">
-                  <tr><th className="py-1 text-left font-medium">Day</th>{markets.flatMap((m) => parts.map((p) => <th key={m + p.key} className="px-2 font-medium">{MARKET[m]} {p.name}</th>))}</tr>
-                </thead>
-                <tbody>
-                  {days.map((d) => (
-                    <tr key={d.date} className="border-t border-line">
-                      <th scope="row" className="whitespace-nowrap py-1.5 text-left font-medium">{dayName(d.date, { weekday: "short", day: "numeric", month: "short" })}</th>
-                      {markets.flatMap((m) => parts.map((p) => <td key={m + p.key} className="px-2">{d[m][p.key]}</td>))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </details>
+          {amazon > 0 && <p className="text-xs text-muted lg:col-span-2">Amazon had {num(amazon)} {amazon === 1 ? "order" : "orders"} in these 7 days, counted in the numbers and shop graphs above.</p>}
+          <DayTable wide days={days} columns={TREND_MARKETS.map((m) => ({ name: MARKET[m], of: market[m] }))} parts={parts} />
         </CardContent>
       </Card>
     </>
@@ -292,7 +329,7 @@ function OrderRow({ o }) {
           <Badge variant={o.real ? "default" : "accent"}>{o.real ? "Real" : "Fake"}</Badge>
           <Badge variant={o.payment === "cod" ? "danger" : "neutral"} className={!o.real && o.payment === "cod" ? "bg-red-600 text-white" : ""}>{o.payment ? PAY[o.payment] : "Payment not known"}</Badge>
         </div>
-        <div className="mt-1 text-xs text-muted">{SHOP[o.shop]} · {MARKET[o.market]} · Label {o.day && dayName(o.day, { day: "numeric", month: "short" })}</div>
+        <div className="mt-1 text-xs text-muted">{SHOP[o.shop]} · {MARKET[o.market] || "Marketplace not known"} · Label {o.day && dayName(o.day, { day: "numeric", month: "short" })}</div>
         <div className="mt-1 text-ink">{o.product || o.sku || "Product not read from the label"} <span className="text-muted">× {o.qty}</span></div>
         {(o.name || o.charm) && <div className="mt-0.5 text-xs text-muted">{[o.name && `Name: ${o.name}`, o.charm && `Charm: ${o.charm}`].filter(Boolean).join(" · ")}</div>}
       </div>
@@ -375,13 +412,13 @@ export default function LabelOrders({ counts }) {
       <div>
         <h2 className="font-heading text-xl font-extrabold text-ink">Orders by label</h2>
         <p className="text-sm text-muted">
-          <b className="text-ink">Real:</b> a name or charm is given, or the product needs none. <b className="text-ink">Fake:</b> a name or charm is needed and none is given.
+          Every uploaded label is counted, one for each Order ID. <b className="text-ink">Real:</b> a name or charm is given, or the product needs none. <b className="text-ink">Fake:</b> a name or charm is needed and none is given.
           {onOpen && " Click any number to see its orders."}
         </p>
       </div>
       <div className="grid gap-4 xl:grid-cols-2">
         <Panel title="Total label orders" data={counts.total} day="" onOpen={onOpen}
-          note={counts.since && `Counts every label saved since ${dayName(counts.since, { day: "numeric", month: "short", year: "numeric" })}.`} />
+          note={counts.since && `Counts every label uploaded since ${dayName(counts.since, { day: "numeric", month: "short", year: "numeric" })}.`} />
         <Panel title="Today's label orders" data={counts.today} day="today" onOpen={onOpen} />
       </div>
       <Trend days={counts.days} shops={counts.days_shops} onOpen={onOpen} />

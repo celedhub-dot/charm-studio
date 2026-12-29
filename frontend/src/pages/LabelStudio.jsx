@@ -439,6 +439,7 @@ export default function LabelStudio() {
       setAnalysis(res);
       setNewSkus(res.new_skus || []);
       setSkusOpen((res.new_skus || []).length > 0);
+      window.dispatchEvent(new Event("skus-changed")); // the number beside Products & SKUs
       setOrders(all.list);
       toast.success(`Analysed ${res.summary.total_pages} pages`);
     } catch (e) {

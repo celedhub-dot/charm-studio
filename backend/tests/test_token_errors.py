@@ -17,7 +17,7 @@ sys.path.insert(0, str(BACKEND))
 load_dotenv(BACKEND / ".env")
 os.environ["ANTHROPIC_API_KEY"] = ""
 
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 
 passed = 0

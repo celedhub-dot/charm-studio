@@ -35,7 +35,7 @@ async def sql(query, *args):
         await conn.close()
 
 
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 passed = 0

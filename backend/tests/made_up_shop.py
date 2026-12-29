@@ -39,7 +39,7 @@ class Shop:
         self.turn, self.reason, self.question, self.read = {"action": "silent"}, "none", "", []
         self.refuse = None  # what WhatsApp answers instead of "sent": (status, body)
         asyncio.run(self.sql(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE'))
-        import server
+        from whole_app import server
         self.server = server
         self.real_ai = server.claude_text
         server.claude_text, server.localize_reply, server.ai_ready = self._ai, self._same, lambda: True

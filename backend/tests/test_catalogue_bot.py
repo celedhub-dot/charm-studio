@@ -43,7 +43,7 @@ async def sql_exec(q, *args):
 
 
 import catalogue as cat  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 sent, ai_calls, ocr_calls = [], [], []

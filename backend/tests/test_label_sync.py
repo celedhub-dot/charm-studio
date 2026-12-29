@@ -13,6 +13,7 @@ import secrets
 import sys
 import threading
 import time
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -40,7 +41,7 @@ asyncio.run(on_db(f'DROP SCHEMA IF EXISTS "{SCHEMA}" CASCADE'))
 
 import label_sync as S  # noqa: E402
 import pymupdf  # noqa: E402
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 passed = 0
@@ -185,12 +186,14 @@ class Fake(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(out)
 
-    asked = []
+    asked, old = [], False
 
     def do_GET(self):
         Fake.asked.append(self.path)
         ok = self.headers["authorization"] == "Bearer label_test"
         out = json.dumps({"photos": Fake.photos, "skus": Fake.skus, "codes": [["meesho", OLD, "VL9000000000077"]]}).encode() if self.path == "/api/labelshare" else PNG
+        if Fake.old:  # it answers a question it doesn't know like a visitor's
+            ok, out = False, b'{"error":"Please sign in."}'
         self.send_response(200 if ok else 401)
         self.send_header("content-length", str(len(out)))
         self.end_headers()
@@ -215,6 +218,7 @@ def until(cond, what):
     raise AssertionError(f"FAILED: waited for {what}")
 
 
+server.SHARE_LOOK_S = 9999  # here the questions are asked by the test
 with TestClient(server.app) as client:
     tok = client.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]
     tok = client.post("/api/account/setup", headers={"Authorization": f"Bearer {tok}"},
@@ -264,6 +268,12 @@ with TestClient(server.app) as client:
     asyncio.run(on_db(f"""INSERT INTO "{SCHEMA}".catalogue_products (shop, marketplace, product_id, sku, title) VALUES ('CELED HUB', 'flipkart', 'P1', 'Test-Wallet', 'Wallet'), ('CELED HUB', 'meesho', 'P2', 'No-Photo', 'Pen')"""))
     asyncio.run(on_db(f"""DELETE FROM "{SCHEMA}".app_settings WHERE key = 'business_os_next'"""))
     server._photos.update(next=0.0, map=None)
+    sync = lambda: client.get("/api/business-os/sync", headers=head).json()  # noqa: E731
+    check(sync()["took"] == "" and not Fake.asked and sync()["sent"] and sync()["waiting"] == 0, "nothing asked yet; the labels are sent", sync())
+    client.portal.call(server.fresh_photos)
+    check(Fake.asked == ["/api/labelshare"] and sync()["took_from"] == "online" and sync()["error"] == "", "asked by itself, and the page says when", sync())
+    client.portal.call(server.fresh_photos)
+    check(len(Fake.asked) == 1 and 2.9 < (datetime.fromisoformat(sync()["next"]) - datetime.fromisoformat(sync()["asked"])).total_seconds() / 3600 < 3.1, "not again before 3 hours", sync())
     r = record(sku="test-wallet", channel="flipkart")
     check(r["found"] == 1 and [r["labels"][0][k] for k in ("code", "order_id", "sku", "buyer", "photo")] == ["FMPP0000000001", F1, "Test-Wallet", "Second Buyer", PIC], "the labels of one SKU", r)
     check(record(q="VL0000000000001")["labels"][0]["custom"] == "Asha, Charm: Heart", "found by its barcode number, with the customisation")
@@ -306,6 +316,21 @@ with TestClient(server.app) as client:
     after = sorted(tuple(r) for r in asyncio.run(on_db(f'SELECT shop, marketplace, product_id, sku, title, products_fixed FROM "{SCHEMA}".catalogue_products')))
     check([r for r in after if r[3] != "new-one"] == products, "nothing saved in Products was changed")
 
+    print("When it doesn't answer")
+    now = lambda: client.post("/api/business-os/sync", headers=head)  # noqa: E731
+    n, took = len(Fake.asked), sync()["took"]
+    check(now().status_code == 200 and len(Fake.asked) == n, "Sync now asks at most once a minute")
+    Fake.old = True
+    server._photos.update(asked=0.0)
+    r = now().json()
+    check("older version" in r["error"] and not r["online"] and r["took"] == took, "an older version there: said on the page", r)
+    check(0.9 < (datetime.fromisoformat(r["next"]) - datetime.fromisoformat(r["asked"])).total_seconds() / 3600 < 1.1, "asked again after an hour, not after a day")
+    Fake.old = False
+    server._photos.update(asked=0.0)
+    r = now().json()
+    check(r["error"] == "" and r["online"] and r["took"] > took, "and all is well again", r)
+    check(client.get("/api/business-os/sync").status_code == 401 and client.post("/api/business-os/sync").status_code == 401, "only after login")
+
     print("Photos and SKUs from the app on the PC")
     n, pic, big = len(Fake.asked), "c" * 24 + ".png", pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 1200, 800))
     big.clear_with(90)
@@ -327,6 +352,7 @@ with TestClient(server.app) as client:
     check(pic not in share(photos={"pc-one": pic})["photos"] and fresh()["PC-One"]["photo"] == pic, "it is asked for once, and shown with the new SKU")
     share(codes=[[F2, "fmpp0000000099"]])
     check(record(q=F2)["labels"][0]["code"] == "FMPP0000000099", "an old label gets its barcode number")
+    check(sync()["took_from"] == "pc", "the page says that it came from the PC")
     check(fresh()["PC-One"]["source"] == "bos" and server._photos["map"].get("new-one") == PIC, "photos that only the online app knows stay")
     check(len(Fake.asked) == n, "all without a question to the online app", Fake.asked[n:])
     check(client.post("/api/business-os/share", json={}).status_code == 401 and client.post("/api/business-os/photos", json={"files": {}}).status_code == 401, "only after login")

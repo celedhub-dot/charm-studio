@@ -27,7 +27,7 @@ if not os.environ.get("ANTHROPIC_API_KEY", "").strip():
     print("SKIPPED: put ANTHROPIC_API_KEY=sk-ant-... in backend/.env to run the live check.")
     sys.exit(0)
 
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 
 # name -> (model, effort). "low" is what the bots use today; the Extract page uses ANTHROPIC_EXTRACT_* settings.
 SETUPS = {

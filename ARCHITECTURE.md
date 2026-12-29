@@ -13,7 +13,7 @@ How Charm.Studio is built, how data moves through it, and why it is shaped this 
                                        v
   Meta WhatsApp ──webhook──> ┌────────────────────────────┐ ──> Anthropic API (Claude)
   Cloud API  <──send msg──── │  Render: FastAPI (uvicorn) │      or Ollama (Anthropic-compatible)
-                             │  backend/server.py         │
+                             │  backend/ (server.py)      │
                              └─────────────┬──────────────┘
                                            │ asyncpg pool (TLS, Session pooler)
                                            v
@@ -27,30 +27,83 @@ How Charm.Studio is built, how data moves through it, and why it is shaped this 
 | Part | Tech | Hosted on | Source |
 |---|---|---|---|
 | Frontend | React 18, React Router 7, Tailwind 3, Radix (shadcn-style), Phosphor icons, Sonner, axios, Papa Parse | Vercel (static build + SPA rewrite) | `frontend/` |
-| Backend | Python, FastAPI, asyncpg, PyMuPDF, httpx, Anthropic SDK | Render web service | `backend/server.py` |
+| Backend | Python, FastAPI, asyncpg, PyMuPDF, httpx, Anthropic SDK | Render web service | `backend/` (started from `server.py`) |
 | Database | Postgres | Supabase | `backend/schema.sql` |
-| AI | Claude `claude-sonnet-5-5` (default) or an Ollama model | Anthropic / Ollama Cloud | `claude_text()` in `server.py` |
-| Messaging | WhatsApp Cloud API (Graph API) | Meta | `/api/wa/*` in `server.py` |
+| AI | Claude `claude-sonnet-5-5` (default) or an Ollama model | Anthropic / Ollama Cloud | `claude_text()` in `backend/ai.py` |
+| Messaging | WhatsApp Cloud API (Graph API) | Meta | `backend/whatsapp.py`, webhook `/api/wa/*` |
 
 The backend is a single stateless process. All durable state lives in Postgres, so Render can restart or redeploy it at any time.
 
 ## Backend
 
-`backend/server.py` holds the app; `backend/security.py` holds the crypto helpers (scrypt password hashing, HMAC token signing, AES-GCM `SecretBox`, password rules) with no app imports, so it can be reviewed on its own. `server.py` is split into sections in this order:
+Until December 2026 almost everything was in `server.py` (12,671 lines). Now a file only uses files above it in this table, and `tests/test_files.py` checks that:
 
-1. **Setup**: loads `.env`, defines `SCHEMA_SQL` from `schema.sql`.
-2. **Configuration and caches**: env-based config (`AUTH_SECRET`, `RESET_PASSWORD`, Resend, CORS, legacy `WA_*`), and in-memory caches `ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS`, reloaded from the database at startup and after every change (single process).
-3. **App and lifespan**: creates the asyncpg pool (optionally in `DB_SCHEMA`), runs `schema.sql` (idempotent), loads the caches, and imports legacy `WA_*` numbers once.
-4. **Authentication and account**: login, first-time setup, password change and email reset, profile, sessions, login history (see [Authentication](#authentication) below).
-5. **Models**: Pydantic request bodies (`OrderIn`, `OrderPatch`, `BulkOrders`, `ExtractIn`, `TestSendIn`).
-6. **Orders and stats**: CRUD, search, bulk insert, CSV export, stats.
-7. **AI helpers**: `get_ai()` (provider-aware client), `claude_text()`, JSON parsing, chunking and dedupe.
-8. **AI extraction endpoints**: `/api/extract`, `/api/extract/bulk-file`.
-9. **PDF Label Studio**: ID detection, matching, sticker drawing, `/api/pdf/analyze`, `/api/pdf/annotate`.
-10. **WhatsApp bot**: conversation state machine (wording from `SETTINGS["bot"]`), webhook endpoints, status, test send.
-11. **WhatsApp numbers**: add / edit / pause / delete / check with Meta; tokens encrypted at rest.
-12. **Settings**: shop profile, bot wording, label defaults, system status.
-13. **Middleware**: CORS, including the exposed `X-Matched-Pages`, `X-Not-Found-Pages` and `Content-Disposition` headers.
+| File | What it holds |
+|---|---|
+| `security.py` | Crypto helpers (scrypt password hashing, HMAC token signing, AES-GCM `SecretBox`, password rules); no app imports, so it can be reviewed on its own |
+| `core.py` | Configuration from the environment, the database pool (`open_database()`, `db()`), and what is held in memory: `ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS` |
+| `logins.py` | Who is asking and what they may do: login tokens, staff permissions, the unlock for locked pages, and the three routers |
+| `order_ids.py` | Order IDs and order dates: finding, cleaning and comparing them |
+| `ai.py` | `get_ai()` (provider-aware client), `claude_text()`, reading JSON answers, OCR |
+| `whatsapp.py` | Calls to Meta and 360dialog, sending messages and files, `record_message()` |
+| `products.py` | The product list held in memory (`CATALOGUE`), and which product an SKU is |
+| `pieces.py` | What is on one order: its items, and the name, charm and extras of each |
+| `all_labels.py` | Every uploaded label as one order, with what its product needs: for the Dashboard, the customer database and the returns check |
+| `orders.py` | Saving, changing and reading orders in the database |
+| `form_sync.py` | Keeps the order and query forms at Meta up to date (what stands on them: `order_form.py`, `query_form.py`) |
+| `customer_list.py` | The customer database (its rules: `customers.py`) |
+| `labels.py` | Reading a label PDF, matching each label to its order, and what is printed on it (the drawing: `label_pdf.py`) |
+| `business_os.py` | Sends the uploaded labels to the CELED Business OS, through the table `label_outbox` |
+| `label_record.py` | Every uploaded label with its barcode number, and what the Business OS sends: product photos, new SKUs, barcode numbers |
+| `chat_store.py` | One chat with its messages, the 24-hour window, which number a message goes out from |
+| `templates.py` | Message templates of Meta: reading, filling and sending them |
+| `bot/words.py` | The bot's fixed questions and answers |
+| `bot/language.py` | The customer's language: telling it from the chat, answering in it |
+| `bot/team.py` | Handing a chat to the team |
+| `bot/learning.py` | What the bot learned from the team's own replies |
+| `bot/names_list.py` | The names of an order with many pieces: asking for the missing ones with their numbers, reading a typed or numbered list, front and back |
+| `bot/keep_names.py` | New names, charms and colours next to the saved ones: a short answer never takes the place of a longer list; not clear which piece: ask |
+| `bot/charm.py` | Charms in a chat: which one was meant, the chart picture, charms out of stock, extra pens |
+| `bot/product.py` | Which product a chat is about, what it needs, and sets of items |
+| `bot/details.py` | What is still missing for an order, asking for it, reading a typed answer without AI |
+| `bot/screenshots.py` | Reading order screenshots |
+| `bot/form.py` | A filled order form becomes saved orders |
+| `bot/which_order.py` | Which order a message is about |
+| `bot/reading.py` | Reading the order details out of a whole chat with AI |
+| `bot/inquiry.py` | A question that isn't about the order's details: sorted by AI, handed to the team |
+| `bot/ask_ai.py` | One turn of the bot with AI: what it is told, what comes back |
+| `bot/payment.py` | The payment QR, gift wrap, a payment screenshot |
+| `bot/menu.py` | The menus of the BOT Rule and what each tap does |
+| `bot/detail_asks.py` | Asking for a detail that is missing when the label is made |
+| `bot/colours_out.py` | Colours out of stock |
+| `bot/follow_up.py` | After an order is saved: changes, another piece, a new or bulk order |
+| `bot/message.py` | One message while the bot answers it, with what is known about the chat |
+| `bot/first_answers.py` | The answers that need no order details: language, forms and buttons, menus, a greeting, the charm chart, delivery and photos |
+| `bot/collect.py` | Collecting an order's details: which order, its Order ID, the set, the name and the charm |
+| `bot/save_order.py` | Saving the order the bot collected, and telling the customer |
+| `bot/reply.py` | `handle_bot_message()`: every message goes through the list `STEPS`, one step per rule, until one answers it |
+| `bot/incoming.py` | What WhatsApp sends us: saved first, then handled, and handled again after a crash |
+| `pages/account.py` | Login, 2-step, first-time setup, passwords and email reset, profile, sessions, login history, staff and developer logins |
+| `pages/prices.py` | Direct order price |
+| `pages/products.py` | Products: SKUs, custom charms, colours, sets, and the listings of every shop |
+| `pages/settings.py`, `pages/numbers.py` | Settings and the WhatsApp numbers (add / edit / pause / delete / check with Meta; tokens encrypted at rest) |
+| `pages/orders.py`, `pages/customers.py`, `pages/extract.py` | Orders and the dashboard, the Database page, WhatsApp Extract |
+| `pages/label_record.py`, `pages/scan.py` | Label Record and the connection to the Business OS, Scan to Chat |
+| `pages/templates.py`, `pages/media.py`, `pages/team.py`, `pages/chat_export.py` | In Chats: templates, photos and files, the team's own posts, exporting a chat |
+| `pages/labels.py` | Label Studio: `/api/pdf/analyze`, `/api/pdf/annotate` |
+| `pages/chats.py` | The list of chats, one chat with its orders and switches, sending a message |
+| `pages/inquiries.py`, `pages/customer_data.py`, `pages/saved_contacts.py` | Team Inquiry Chat, Customer Order Data, saved contacts |
+| `pages/bot.py` | The WhatsApp Bot page: trying a screenshot or a message, what the bot learned |
+| `pages/webhook.py` | The addresses WhatsApp calls |
+| `server.py` | Start-up (`server:app`): connects the database, loads what is held in memory, starts the workers, takes in every page |
+
+Files with rules only, used by many of these: `charms.py`, `catalogue.py`, `engraving.py`, `order_form.py`, `query_form.py`, `bot_rule.py`, `label_pdf.py`, `label_orders.py`, `customers.py`, `employees.py`, `direct_price.py`, `product_search.py`, `emojis.py`, `label_sync.py`, `watch.py`.
+
+Tests use the app through `tests/whole_app.py`, which finds a function in whichever file it lives and replaces it everywhere at once.
+
+At the start `server.py` creates the asyncpg pool (optionally in `DB_SCHEMA`), runs `schema.sql` (idempotent), loads the in-memory copies (`ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS`, `CATALOGUE`, reloaded after every change, single process), imports legacy `WA_*` numbers once, and starts seven workers: waiting chat reads and bot replies, names on screenshots, learning, the order form at Meta, waiting webhooks, labels for the Business OS, and asking it for its new SKUs and photos (every 3 hours).
+
+CORS exposes the headers the frontend reads, such as `X-Matched-Pages`, `X-Not-Found-Pages` and `Content-Disposition`.
 
 Every route sits under the `/api` prefix. There are three routers:
 - `public`, with no login: `/`, `/health`, `/auth/config`, `/auth/login`, `/auth/forgot`, `/auth/reset`, and the WhatsApp webhook `GET`/`POST /wa/webhook`.
@@ -266,15 +319,16 @@ Meta ──POST /api/wa/webhook──> respond 200 immediately ── Background
         INSERT wa_events(message_id) ON CONFLICT DO NOTHING   (duplicate delivery -> skip)
         handle_bot_message(cfg, from, text)
 
-handle_bot_message:
-   "hi|hello|start|reset|restart"  -> reset the conversation to step 0, send bot.ask_order_id
-   message has 6+ words            -> AI extracts {order_id, product_name, charm, notes}, fills blanks
-   new chat, short, no digits      -> just greet
-   otherwise                       -> the reply answers the current step ("none/no/skip/-" = empty notes)
-   next = first unanswered step
-   all answered -> INSERT orders (source=whatsapp, channel=logical id, order_id or "wa-xxxxxxxx"),
-                   DELETE the conversation, send bot.thank_you with {shop_name} {order_id} {name} {charm} {notes}
-   else         -> UPSERT wa_conversations(step, fields), send the next bot.ask_* question
+handle_bot_message: the steps of STEPS (bot/reply.py) one after the other, until one has answered
+   no answer at all     group or saved contact, a chat staff paused or are writing in
+   not about an order   the reply to something we asked, "thanks", the language, an S- code, a filled form or a tapped
+                        button, "change / query", a new chat (start menu), "hi", "restart", the charm chart, delivery and
+                        photo questions, a question for the team
+   a saved order        the change or extra goes on it, or its question is answered (bot/follow_up.py)
+   an order's details   screenshot -> product, Order ID, set; the AI reads the message (patterns without it) -> fields
+                        an order that is here already -> fill it, "updated"
+                        nothing is missing            -> save the order, DELETE the conversation, send the summary
+                        else                          -> UPSERT wa_conversations(step, fields), ask for what is missing
 
 Replies: POST https://graph.facebook.com/{WA_GRAPH_VERSION}/{phone_id}/messages  (Bearer token)
 ```

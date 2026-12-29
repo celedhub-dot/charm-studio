@@ -32,7 +32,7 @@ async def drop_schema():
 
 asyncio.run(drop_schema())
 
-import server  # noqa: E402
+from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 PICTURE = b"\xff\xd8\xff\xe0" + b"profile-picture" * 20

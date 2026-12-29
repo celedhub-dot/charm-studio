@@ -39,7 +39,7 @@ These came from the original spec. Keep them unless there's a good reason to cha
 - Config comes only from environment variables. No hard-coded URLs or keys anywhere.
 - All SQL is parameterized.
 - Timestamps are stored in UTC and returned as ISO-8601 strings.
-- A new feature shouldn't need a new service. The backend is one process: the app is in `server.py`, and crypto helpers live in `security.py` (no app imports, easy to audit).
+- A new feature shouldn't need a new service. The backend is one process, started from `server.py`; what each file holds is listed in [ARCHITECTURE.md](ARCHITECTURE.md#backend). Crypto helpers live in `security.py` (no app imports, easy to audit).
 
 **Auth**
 - Every new backend route goes on the `api` router (full login required). `public` is only for routes an outsider must reach without logging in (the webhook, login, forgot and reset). `session` is only for routes a setup or forced-password-change token may use.
