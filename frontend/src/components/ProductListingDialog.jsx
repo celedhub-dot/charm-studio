@@ -76,7 +76,8 @@ export default function ProductListingDialog({ open, onOpenChange, initial = nul
   // an SKU that is already saved: show what it holds now and fill the form
   const lookUp = async (skuArg, marketArg, titleArg = "") => {
     const sku = (typeof skuArg === "string" ? skuArg : form.sku).trim();
-    const asked = typeof skuArg === "string" ? marketArg : ""; // opened for this marketplace's SKU, such as one of a label
+    // opened for one marketplace's SKU, such as one of a label: it stays that marketplace's, also when the SKU box is left again
+    const asked = !initial?.marketplace ? "" : typeof skuArg === "string" ? marketArg : form.marketplace;
     const market = asked || form.marketplace;
     if (!sku) return;
     try {
