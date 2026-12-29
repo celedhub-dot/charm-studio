@@ -15,7 +15,7 @@ import label_orders
 import label_sync
 from core import db, log, now_utc, save_setting
 from customer_list import _customers
-from order_ids import id_digits
+from order_ids import id_digits, shop_today
 from orders import labels_changed
 from products import SKU_KEY, list_label_skus, sku_key
 from business_os import business_os
@@ -150,9 +150,7 @@ async def fresh_photos(now: bool = False, gap: float = 0) -> None:
             await take_photos(got["photos"])
             await take_new_skus(got.get("skus") or [])
             await take_codes([(o, c) for _, o, c in got.get("codes") or []])
-            if got.get("packets"):
-                import packets  # here, because packets reads this file
-                await packets.take_packets(got["packets"])
+            await take_packets(got.get("packets") or [])
             await shared_by("online")
         except Exception as exc:  # noqa: BLE001
             error = str(exc) if isinstance(exc, NotShared) else "The online CELED OS didn't answer."
@@ -261,6 +259,34 @@ def label_filter(q: str, sku: str, channel: str, shop: str, pay: str, start: str
             "(SELECT upper(replace(order_id, '-', '_')) FROM orders WHERE product_name ILIKE ? OR charm ILIKE ?) OR (order_key, code) IN "
             "(SELECT order_key, code FROM label_full WHERE body ILIKE ? OR array_to_string(said, ' ') ILIKE ?))", like)
     return (" WHERE " + " AND ".join(conds)) if conds else "", args
+
+
+PACKET_WAYS = {"sent": "out", "cancelled": "out", "rto": "back", "return": "back", "back": "back"}
+
+
+async def take_packets(found: Iterable[Any]) -> int:
+    """Scans of the CELED Business OS: [code, kind, marketplace, day]. What was scanned here stays as it is, only a label marked here
+    as cancelled counts as sent when its packet left all the same."""
+    found, rows, today = list(found), {}, shop_today()
+    said = [str(x[0] or "").strip().upper().replace("-", "_") for x in found]
+    own: Dict[str, str] = {}  # the OS may name a packet by its order ID, this app by its barcode number
+    for r in await db().fetch("SELECT order_key, code FROM label_record WHERE order_key = ANY($1::text[])", said):
+        own[r["order_key"]] = r["code"] or own.get(r["order_key"]) or r["order_key"]
+    for code, kind, channel, day in found:
+        code = re.sub(r"\s", "", str(code or "")).upper()
+        code = own.get(code.replace("-", "_"), code)
+        try:
+            when = date.fromisoformat(str(day)[:10])
+        except ValueError:
+            continue
+        if kind in PACKET_WAYS and kind != "cancelled" and re.fullmatch(r"[A-Z0-9_./-]{5,60}", code) and when <= today:
+            rows[(code, PACKET_WAYS[kind])] = (code, PACKET_WAYS[kind], kind, channel if channel in ("flipkart", "meesho", "amazon") else "", when)
+    if rows:
+        await db().executemany(
+            "INSERT INTO packet_scans (code, way, kind, channel, day, at, who) VALUES ($1, $2, $3, $4, $5::date, ($5::date + time '12:00') AT TIME ZONE 'Asia/Kolkata', 'os') "
+            "ON CONFLICT (code, way) DO UPDATE SET kind = EXCLUDED.kind, day = EXCLUDED.day, who = 'os' "
+            "WHERE packet_scans.kind = 'cancelled' OR (packet_scans.who = 'os' AND packet_scans.kind <> EXCLUDED.kind)", list(rows.values()))
+    return len(rows)
 
 
 async def labels_by_code(said: str) -> List[Any]:

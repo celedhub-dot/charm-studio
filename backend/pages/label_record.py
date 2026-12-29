@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field
 
 import label_full
 import label_sync
-import packets
 from core import breathe, db, now_utc, save_setting, secret_box
 from logins import api
 from order_ids import shop_today
@@ -23,7 +22,7 @@ from orders import label_order_rows
 from business_os import _label_sync_wake, business_os, queue_labels
 from label_record import (
     PHOTO_ROOM, _photo_bytes, _photo_turns, _photos, fresh_photos, in_background, label_details, label_filter,
-    load_photos, picture_kind, shared_by, small_photo, take_codes, take_new_skus, take_photos,
+    load_photos, picture_kind, shared_by, small_photo, take_codes, take_new_skus, take_packets, take_photos,
 )
 
 
@@ -42,7 +41,7 @@ async def share_from_business_os(body: ShareIn):
         await take_photos(body.photos)
     await take_new_skus(body.skus)
     await take_codes(body.codes)
-    await packets.take_packets(body.packets)
+    await take_packets(body.packets)
     await shared_by("pc")
     await load_photos()
     have = {r["name"] for r in await db().fetch("SELECT name FROM product_photo_files")}
