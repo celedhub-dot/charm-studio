@@ -279,50 +279,50 @@ export default function ScanChat() {
   return (
     <div className="-mx-4 -my-6 sm:-mx-6 lg:-mx-10 lg:-my-10">
       <div className="flex h-[calc(100vh-57px)] min-h-[480px] flex-col overflow-hidden bg-white lg:h-screen">
-      <PendingStrip {...pending} slim className={cn("shrink-0", sel && "hidden lg:block")} />
-      <div className="flex min-h-0 flex-1 overflow-hidden border-line">
-        <div className={cn("w-full shrink-0 flex-col border-r border-line lg:flex lg:w-96", sel ? "hidden" : "flex")}>
-          <div className="border-b border-line p-4">
-            <h1 className="font-heading text-lg font-extrabold">Scan to Chat</h1>
-            <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl bg-sand p-1" role="group" aria-label="What a scan does">
-              {Object.entries(MODES).map(([key, m]) => (
-                <button key={key} type="button" aria-pressed={mode === key} data-testid={`mode-${key}`}
-                  onClick={() => { setLast(null); setParams(key === "chat" ? {} : { scan: key }); box.current?.focus(); }}
-                  className={cn("rounded-lg px-1 py-1.5 text-xs font-bold", mode === key ? m.on : "text-ink hover:bg-white")}>{m.name}</button>
-              ))}
-            </div>
-            <form onSubmit={submit} className="mt-3 flex gap-2">
-              <div className="relative min-w-0 flex-1">
-                <Barcode size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
-                <Input ref={box} data-scan-box="1" value={code} onChange={(e) => setCode(e.target.value)} className="pl-9" autoComplete="off"
-                  placeholder="Scan a label, or type its number" aria-label="Scan a label" data-testid="scan-box" />
+        <PendingStrip {...pending} slim className={cn("shrink-0", sel && "hidden lg:block")} />
+        <div className="flex min-h-0 flex-1 overflow-hidden border-line">
+          <div className={cn("w-full shrink-0 flex-col border-r border-line lg:flex lg:w-96", sel ? "hidden" : "flex")}>
+            <div className="border-b border-line p-4">
+              <h1 className="font-heading text-lg font-extrabold">Scan to Chat</h1>
+              <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl bg-sand p-1" role="group" aria-label="What a scan does">
+                {Object.entries(MODES).map(([key, m]) => (
+                  <button key={key} type="button" aria-pressed={mode === key} data-testid={`mode-${key}`}
+                    onClick={() => { setLast(null); setParams(key === "chat" ? {} : { scan: key }); box.current?.focus(); }}
+                    className={cn("rounded-lg px-1 py-1.5 text-xs font-bold", mode === key ? m.on : "text-ink hover:bg-white")}>{m.name}</button>
+                ))}
               </div>
-              {canFilm() && <Button type="button" variant="outline" onClick={() => setCamera(true)} aria-label="Scan with the camera" title="Scan with the camera"><Camera size={18} /></Button>}
-            </form>
-            <div className="mt-2 flex items-center gap-2 text-xs text-muted">
-              {waiting > 0 && <Spinner />}
-              {mode === "chat" ? <span>{scans ? `${scans.length} scanned` : "Reading"}{waiting > 1 ? `, ${waiting} waiting` : ""} · each label leaves this list after 24 hours</span>
-                : <span>{packets ? `${packets.length} ${packets.length === 1 ? "packet" : "packets"} scanned today` : "Reading"}{waiting > 1 ? `, ${waiting} waiting` : ""} · {MODES[mode].text}</span>}
+              <form onSubmit={submit} className="mt-3 flex gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Barcode size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
+                  <Input ref={box} data-scan-box="1" value={code} onChange={(e) => setCode(e.target.value)} className="pl-9" autoComplete="off"
+                    placeholder="Scan a label, or type its number" aria-label="Scan a label" data-testid="scan-box" />
+                </div>
+                {canFilm() && <Button type="button" variant="outline" onClick={() => setCamera(true)} aria-label="Scan with the camera" title="Scan with the camera"><Camera size={18} /></Button>}
+              </form>
+              <div className="mt-2 flex items-center gap-2 text-xs text-muted">
+                {waiting > 0 && <Spinner />}
+                {mode === "chat" ? <span>{scans ? `${scans.length} scanned` : "Reading"}{waiting > 1 ? `, ${waiting} waiting` : ""} · each label leaves this list after 24 hours</span>
+                  : <span>{packets ? `${packets.length} ${packets.length === 1 ? "packet" : "packets"} scanned today` : "Reading"}{waiting > 1 ? `, ${waiting} waiting` : ""} · {MODES[mode].text}</span>}
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto" data-testid="scan-list">
+              {mode !== "chat" && last && <div className="border-b border-line lg:hidden"><LastPacket last={last} mode={mode} packets={packets} onPick={setSpot} /></div>}
+              {!(mode === "chat" ? scans : packets) ? (error ? <p role="alert" className="p-4 text-sm text-danger">{error}</p> : <div className="p-4"><RowsSkeleton rows={5} /></div>)
+                : mode !== "chat" ? (packets.length ? packets.map((p) => <PacketRow key={`${p.scanned}|${p.way}`} packet={p} onPick={setSpot} onRemove={() => takeBack(p)} />)
+                  : <p className="p-4 text-sm text-muted">No packets scanned today. {MODES[mode].text}</p>)
+                : !scans.length ? <p className="p-4 text-sm text-muted">No labels scanned in the last 24 hours. Scan any barcode or square code of a label: the customer's chat opens, and the label is listed here.</p>
+                  : scans.map((s) => <ScanRow key={s.scanned} scan={s} onOpen={() => open(s.chat)} onRemove={() => remove(s)}
+                    active={!!sel && s.chat?.phone === sel.phone && s.chat?.number === sel.label} />)}
             </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto" data-testid="scan-list">
-            {mode !== "chat" && last && <div className="border-b border-line lg:hidden"><LastPacket last={last} mode={mode} packets={packets} onPick={setSpot} /></div>}
-            {!(mode === "chat" ? scans : packets) ? (error ? <p role="alert" className="p-4 text-sm text-danger">{error}</p> : <div className="p-4"><RowsSkeleton rows={5} /></div>)
-              : mode !== "chat" ? (packets.length ? packets.map((p) => <PacketRow key={`${p.scanned}|${p.way}`} packet={p} onPick={setSpot} onRemove={() => takeBack(p)} />)
-                : <p className="p-4 text-sm text-muted">No packets scanned today. {MODES[mode].text}</p>)
-              : !scans.length ? <p className="p-4 text-sm text-muted">No labels scanned in the last 24 hours. Scan any barcode or square code of a label: the customer's chat opens, and the label is listed here.</p>
-                : scans.map((s) => <ScanRow key={s.scanned} scan={s} onOpen={() => open(s.chat)} onRemove={() => remove(s)}
-                  active={!!sel && s.chat?.phone === sel.phone && s.chat?.number === sel.label} />)}
+          <div className={cn("min-w-0 flex-1", sel ? "block" : "hidden lg:block")}>
+            {mode !== "chat" ? <div className="grid h-full place-items-center overflow-y-auto"><LastPacket last={last} mode={mode} packets={packets} onPick={setSpot} /></div> : sel ? <Thread key={`${sel.label}|${sel.phone}`} sel={sel} onBack={() => open(null)} onSent={load} onDeleted={() => { open(null); load(); }} /> : (
+              <div className="grid h-full place-items-center p-6">
+                <EmptyState icon={ChatsTeardrop} title="Scan a label" text="The chat of its order opens here. Scan as many labels as you like, then pick any of them from the list." />
+              </div>
+            )}
           </div>
         </div>
-        <div className={cn("min-w-0 flex-1", sel ? "block" : "hidden lg:block")}>
-          {mode !== "chat" ? <div className="grid h-full place-items-center overflow-y-auto"><LastPacket last={last} mode={mode} packets={packets} onPick={setSpot} /></div> : sel ? <Thread key={`${sel.label}|${sel.phone}`} sel={sel} onBack={() => open(null)} onSent={load} onDeleted={() => { open(null); load(); }} /> : (
-            <div className="grid h-full place-items-center p-6">
-              <EmptyState icon={ChatsTeardrop} title="Scan a label" text="The chat of its order opens here. Scan as many labels as you like, then pick any of them from the list." />
-            </div>
-          )}
-        </div>
-      </div>
       </div>
       {camera && <CameraDialog onScan={scan} onClose={() => setCamera(false)} />}
     </div>
