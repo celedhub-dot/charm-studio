@@ -135,7 +135,7 @@ def custom_text(orders: Iterable[Dict[str, Any]]) -> str:
                                      one("colour") and f"Colour: {one('colour')}") if x)
         if said and said not in out:
             out.append(said)
-    return " | ".join(out)[:600]
+    return " | ".join(out)[:4000]
 
 
 def page_pdf(doc: fitz.Document, i: int) -> bytes:

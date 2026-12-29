@@ -13,8 +13,8 @@ from order_ids import detect_ids
 from ai import ai_ready
 from whatsapp import send_wa
 from pieces import (
-    NO_CHARM_REPLY, OFF_CHART_REPLY, capitalize_engraving_name, charms_by_name, clean_caption, item_label,
-    keep_emojis, name_parts, off_chart, piece_charms,
+    KEEP, KEEP_NOTES, NO_CHARM_REPLY, OFF_CHART_REPLY, capitalize_engraving_name, charms_by_name, clean_caption,
+    item_label, keep_emojis, name_parts, off_chart, resolve_charm_text, whole,
 )
 from orders import insert_order
 from bot.words import BULK_REPLY, _follow_up_reply, fill_template
@@ -25,11 +25,14 @@ from bot.charm import (
     without_out,
 )
 from bot.product import chat_product, product_context, professional_keychain
-from bot.details import pattern_details, send_order_form
+from bot.details import gives_details, pattern_details, send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import save_form_sets, sets_text
 from bot.ask_ai import ai_bot_turn
 from bot.payment import ask_extra_payment
+from bot.keep_names import (
+    for_ai, join_charms, join_names, moved_charms, on_rows, pieces_of, row_items, which_one,
+)
 
 
 PREFIX_RE = re.compile(
@@ -90,6 +93,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
             await send_wa(cfg, customer, msg)
         if shown.get("extra"):
             await ask_extra_payment(cfg, customer, order["order_id"], language)
+        rest = said  # what they typed next to the form ("Gift message: Happy Birthday") is read like any other message
+        for body in [m["body"] or "" for m in history if m["direction"] == "in"]:
+            rest = rest.replace(body.strip(), "") if body.startswith("Order form") else rest
+        rest = rest.strip()
+        now = await db().fetchrow(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 "
+                                  "ORDER BY created_at, id LIMIT 1", order["channel"], customer, order["order_id"])
+        if now and "Order form" not in rest and (gives_details(rest) or len(rest.split()) > 2):
+            await follow_up(cfg, customer, now, rest, history, language)
         return
     if order_form.quantity(said) == 1 and current["quantity"].strip() not in ("", "0", "1", "01"):
         await db().execute("UPDATE orders SET quantity='' WHERE channel=$1 AND customer_phone=$2 AND order_id=$3",
@@ -97,18 +108,26 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         current["quantity"] = ""
     understood: Dict[str, str] = {}
     action, answer = "", ""
+    rows = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 ORDER BY created_at, id",
+                            order["channel"], customer, order["order_id"])
     product = await chat_product(order["channel"], customer)
     if not product.get("_product") and not current["charm"]:  # "Dr. Priya" / "Adv. Sonu": doctor/advocate keychain
         guess = {"product_name": current["product_name"]}
         professional_keychain(guess, [said] + [m["body"] for m in history if m["direction"] == "in"])
         if guess.get("_product"):
             product = {k: v for k, v in guess.items() if k.startswith("_")}
+    kinds = row_items(rows)  # a combo saved one row per item
+    items = [] if kinds else [i for i in (product.get("_items") or "").split(",") if i]
+    pieces = 0 if kinds or len(items) > 1 else pieces_of(order, await db().fetchval(
+        "SELECT details_ask FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", order["channel"], customer))
+    all_names = " | ".join(f"{item_label(k)}: {r['product_name'] or '-'}" for k, r in zip(kinds, rows)) if kinds else current["product_name"]
     if ai_ready():
         context = (f"This customer's order {order['order_id']} is ALREADY SAVED with the details collected so far. Read their "
                    "message as a change, an extra instruction, a question or chat. Never ask for the Order ID and never restart "
                    "the order. An extra instruction ('make it beautiful', 'other side: X', 'print on keychain') is notes. A request "
                    "to add a title/prefix to the name returns the full new product_name. Words naming the product type "
                    "('CA keychain', 'doctor keychain') are not a charm. 'Thank you', 'ok' and emojis: action silent.")
+        context += for_ai(all_names, pieces)
         if product:
             context += " " + product_context(product)
         turn = await ai_bot_turn(text, None, {"order_id": order["order_id"], **current}, history, language, context)
@@ -125,8 +144,27 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
             return
     if understood.get("product_name"):
         understood["product_name"] = keep_emojis(understood["product_name"], said)
+    on_items: Dict[str, List[str]] = {}  # a combo's new names and charms, row by row
+    unclear: Dict[str, str] = {}  # not clear which piece or item it is for: asked, and nothing is written over
+    given = understood.get("product_name") or ""
+    filled = any(ln.strip() == "Order form" for ln in said.splitlines())  # the form gives the whole order again
+    if given and kinds:
+        found = on_rows(kinds, [r["product_name"] or "" for r in rows], given, said)
+        understood.pop("product_name")
+        if found is None:
+            unclear["product_name"] = given
+        else:
+            on_items["product_name"] = [capitalize_engraving_name(x) for x in found[0]]
+            if found[1]:
+                understood["notes"] = "; ".join(filter(None, (understood.get("notes"), found[1])))
+    elif given and not filled:
+        full = join_names(current["product_name"], given, said, pieces, items=items)
+        if full is None:
+            unclear["product_name"] = understood.pop("product_name")
+        else:
+            understood["product_name"] = full
     m = PREFIX_RE.search(said)
-    if m:
+    if m and not (given and (kinds or len(name_parts(current["product_name"])) > 1)):
         prefix = m.group(1).strip()
         prefix = "CA" if prefix.replace(".", "").upper() == "CA" else prefix
         name = understood.get("product_name") or current["product_name"]
@@ -149,12 +187,34 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
             await send_wa(cfg, customer, await localize_reply(NO_CHARM_REPLY, language))
             return
     names_now = understood.get("product_name") or current["product_name"]
-    if understood.get("charm") and len(name_parts(names_now)) > 1:  # a charm per name; "Vrushali 44" changes only hers
-        understood["charm"] = piece_charms(names_now, understood["charm"], current["charm"])
+    charms_now = moved_charms(current["product_name"], current["charm"], names_now)  # each charm stays with its name
+    if understood.get("charm") and kinds:
+        takes = [k for k, i in enumerate(kinds) if cat.takes_charm(i) or "logo" in understood["charm"].lower()]
+        found = on_rows([kinds[k] for k in takes], [rows[k]["charm"] or "" for k in takes], understood["charm"], said) if takes else None
+        if found:
+            on_items["charm"] = [found[0][takes.index(k)] if k in takes else rows[k]["charm"] or "" for k in range(len(kinds))]
+        elif takes:
+            unclear["charm"] = understood.pop("charm")
+            if "product_name" not in unclear:  # only the items that take a charm
+                all_names = " | ".join(f"{item_label(kinds[k])}: {rows[k]['product_name'] or '-'}" for k in takes)
+    elif understood.get("charm"):  # a charm per name; "Vrushali 44" changes only hers
+        full = join_charms(names_now, charms_now, understood["charm"], said, items)
+        if full is None:
+            unclear["charm"] = understood.pop("charm")
+        else:
+            understood["charm"] = full
+    elif charms_now != current["charm"]:
+        understood["charm"] = charms_now
+    if understood.get("colour") and "|" in current["colour"] and not kinds:
+        full = join_charms(names_now, current["colour"], understood["colour"], said, items, charm=False)
+        if full is None:
+            unclear["colour"] = understood.pop("colour")
+        else:
+            understood["colour"] = full
+    ask = await which_one(all_names if kinds else names_now, unclear, language)
     if understood.get("charm") and off_chart(understood["charm"]):
         understood.pop("charm")
-        await send_wa(cfg, customer, await localize_reply(OFF_CHART_REPLY, language))
-        return
+        ask = "\n\n".join(filter(None, (ask, await localize_reply(OFF_CHART_REPLY, language))))
     if understood.get("charm") and "|" not in understood["charm"]:
         picked, options = charms.resolve(understood["charm"])
         if picked:
@@ -164,8 +224,7 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         elif options:  # "change to crown": ask which number
             options = [n for n in options if n not in charms_out()] or options
             understood.pop("charm")
-            await send_wa(cfg, customer, f"Which one? Please send the charm number: {', '.join(map(str, options[:-1]))} or {options[-1]}.")
-            return
+            ask = "\n\n".join(filter(None, (ask, f"Which one? Please send the charm number: {', '.join(map(str, options[:-1]))} or {options[-1]}.")))
     out_note = ""
     if out_in(understood.get("charm") or ""):  # Rule: an out-of-stock charm is never saved; ask for another
         nums, people, places = out_in(understood["charm"]), name_parts(names_now), []
@@ -178,12 +237,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         out_note = await localize_reply(charm_out_note(nums, [people[i] for i in places]), language)
     for k in ("product_name", "charm", "colour", "quantity", "caption"):
         v = (understood.get(k) or "").strip()
+        if k in on_items:
+            continue
         if k == "product_name":
             v = capitalize_engraving_name(v)
         elif k == "caption":
             v = clean_caption(v)
         if v and v != current[k]:
-            changes[k] = v[:2000]  # a bulk order can have many names
+            changes[k] = whole(v, KEEP[k])
     if another_piece(current, changes, said):
         # Rule: "Blue purse: 20, Ram" then "Lavender purse: 9, Aradhana" on a 2-piece order is the second piece's
         # details: they are added after the first, never written over them
@@ -193,8 +254,6 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
             changes["quantity"] = "2"
         names_now = changes["product_name"]
     note, added = (understood.get("notes") or "").strip(), []
-    rows = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3",
-                            order["channel"], customer, order["order_id"])
     tags = re.findall(r"Item:\s*([^;]+)", note, re.I)
     if tags:  # "Passport cover is also there": another item of the combo gets its own row, never a note on this one
         note = "; ".join(x for x in (p.strip() for p in note.split(";")) if x and not re.match(r"Item:", x, re.I))
@@ -211,7 +270,16 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
                                 "order_date": order["order_date"].isoformat() if order["order_date"] else None})
             have.append(item)
             added.append(f"{item_label(item)}: {current['product_name'] or '-'}" + (f", charm {charm}" if charm else ""))
-    if (changes or added) and bulk_talk(said, history, order) and not SAVED_ORDER_RE.search(said):
+    on_rows_now: Dict[str, Dict[str, str]] = {}  # each row's own new name and charm
+    for col, values in on_items.items():
+        for k, value in enumerate(values):
+            if col == "charm" and value and "|" not in value:
+                got = resolve_charm_text(value)
+                value = got[0] if got and not got[1] else rows[k][col] or ""
+                value = rows[k][col] or "" if out_in(value) else value
+            if value and value != (rows[k][col] or ""):
+                on_rows_now.setdefault(rows[k]["id"], {})[col] = whole(value, KEEP[col])
+    if (changes or added or on_rows_now or unclear) and bulk_talk(said, history, order) and not SAVED_ORDER_RE.search(said):
         # Rule: talk about a NEW or bulk order ("27 piece hai", "mix colours kar dena") never changes the saved order;
         # the team answers it (price, names, colours of the new pieces).
         await flag_staff_inquiry(order["channel"], customer, "additional_quantity", said, order["order_id"])
@@ -221,7 +289,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
     if changes.get("quantity") and len(rows) > 1 and changes["quantity"].strip() == str(len(rows) + len(added)):
         changes.pop("quantity")  # "4 items" in a 4-in-1 combo counts its items, not how many of this one
     if note and note.lower() not in current["notes"].lower():
-        changes["notes"] = (f"{current['notes']}; {note}" if current["notes"] else note)[:300]
+        changes["notes"] = whole(f"{current['notes']}; {note}" if current["notes"] else note, KEEP_NOTES)
+    out_note = "\n\n".join(filter(None, (out_note, ask)))
+    if on_rows_now:
+        for row_id, new in on_rows_now.items():
+            await db().execute(f"UPDATE orders SET {', '.join(f'{c} = ${i + 2}' for i, c in enumerate(new))} WHERE id = $1", row_id, *new.values())
+        for col in ("charm", "product_name"):
+            told = " | ".join(f"{item_label(k)}: {on_rows_now[r['id']][col]}" for k, r in zip(kinds, rows) if col in on_rows_now.get(r["id"], {}))
+            added = [f"{_FIELD_TITLES[col]}: {told}"] * bool(told) + added
     if added and not changes:
         head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
         await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, head + "\n" + "\n".join(added), out_note))))

@@ -121,7 +121,7 @@ async def save_chat_details(label: str, customer: str) -> List[Dict[str, Any]]:
 def saved_lines(order: Dict[str, Any]) -> str:
     names, each = name_parts(order.get("product_name") or ""), (order.get("charm") or "").split(" | ")
     if len(names) > 2 and len(each) == len(names):
-        lines = [f"{i}. {n}" + (f" - charm {c}" if c.strip(" -") else "") for i, (n, c) in enumerate(zip(names, each), 1)]
+        lines = [f"{i}. {'?' if n == '-' else n}" + (f" - charm {c}" if c.strip(" -") else "") for i, (n, c) in enumerate(zip(names, each), 1)]
     else:
         lines = [f"{title}: {value}" for title, value in (
             ("Name", order.get("product_name")), ("Charm", charms_by_name(order.get("product_name") or "", order.get("charm") or ""))) if value]

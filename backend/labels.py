@@ -160,7 +160,8 @@ def label_order(order: Dict[str, Any], detected: List[str], piece: int, pieces: 
         parts = name_parts(value if key == "product_name" or "|" in value or "\n" in value else "")
         start, count, total = (int(x) for x in share.split(",")) if share else (piece - 1, 1, pieces)
         if pieces > 1 and len(parts) == total:
-            out[key] = " | ".join(parts[start:start + count])
+            mine = parts[start:start + count]
+            out[key] = "" if key == "product_name" and set(mine) == {"-"} else " | ".join(mine)  # "-": its name isn't given yet
     return out
 
 
@@ -173,6 +174,21 @@ def open_pdf(data: bytes) -> fitz.Document:
 
 def caption_lines(order: Dict[str, Any]) -> List[str]:
     return [f"  {ln.strip()}" for ln in (order.get("caption") or "").splitlines() if ln.strip()][:4]
+
+
+LABEL_NOTE = 400  # letters of a note on the label: a longer one would make the names too small to read
+
+
+def label_note(notes: Any) -> str:
+    """The note as the label prints it. A very long one is shortened and says where the rest is; what staff must check
+    ("Check charm: 88") always stays."""
+    note = one_line(notes)
+    if len(note) <= LABEL_NOTE:
+        return note
+    checks = [x for x in note.split("; ") if x.startswith("Check")]
+    told = "; ".join(x for x in note.split("; ") if not x.startswith("Check"))
+    told = told if len(told) <= LABEL_NOTE else told[:LABEL_NOTE].rsplit(" ", 1)[0] + " ... (READ THE FULL NOTE ON THE ORDERS PAGE)"
+    return "; ".join([told, *checks])
 
 
 def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
@@ -192,7 +208,7 @@ def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
         + caption_lines(order) + pens
         + [
             f"Charm: {one_line(order.get('charm')) or '-'}" + (f" · Colour: {one_line(order['colour'])}" if order.get("colour") else ""),
-            f"Notes: {one_line(order.get('notes')) or '-'}",
+            f"Notes: {label_note(order.get('notes')) or '-'}",
         ],
         RED if check else GREEN,
     )
@@ -214,7 +230,7 @@ def combo_stamp(items: List[Dict[str, Any]]) -> tuple:
         lines.insert(1, Alert(EXTRA_NOTE))
     notes = next((n for n in (re.sub(r"(?:^|;\s*)Item:[^;]*", "", o.get("notes") or "").strip("; ") for o in items) if n), "")
     if notes:
-        lines.append(f"Notes: {one_line(notes)}")
+        lines.append(f"Notes: {label_note(notes)}")
     return ("CUSTOMISATION", lines, GREEN)
 
 
@@ -501,45 +517,63 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     notes = next((n for n in (re.sub(r"(?:^|;\s*)(?:Item:[^;]*|Replaces cancelled order[^;]*)", "", o.get("notes") or "").strip("; ")
                               for o in rows) if n), "")
     if notes:
-        lines.append(f"Notes: {one_line(notes)}")
+        lines.append(f"Notes: {label_note(notes)}")
     return (f"CUSTOMISATION\tQty: {qty}", lines, GREEN)
 
 
-def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def label_details(rows: List[Dict[str, Any]], title: str, qty: int, listing: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Every item of the label's SKU with what is saved for it and what is still needed, e.g.
     [{"item": "metal keychain", "label": "Metal Keychain", "name": "", "charm": "", "need": ["name"], "row": ..., "mode": "new"}].
-    Empty when every item has its details. mode: "row" (its own row), "append" (a row shared by the set), "new" (no row yet),
-    "add" (a row whose names are shared out, one per set)."""
+    Pieces with a name each (a bulk order, a pack, several sets) have an entry each, also the ones whose name is missing, so
+    the customer can answer by number. "pieces": how many an entry is for when none of them has a name yet.
+    mode: "row" (its own row), "append" (a row shared by the set), "new" (no row yet), "add" (a row whose names are shared
+    out, one per set)."""
     rows = engraving.fit_rows(rows, title, qty)
     pieces = engraving.label_pieces(rows, title, qty)
-    if not pieces or sum(n for *_, n in pieces) > 20:
-        return []
+    many = sum(n for *_, n in pieces) > 20  # a big bulk order: its box doesn't mark extra names, so none are asked for
     table = product_table()
     by_item = {i: v[0] for i, v in listing_products(listing).items() if v}
     row_n = row_pieces(pieces)
     charms_seen: set = set()
     out: List[Dict[str, Any]] = []
+    key = lambda o: o.get("id") or id(o)  # noqa: E731
+    named = {(key(o), item) for item, o, name, _ in pieces if one_line(name)}  # rows that already name a piece of this item
+    blanks = {(key(o), item) for item, o, name, _ in pieces if not one_line(name)}
+    split: List[tuple] = []
+    for item, o, name, n in pieces:  # 6 names for 10 pieces: the 4 without a name are asked for one by one
+        split += [(item, o, name, 1)] * n if not one_line(name) and (key(o), item) in named else [(item, o, name, n)]
     totals: Dict[str, int] = {}
-    for item, _, _, n in pieces:
+    parts: Dict[Any, int] = {}  # lines of the list: of an item, and of an item in one row
+    for item, o, _, n in split:
         totals[item] = totals.get(item, 0) + n
-    done: Dict[str, int] = {}
-    for item, o, name, _n in pieces:
-        at = done.get(item, 0)
-        done[item] = at + _n
-        shared = len(engraving.piece_names(o)) > 1  # this row's names are for several pieces
-        again = any(engraving.same_item(e["item"], item) and e["name"] == one_line(name) for e in out) and (one_line(name) or not shared)
+        for x in (item, (key(o), item)):
+            parts[x] = parts.get(x, 0) + 1
+    done: Dict[Any, int] = {}
+    for item, o, name, _n in split:
+        at, nth = done.get(item, 0), done.get((key(o), item), 0)
+        done[item], done[(key(o), item)] = at + _n, nth + 1
+        names = engraving.piece_names(o)
+        blank = not one_line(name)
+        shared = len(names) > 1 or (blank and (key(o), item) in named)  # this row's names are for several pieces
+        listed = shared and parts[item] > 1
+        again = not listed and any(engraving.same_item(e["item"], item) and e["name"] == one_line(name) for e in out)
         label = next((v for i, v in by_item.items() if engraving.same_item(i, item)), "") or \
             cat.default_product_name(item, title, table, (listing or {}).get("sku", ""))
-        if shared and totals[item] > 1:  # which one it is: "Diary (Set 3)"
-            label += f" (Set {at // max(1, totals[item] // max(1, qty)) + 1})" if qty > 1 else f" ({at + 1})"
+        in_set = 0
+        if len(totals) > 1 and (listed or parts[item] > 1 and "_piece" in o):  # which one it is: "Diary (Set 3)"
+            in_set = at + 1 if totals[item] == qty > 1 else 0
+            label += f" (Set {in_set})" if in_set else f" ({at + 1})"
         takes_name, takes_charm = cat.NEEDS.get(item, (True, True)) if item else (True, True)
-        charm = _piece_value(o, name, "charm") if one_line(name) else (o.get("charm") or "") if shared and "|" not in (o.get("charm") or "") else ""
+        given = [x.strip() for x in (o.get("charm") or "").split("|")]
+        charm = _piece_value(o, name, "charm") if not blank else "" if not shared else \
+            given[0] if len(given) == 1 else given[at] if len(given) == totals[item] else ""
         if charm and re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", charm):
             charm = per_item(charm, [item], False).get(item, "")
-        need = (["name"] if takes_name and not one_line(name) else []) + \
-               (["charm"] if takes_charm and not charm.strip() and not one_line(name) else [])
+        need = (["name"] if takes_name and blank else []) + \
+               (["charm"] if takes_charm and not charm.strip(" -") and blank else [])
         each_own = own_charms(o)
-        x_names, x_charms = ([], []) if o.get("extra_paid") else piece_extras(item, o, name, charm, _n if each_own else row_n[(id(o), item)])
+        x_names, x_charms = ([], []) if many or o.get("extra_paid") else \
+            piece_extras(item, o, name, charm, _n if each_own else row_n[(id(o), item)])
         if (id(o), item) in charms_seen and not each_own:
             x_charms = []
         charms_seen.add((id(o), item))
@@ -548,22 +582,35 @@ def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         if again and not x_names and not x_charms:
             continue  # the same item again (a second set): asked once
         tags = engraving.items_of(o)
+        mine = not tags or any(engraving.same_item(i, item) for i in tags)
+        by_name = bool(engraving.item_names(names))  # "Diary: Asha | Pen: Ravi"
         if o.get("_stray"):
             mode = "new"  # the saved rows are for items this SKU doesn't have: never overwritten
-        elif shared and not engraving.item_names(engraving.piece_names(o)) and (not tags or any(engraving.same_item(i, item) for i in tags)):
+        elif shared and mine and not by_name:
             mode = "add"  # a row with one name per set: the answer is added to its names, never written over them
-        elif item and any(engraving.same_item(i, item) for i in tags):
+        elif shared and mine and blank and (key(o), item) in named:
+            mode = "append"  # the same, each name written with its item: "Diary: Neha" is added
+        elif item and tags and mine:
             mode = "row"  # its own row
-        elif not tags and engraving.piece_names(o):
+        elif not tags and names:
             mode = "append"  # one row for the set, names labelled by item: add "Pen: X" to it
-        elif not tags and not engraving.piece_names(o) and not any(e["row"] == o.get("id") and e["mode"] == "row" for e in out):
+        elif not tags and not any(e["row"] == o.get("id") and e["mode"] == "row" for e in out):
             mode = "row"  # an empty row: the first item fills it (and it gets tagged with that item)
         else:
             mode = "new"  # a new row for this item, same order ID
         out.append({"item": item, "label": label, "name": one_line(name), "charm": one_line(charm), "need": need,
                     "row": o.get("id", ""), "mode": mode, "tagged": bool(tags),
                     "extra_names": [one_line(x) for x in x_names], "extra_charms": x_charms,
-                    "not_caption": bool(o.get("_not_caption")) and item == "passport cover"})
+                    "not_caption": bool(o.get("_not_caption")) and item == "passport cover",
+                    # its place among the names of a shared row ("Asha | - | Ravi"), and how many places there are
+                    **({"at": nth, "of": parts[(key(o), item)] if (key(o), item) in blanks else 0} if shared else {}),
+                    **({"set": in_set} if in_set else {}), **({"pieces": _n} if "name" in need and _n > 1 else {})})
+    return out
+
+
+def label_missing(rows: List[Dict[str, Any]], title: str, qty: int, listing: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """label_details when the customer must be asked something: a missing name or charm, or one too many. Else empty."""
+    out = label_details(rows, title, qty, listing)
     return out if any(e["need"] or e["extra_names"] or e["extra_charms"] for e in out) else []
 
 

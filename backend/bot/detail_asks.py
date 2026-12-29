@@ -7,10 +7,13 @@ from typing import Any, Dict, List, Optional, Tuple
 import catalogue as cat
 import charms
 import engraving
-from core import ORDER_COLUMNS, active_numbers, db, log, now_utc, one_line
+from core import ORDER_COLUMNS, ORDER_SELECT, active_numbers, db, log, now_utc, one_line, row_dict
 from whatsapp import bot_stays_out, is_group_chat, send_wa
-from pieces import item_label
+from labels import label_details
+from pieces import KEEP, KEEP_PIECE, item_label, whole
+from bot.words import fill_template
 from bot.language import chat_language, localize_reply
+from bot.names_list import LABELLED_RE, NAME_PART_RE, OK_RE, OTHER_PART_RE, SAMPLE_NAME_RE, SIDED_RE, read_list, shared_side, sides_of, with_sides
 from bot.details import send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import form_saved
@@ -20,7 +23,7 @@ from bot.payment import ask_extra_payment
 
 DETAILS_ASK_DAYS = 4  # a request for missing details is answered within this many days
 _NO_CHARM_RE = re.compile(r"\b(?:no|without|bina)\s+charms?\b|\bcharms?\s+(?:nahi|nahin|nhi|not\s+needed|mat)\b|\bkoi\s+charm\s+nahi\b", re.I)
-_OK_RE = re.compile(r"\s*(?:ok+|okay|yes|ha+n?|haa+|ji|done|correct|right|thanks?|thank\s*you|👍)[\s.!🙏👍]*", re.I)
+SAMPLE_LINES = 5  # how many lines of a long answer the check message writes out as an example
 
 
 def details_ask_text(order_id: str, entries: List[Dict[str, Any]]) -> str:
@@ -29,19 +32,31 @@ def details_ask_text(order_id: str, entries: List[Dict[str, Any]]) -> str:
     for k, e in enumerate(entries, 1):
         bits = ([f"Name: {e['name']}"] if e["name"] else []) + ([f"Charm: {e['charm']}"] if e["charm"] else [])
         bits += ["Name: ?" if n == "name" else "Charm number: ?" for n in e["need"]]
-        lines.append(f"{k}. {e['label']} - " + (", ".join(bits) or "nothing to print") + ("" if e["need"] else " ✅"))
-    first = next((e for e in entries if e["need"]), None)
-    if first:
+        many = f" ({e['pieces']} pieces)" if e.get("pieces", 1) > 1 else ""
+        lines.append(f"{k}. {e['label']}{many} - " + (", ".join(bits) or "nothing to print") + ("" if e["need"] else " ✅"))
+    waiting = [k for k, e in enumerate(entries) if e["need"]]
+    if waiting:
+        first = entries[waiting[0]]
+        sample = " , ".join("your name" if n == "name" else "charm number" for n in first["need"])
         lines.append("")
-        lines.append("Please send the missing details like this:")
-        lines.append(f"{first['label']} - " + " , ".join("your name" if n == "name" else "charm number" for n in first["need"]))
+        if len(waiting) > 1 and any(engraving.same_item(first["item"], entries[k]["item"]) for k in waiting[1:]):
+            # several pieces of the same item: only the number says which one a name is for
+            lines.append(f"{len(waiting)} names are missing. Please send them with their numbers, like this:")
+            lines += [f"{k + 1} - {sample}" for k in waiting[:SAMPLE_LINES]]
+            if len(waiting) > SAMPLE_LINES:
+                lines.append(f"(and so on, up to {waiting[-1] + 1})")
+        else:
+            lines.append("Please send the missing details like this:")
+            lines.append(f"{first['label']} - {sample}")
+            if first.get("pieces", 1) > 1:
+                lines.append(f"You can send one name for all {first['pieces']} pieces, or {first['pieces']} names, one on each line.")
         lines.append("You can send letters, numbers or a photo / logo. If anything above is wrong, send the correct details.")
     # Rule (Master Prompt): names / charms beyond what the set includes are Rs 20 each
     extra = [(e["label"], f"name {x}") for e in entries for x in e.get("extra_names", [])] + \
             [(e["label"], f"charm {x}") for e in entries for x in e.get("extra_charms", [])]
     asked: Dict[str, List[str]] = {}
     for label, what in extra:  # one name for the diary and the pen of a set is one extra name
-        label = re.sub(r" \(Set \d+\)$", "", label)
+        label = re.sub(r" \((?:Set )?\d+\)$", "", label)
         if label not in asked.setdefault(what, []):
             asked[what].append(label)
     extra = [(" + ".join(labels), what) for what, labels in asked.items()]
@@ -55,6 +70,35 @@ def details_ask_text(order_id: str, entries: List[Dict[str, Any]]) -> str:
                      "send next and share the payment screenshot here. To change your details instead, please edit the form. "
                      "Without the payment, your order is made with the included ones.")
     return "\n".join(lines)
+
+
+def _masked(entries: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
+    """The entries with {v1}, {v2}... for every name and charm, and what they stand for: a reply is translated without the
+    customer's own words, so they stay letter by letter as they wrote them."""
+    kept: Dict[str, str] = {}
+
+    def keep(value: str) -> str:
+        if value and value not in kept.values():
+            kept[f"v{len(kept) + 1}"] = value
+        return next(("{" + k + "}" for k, v in kept.items() if v == value), value)
+
+    return [{**e, "name": keep(e["name"]), "charm": keep(e["charm"]), "extra_names": [keep(x) for x in e.get("extra_names") or []],
+             "extra_charms": [keep(x) for x in e.get("extra_charms") or []]} for e in entries], kept
+
+
+async def ask_in_language(order_id: str, entries: List[Dict[str, Any]], language: str) -> str:
+    masked, kept = _masked(entries)
+    return fill_template(await localize_reply(details_ask_text(order_id, masked), language), kept)
+
+
+async def saved_in_language(order_id: str, entries: List[Dict[str, Any]], language: str) -> str:
+    """The thanks once every detail is there, with all of them for the customer to check."""
+    masked, kept = _masked(entries)
+    several = len({e["label"] for e in entries}) < len(entries)
+    lines = [(f"{k}. " if several else "") + f"{e['label']} - " + ", ".join(x for x in (e["name"], f"Charm: {e['charm']}" if e["charm"] else "") if x)
+             for k, e in enumerate(masked, 1) if e["name"] or e["charm"]]
+    text = f"Thank you! Your details for order {order_id} are saved:\n" + "\n".join(lines)
+    return fill_template(await localize_reply(text, language), kept)
 
 
 async def send_detail_asks(asks: List[Dict[str, Any]]) -> int:
@@ -76,9 +120,10 @@ async def send_detail_asks(asks: List[Dict[str, Any]]) -> int:
             if old.get("order_id") == a["order_id"] and c["details_ask_at"] and c["details_ask_at"] > now_utc() - timedelta(days=1):
                 continue  # asked today already
             await db().execute("UPDATE wa_contacts SET details_ask=$3, details_ask_at=now() WHERE number_label=$1 AND customer_phone=$2",
-                               a["channel"], a["phone"], {"order_id": a["order_id"], "entries": a["entries"]})
+                               a["channel"], a["phone"], {"order_id": a["order_id"], "entries": a["entries"],
+                                                          **({"label": a["label"]} if a.get("label") else {})})
             language = await chat_language(a["channel"], a["phone"], "")
-            text = await localize_reply(details_ask_text(a["order_id"], a["entries"]), language)
+            text = await ask_in_language(a["order_id"], a["entries"], language)
             extras = any(e.get("extra_names") or e.get("extra_charms") for e in a["entries"])
             # Owner (24 Dec 2026): more than the SKU takes: pay for the extras (QR) or edit the form
             if not (extras and len(text) <= 1000 and await send_order_form(
@@ -107,19 +152,13 @@ def _charm_value(v: str) -> str:
 _CHARM_PART_RE = re.compile(
     r"(?:^|[,;|\s]+)(?:charm|logo)\s*(?:(?:no|number|num)\b\.?|#)?\s*(?:"
     r"[:=\-–.]*\s*(?P<n>\d{1,2}(?:\s*\(.*\))?)[^\w\s]*(?:\s+[^\w\s]+)*|[:=\-–]+\s*(?P<w>[^\d\s?][^?]{0,39}|\?))\s*$", re.I)
-_NAME_PART_RE = re.compile(r"^\s*(?:(?:customer|print|printed)\s+)?(?:name|naam)\s*(?:(?:to|for)\s+print\s*)?(?:[:=\-–]+\s*|is\s+)", re.I)
-_LABELLED_RE = re.compile(r"\s*(?:charm|logo|name|naam)\s*(?:(?:no|number|num)\b\.?|#)?\s*(?:[:=\-–]|\d)", re.I)
-# Other details, and lines of our own message sent back: never a name
-_OTHER_PART_RE = re.compile(r"\s*(?:(?:colou?r|rang|qty|quantity|order\s*(?:id|no|number)|product|platform)\s*[:=\-–.]"
-                            r"|hi! we are preparing your order|please send the missing details|you can send letters"
-                            r"|you sent more than your set|thank you! your (?:order )?details)", re.I)
-_SAMPLE_NAME_RE = re.compile(r"(?:your\s+name|name|charm(?:\s*(?:no|number))?\.?|[\s,?|&-]|and)+", re.I)
 
 
 def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Dict[str, str]]:
     """The customer's answers to the item list: "Metal Keychain - Asha", "2. Asha", "Pen pe Ravi", "Wallet - Asha, charm 5",
     the list itself sent back filled in, or a plain answer when only one item is missing. Names are kept as written
-    (letters, numbers, a vehicle number), without the words "Name:" / "Charm No:" around them."""
+    (letters, numbers, a vehicle number), without the words "Name:" / "Charm No:" around them. For an order of several
+    pieces the message is read as a list of names (bot/names_list.py)."""
     pending = [k for k, e in enumerate(entries) if e["need"]]
     got: Dict[int, Dict[str, str]] = {}
     labelled: set = set()  # items whose name came with "Name:"
@@ -134,14 +173,13 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
         waiting = [k for k in hits if entries[k]["need"]]
         return hits[0] if len(hits) == 1 else waiting[0] if len(waiting) == 1 else None
 
-    def put(k: int, v: str) -> None:
+    def put(k: int, v: str, out: Dict[str, str]) -> None:
         e, v = entries[k], re.sub(r"[\s✅]+$", "", v).strip().strip("\"'")
         head = re.match(r"(.{1,40}?)\s*[:=\-–]\s*(.+)$", v)
-        if head and not _LABELLED_RE.match(v) and e["label"].lower() == head.group(1).strip().lower():
+        if head and not LABELLED_RE.match(v) and e["label"].lower() == head.group(1).strip().lower():
             v = head.group(2)  # "1. MK Wallet - Name: Asha": the item's own label isn't part of the name
         if not v:
             return
-        out = got.setdefault(k, {})
         if _NO_CHARM_RE.search(v):
             out["charm"] = "-"
             v = _NO_CHARM_RE.sub("", v).strip(" ,.-")
@@ -149,40 +187,76 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
         if m:
             value = (m.group("n") or m.group("w")).strip()
             only = not v[:m.start()].strip(" ,")
-            if value != "?" and not _SAMPLE_NAME_RE.fullmatch(value) and not (only and "charm" not in e["need"] and not e["charm"]):
+            if value != "?" and not SAMPLE_NAME_RE.fullmatch(value) and not (only and "charm" not in e["need"] and not e["charm"]):
                 out["charm"] = _charm_value(value)  # (an item that takes no charm: the bot answers as usual)
             v = v[:m.start()].strip(" ,")
         v = re.sub(r"\s*,\s*charm\s*(?:no|number)\.?\s*$", "", v, flags=re.I)  # our example's "charm number", left unfilled
-        named = bool(_NAME_PART_RE.match(v))
-        v = _NAME_PART_RE.sub("", v).strip(" ,")
-        if not v or _SAMPLE_NAME_RE.fullmatch(v) or _OTHER_PART_RE.match(v):
+        named = bool(NAME_PART_RE.match(v))
+        v = NAME_PART_RE.sub("", v).strip(" ,")
+        if not v or SAMPLE_NAME_RE.fullmatch(v) or OTHER_PART_RE.match(v):
             return
         if not named and "charm" in e["need"] and "name" not in e["need"]:
             out.setdefault("charm", _charm_value(v))
         elif not named and "charm" in e["need"] and "charm" not in out and re.fullmatch(r"\d{1,2}", v):
             out["charm"] = _charm_value(v)  # a bare 1-2 digit number while the charm is missing: the charm
         elif named or k not in labelled:  # "Name - Asha", then "Todays order": the labelled name stays
-            out["name"] = v[:80]
+            out["name"] = whole(v, KEEP_PIECE)
             if named:
                 labelled.add(k)
 
+    listed = read_list(said, entries)
+    for k, names in (listed or {}).items():
+        each: List[Dict[str, str]] = []
+        for g in names:
+            one: Dict[str, str] = {}
+            for part in ("text", "front", "back"):
+                if g[part]:
+                    labelled.discard(k)
+                    put(k, g[part], one)
+                    g[part] = one.pop("name", "")
+            if any(g[part] for part in ("text", "front", "back")):
+                name = with_sides(g, entries[k]["name"], shared_side(entries, entries[k]["item"]))
+                if name is None:
+                    return {}  # which side of the piece it is for isn't clear: never guessed
+                one["name"] = name
+            each.append(one)
+        joined = {}
+        if any(x.get("name") for x in each):
+            joined["name"] = whole(" | ".join(x.get("name") or "-" for x in each), KEEP["product_name"])
+        given = [x.get("charm", "-") for x in each]
+        if any(x.get("charm") for x in each):
+            joined["charm"] = given[0] if len(set(given)) == 1 else " | ".join(given)
+        got[k] = joined
+
     last: Optional[int] = None
-    for line in [ln.strip() for ln in (said or "").splitlines() if ln.strip()]:
-        if _OTHER_PART_RE.match(line):
+    for line in [ln.strip() for ln in (said or "").splitlines() if ln.strip()] if listed is None else []:
+        if OTHER_PART_RE.match(line):
             continue
-        m = None if _LABELLED_RE.match(line) else \
+        half, under = SIDED_RE.match(line), last if last is not None else pending[0] if len(pending) == 1 else None
+        if half and under is not None:  # "Keychain - Front: Asha", then "Back: Ravi" on the next line: one piece's two sides
+            put(under, half.group(2), got.setdefault(under, {}).setdefault(half.group(1).lower(), {}))
+            last = under
+            continue
+        m = None if LABELLED_RE.match(line) else \
             re.match(r"(\d{1,2})\s*[.)]\s*(.+)$", line) or \
             re.match(r"(.{1,40}?)\s*(?:[:=\-–]|\s(?:pe|pr|par|per|on|ke\s+liye)\s)\s*(.+)$", line, re.I)
         k = find(m.group(1)) if m else None
         if k is not None:
-            put(k, m.group(2))
+            put(k, m.group(2), got.setdefault(k, {}))
             last = k
-        elif last is not None and _LABELLED_RE.match(line):
-            put(last, line)  # "Diary: Asha", then "Charm number: 53" on the next line: the same item
-        elif len(pending) == 1 and not _OK_RE.fullmatch(line) and "?" not in line and len(line) <= 80:
-            put(pending[0], line)
+        elif last is not None and LABELLED_RE.match(line):
+            put(last, line, got.setdefault(last, {}))  # "Diary: Asha", then "Charm number: 53" on the next line: the same item
+        elif len(pending) == 1 and not OK_RE.fullmatch(line) and "?" not in line and len(line) <= 80:
+            put(pending[0], line, got.setdefault(pending[0], {}))
     for k, vals in got.items():  # what we already have, sent back to us, isn't a change
         e = entries[k]
+        halves = {x: vals.pop(x, {}).get("name", "") for x in ("front", "back")}
+        g = sides_of(vals.get("name", ""))
+        g.update({x: v for x, v in halves.items() if v})
+        if listed is None and any(halves.values()) and g["text"]:  # "Asha", then "Back: Ravi"
+            g["back" if halves["front"] else "front"], g["text"] = g["text"], ""
+        if listed is None and any(g.values()) and (g["front"] or g["back"] or engraving.front_back(e["name"])):
+            vals["name"] = with_sides(g, e["name"], ("", "")) or vals.get("name") or f"Back: {g['back']}"
         if vals.get("name") == e["name"]:
             vals.pop("name", None)
         if vals.get("charm") and e["charm"] and _charm_value(e["charm"]) == vals["charm"]:
@@ -190,36 +264,115 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
     return {k: v for k, v in got.items() if v}
 
 
-def add_piece(names_value: str, charm_value: str, old: str, name: str, charm: str) -> Tuple[str, str]:
+def add_piece(names_value: str, charm_value: str, old: str, name: str, charm: str, at: Optional[int] = None,
+              of: int = 0) -> Tuple[str, str]:
     """(names, charms) of a row holding one name per set, after the customer gives one piece's name and / or charm:
-    a piece that had a name is changed in its place, a missing one is added after the others."""
+    a piece that had a name is changed in its place, a missing one is added after the others. at, of: it is the row's
+    piece number `at` (from 0) of `of`: the pieces still without a name keep their place as "-" ("Asha | - | Ravi")."""
     names = engraving.piece_names({"product_name": names_value})
     each = [x.strip() for x in charm_value.split("|")]
-    at = next((i for i, x in enumerate(names) if old and one_line(engraving._WHOSE_RX.sub("", x) or x) == old), None)
-    if at is None and not name:
+    here = [i for i, x in enumerate(names) if old and one_line(engraving._WHOSE_RX.sub("", x) or x) == old]
+    place = at if at in here else here[0] if here else None
+    if place is None and not name:
         return names_value, charm_value  # a charm for a piece without a name: nothing to put it on yet
     if len(each) != len(names):
         each = [charm_value.strip() or "-"] * len(names)
-    if at is None:
-        names.append(name)
-        each.append(charm or (each[0] if len(set(each)) == 1 else "-"))
+    if place is None:
+        free = charm or (each[0] if each and len(set(each)) == 1 else "-")
+        blank = [i for i, x in enumerate(names) if x == "-"]
+        place = at if at in blank or (at is not None and at >= len(names)) else blank[0] if blank else len(names)
+        while len(names) < max(place + 1, of):
+            names.append("-")
+            each.append("-" if charm else free)
+        names[place], each[place] = name, free
     else:
-        names[at], each[at] = name or names[at], charm or each[at]
+        names[place], each[place] = name or names[place], charm or each[place]
     return " | ".join(names), ("" if each[0] == "-" else each[0]) if len(set(each)) == 1 else " | ".join(each)
 
 
-async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> bool:
+def add_labelled(value: str, item: str, new: str, at: int = 0) -> str:
+    """A row whose names say their item ("Diary: Asha | Pen: Ravi") after the customer gives the item's name number `at`:
+    changed in its place, or added ("Diary: -" keeps the place of one that isn't given yet)."""
+    parts = [x.strip() for x in value.split("|") if x.strip()]
+    mine = [i for i, x in enumerate(parts) for kinds, _ in engraving.item_names([x]) if any(engraving.same_item(k, item) for k in kinds)]
+    while len(mine) <= at:
+        mine.append(len(parts))
+        parts.append(f"{item_label(item)}: -")
+    parts[mine[at]] = f"{item_label(item)}: {new}"
+    return " | ".join(parts)
+
+
+async def _entries_now(ask: Dict[str, Any], channel: str, customer: str) -> List[Dict[str, Any]]:
+    """The question's entries with what the order holds now: a name saved since (by staff, in the form or from the chat) isn't
+    asked for again, and an answer never writes over it by mistake."""
+    entries, label = ask.get("entries") or [], ask.get("label")
+    if not label:
+        return entries  # an order on several labels: only the label's own share is asked for
+    used = label.get("rows") or {}
+    rows = await db().fetch(
+        f"SELECT {ORDER_SELECT} FROM orders WHERE id = ANY($1::text[]) OR (channel=$2 AND customer_phone=$3 AND order_id=$4) "
+        "ORDER BY created_at DESC", list(used), channel, customer, ask["order_id"])
+    rows = [{**row_dict(r), "quantity": used.get(r["id"], r["quantity"])} for r in rows]
+    return label_details(rows, label["title"], label["qty"], label.get("listing"))
+
+
+async def _save_answer(e: Dict[str, Any], name: str, charm: str, combo: bool) -> None:
+    """One answer goes on its own item: its row, its place in a row shared by the set, or a new row with the same Order ID."""
+    if e["mode"] == "new":  # a new row for this item, copied from the order's row
+        new_id = str(uuid.uuid4())
+        cols = [x for x in ORDER_COLUMNS.replace(" ", "").split(",") if x and x not in ("id", "product_name", "charm", "notes", "colour")]
+        await db().execute(
+            f"INSERT INTO orders (id, product_name, charm, notes, colour, {', '.join(cols)}) "
+            f"SELECT $2, $3, $4, $5, '', {', '.join(cols)} FROM orders WHERE id = $1",
+            e["row"], new_id, name, charm, f"Item: {item_label(e['item'])}")
+        e["row"], e["mode"], e["tagged"] = new_id, "row", True
+        return
+    row = await db().fetchrow("SELECT product_name, charm, notes FROM orders WHERE id=$1", e["row"])
+    if not row:
+        return
+    names, each, notes = row["product_name"] or "", row["charm"] or "", row["notes"] or ""
+    if e["mode"] == "append":
+        if each and charm and not re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", each):
+            first = re.match(r"\s*([A-Za-z][A-Za-z ]{1,20}):", names)
+            each = f"{first.group(1).strip()}: {each}" if first else each
+        for k, x in enumerate(name.split(" | ") if name else []):
+            names = add_labelled(names, e["item"], x, e.get("at", 0) + k)
+        for k, x in enumerate(charm.split(" | ") if charm else []):
+            each = add_labelled(each, e["item"], x, e.get("at", 0) + k)
+    elif e["mode"] == "add" or (e["name"] and len(engraving.piece_names({"product_name": names})) > 1):
+        names, each = add_piece(names, each, e["name"], name, charm, e.get("at"), e.get("of", 0))
+    else:
+        names, each = name or names, charm or each
+        if combo and not e.get("tagged"):
+            notes = "; ".join(filter(None, (f"Item: {item_label(e['item'])}", notes)))
+            e["tagged"] = True
+    await db().execute("UPDATE orders SET product_name=$2, charm=$3, notes=$4 WHERE id=$1", e["row"], names, each, notes)
+
+
+async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str, quiet: bool = False) -> bool:
     """A reply to the item list sent at label download: each answer is saved against its own item of the SKU
-    (its row, the set's shared row, or a new row with the same Order ID). True when the message was handled."""
+    (its row, the set's shared row, or a new row with the same Order ID). True when the message was handled.
+    quiet: staff are in the chat: the answer is saved and nothing is sent."""
     label = cfg["logical_id"]
     c = await db().fetchrow("SELECT details_ask, details_ask_at FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2",
                             label, customer)
     ask = c["details_ask"] if c and isinstance(c["details_ask"], dict) else None
     if not ask or not c["details_ask_at"] or c["details_ask_at"] < now_utc() - timedelta(days=DETAILS_ASK_DAYS):
         return False
-    entries = ask.get("entries") or []
-    if not any(e.get("need") for e in entries):
+    sent = ask.get("entries") or []
+    if not any(e.get("need") for e in sent):
         return False
+    entries = await _entries_now(ask, label, customer)
+
+    async def remember(now: Optional[List[Dict[str, Any]]]) -> None:
+        await db().execute("UPDATE wa_contacts SET details_ask=$3 WHERE number_label=$1 AND customer_phone=$2", label, customer,
+                           {**ask, "entries": now} if now else None)
+
+    if not any(e["need"] for e in entries):  # given in the meantime: nothing is asked any more
+        await remember([{**e, "need": []} for e in sent] if any(e.get("extra_names") or e.get("extra_charms") for e in sent) else None)
+        return False
+    if [e["label"] for e in entries] != [e["label"] for e in sent]:
+        return False  # another list than the one we sent: its numbers say nothing, so the bot reads the message as usual
     said = "\n".join(ln for ln in text.splitlines() if not ln.startswith(SCREENSHOT_NOTE) and ln.strip() != "[photo]").strip()
     photo = any(ln.strip() == "[photo]" for ln in text.splitlines())
     got = parse_detail_reply(said, entries)
@@ -227,62 +380,30 @@ async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> b
         waiting = [k for k, e in enumerate(entries) if "name" in e["need"]]
         if len(waiting) == 1:  # a photo / logo for the one item still waiting for its design
             got.setdefault(waiting[0], {})["name"] = "Photo / logo sent on WhatsApp (see chat)"
-    language = await chat_language(label, customer, said)
+    if quiet and not got:
+        return False
+    language = "" if quiet else await chat_language(label, customer, said)
     if not got:
-        if said and not _OK_RE.fullmatch(said) and not said.lower().startswith("hi! we are preparing your order"):
+        if said and not OK_RE.fullmatch(said) and not said.lower().startswith("hi! we are preparing your order"):
             return False  # a question or something else: the bot handles it as usual
-        await send_wa(cfg, customer, await localize_reply(details_ask_text(ask["order_id"], entries), language))
+        await send_wa(cfg, customer, await ask_in_language(ask["order_id"], entries, language))
         return True
     if len(said.splitlines()) > 1:
         await schedule_read(label, customer)  # a colour or quantity in the same message is read from the chat (blanks only)
-    combo = len(entries) > 1
+    combo = len({e["item"] for e in entries}) > 1
     for k, vals in got.items():
         e = entries[k]
         name, charm = vals.get("name", ""), vals.get("charm", "")
-        if e["mode"] == "row":
-            tag = combo and not e.get("tagged")
-            await db().execute(
-                "UPDATE orders SET product_name = CASE WHEN $2 <> '' THEN $2 ELSE product_name END, "
-                "charm = CASE WHEN $3 <> '' THEN $3 ELSE charm END, "
-                "notes = CASE WHEN $4 THEN 'Item: ' || $5 || CASE WHEN notes <> '' THEN '; ' || notes ELSE '' END ELSE notes END "
-                "WHERE id = $1", e["row"], name, charm, tag, item_label(e["item"]))
-            e["tagged"] = e.get("tagged") or tag
-        elif e["mode"] == "add":
-            row = await db().fetchrow("SELECT product_name, charm FROM orders WHERE id=$1", e["row"])
-            if row:
-                pn, ch = add_piece(row["product_name"] or "", row["charm"] or "", e["name"], name, charm)
-                await db().execute("UPDATE orders SET product_name=$2, charm=$3 WHERE id=$1", e["row"], pn, ch)
-        elif e["mode"] == "append":
-            row = await db().fetchrow("SELECT product_name, charm FROM orders WHERE id=$1", e["row"])
-            if row:
-                pn, ch = row["product_name"] or "", row["charm"] or ""
-                if ch and charm and not re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", ch):
-                    first = re.match(r"\s*([A-Za-z][A-Za-z ]{1,20}):", pn)
-                    ch = f"{first.group(1).strip()}: {ch}" if first else ch
-                pn = " | ".join(x for x in (pn, f"{item_label(e['item'])}: {name}" if name else "") if x)
-                ch = " | ".join(x for x in (ch, f"{item_label(e['item'])}: {charm}" if charm else "") if x)
-                await db().execute("UPDATE orders SET product_name=$2, charm=$3 WHERE id=$1", e["row"], pn, ch)
-        else:  # a new row for this item, copied from the order's row
-            new_id = str(uuid.uuid4())
-            cols = [x for x in ORDER_COLUMNS.replace(" ", "").split(",") if x and x not in ("id", "product_name", "charm", "notes", "colour")]
-            await db().execute(
-                f"INSERT INTO orders (id, product_name, charm, notes, colour, {', '.join(cols)}) "
-                f"SELECT $2, $3, $4, $5, '', {', '.join(cols)} FROM orders WHERE id = $1",
-                e["row"], new_id, name, charm, f"Item: {item_label(e['item'])}")
-            e["row"], e["mode"], e["tagged"] = new_id, "row", True
+        await _save_answer(e, name, charm, combo)
         if name:
             e["name"] = name
         if charm:
             e["charm"] = "" if charm == "-" else charm
         e["need"] = [n for n in e["need"] if not (n == "name" and name) and not (n == "charm" and (charm or name))]
-    left = [e for e in entries if e["need"]]
-    await db().execute("UPDATE wa_contacts SET details_ask=$3 WHERE number_label=$1 AND customer_phone=$2", label, customer,
-                       {**ask, "entries": entries} if left else None)
-    if left:
-        await send_wa(cfg, customer, await localize_reply(details_ask_text(ask["order_id"], entries), language))
-    else:
-        summary = "\n".join(f"{e['label']} - " + ", ".join(x for x in (e["name"], f"Charm: {e['charm']}" if e["charm"] else "") if x)
-                            for e in entries if e["name"] or e["charm"])
-        await send_wa(cfg, customer, await localize_reply(
-            f"Thank you! Your details for order {ask['order_id']} are saved:\n{summary}", language))
+    entries = await _entries_now({**ask, "entries": entries}, label, customer)
+    left = any(e["need"] for e in entries)
+    await remember(entries if left else None)
+    if quiet:
+        return True
+    await send_wa(cfg, customer, await (ask_in_language if left else saved_in_language)(ask["order_id"], entries, language))
     return True

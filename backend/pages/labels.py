@@ -23,7 +23,7 @@ from products import CATALOGUE, note_new_skus
 from orders import load_all_orders
 from customer_list import label_chats, label_customer, note_label_details, note_label_facts, record_label_customers
 from labels import (
-    LABEL_FONT_SIZE, add_alerts, add_new_sku, combo_stamp, label_buyer, label_missing, label_order, label_sort_key,
+    LABEL_FONT_SIZE, MISSING_NOTE, add_alerts, add_new_sku, combo_stamp, label_buyer, label_missing, label_order, label_sort_key,
     listing_products, match_orders, new_label_sku, open_pdf, order_stamp, partial_digits, plan_labels, product_stamp,
     query_alerts, save_extras,
 )
@@ -324,16 +324,20 @@ async def pdf_annotate(
                 if not check and output != "txt" and order.get("customer_phone") and order.get("channel"):
                     miss = label_missing(items or [order], title, qty, listings[i])
                     if miss and not any(a["order_id"] == order["order_id"] for a in asks):
-                        asks.append({"order_id": order["order_id"], "channel": order["channel"],
-                                     "phone": order["customer_phone"], "entries": miss})
+                        # the label itself, to work out again what is missing when the customer answers
+                        about = {"title": title, "qty": qty, "rows": {o["id"]: o["quantity"] for o in items or [order]},
+                                 "listing": {k: (listings[i] or {}).get(k) or "" for k in ("sku", "products_fixed")}}
+                        asks.append({"order_id": order["order_id"], "channel": order["channel"], "phone": order["customer_phone"],
+                                     "entries": miss, "label": None if order.get("_shared") else about})
                 notes_q = [] if check else await query_alerts(items or [order])
                 if box:  # each product by its name, with its own name and charm (per set when the label has 2+)
                     stamps.append(add_alerts(box, notes_q))
                     continue
-                if items:  # combo: one line per item, each with its own name and charm
-                    stamps.append(add_alerts(combo_stamp(items), notes_q))
-                    continue
-                stamps.append(add_alerts(order_stamp(order, check), notes_q))
+                # combo: one line per item, each with its own name and charm
+                head, lines, colour = combo_stamp(items) if items else order_stamp(order, check)
+                if not check and any("name" in e["need"] for e in found_x):  # more than 20 pieces: the same red note
+                    lines = [lines[0], Alert(MISSING_NOTE), *lines[1:]]
+                stamps.append(add_alerts((head, lines, colour), notes_q))
             else:
                 not_found += 1
                 page_names[i] = ([], title, qty, detected[0] if detected else "")
