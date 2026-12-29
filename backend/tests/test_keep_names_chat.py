@@ -106,6 +106,11 @@ with shop as c:
         out = say(P(7), form.format(A(7)))
         o = order(P(7), A(7))
         check(out == "" and o["product_name"] == "Asha | Ravi" and bare(o["charm"]) == "12 | 13", "a filled form is saved, without a message", (out, o))
+        shop.save(P(9), A(9), product_name="Asha", charm="5 (Infinite love)")
+        staff_write(P(9))
+        out = say(P(9), f"Order form\nOrder ID: {A(9)}\nWallet - Name: Asha Rao, Charm: 12")
+        o = order(P(9), A(9))
+        check(out == "" and o["product_name"] == "Asha Rao" and bare(o["charm"]) == "12", "also a form for one piece", (out, o))
         o = shop.save(P(8), A(8))
         shop.db("execute", "INSERT INTO wa_contacts (number_label, customer_phone, last_message_at) VALUES ($1,$2,now()) ON CONFLICT DO NOTHING", LABEL, P(8))
         shop.db("execute", "UPDATE wa_contacts SET details_ask=$2, details_ask_at=now() WHERE customer_phone=$1", P(8), {"order_id": A(8), "entries": [

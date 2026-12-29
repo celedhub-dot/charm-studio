@@ -147,7 +147,7 @@ def _spot(name: str, names: List[str], used: List[int], said: str, given: List[s
     scores.sort(reverse=True)
     best = scores[0] if scores and (len(scores) < 2 or scores[0][0] - scores[1][0] >= 0.1) else None
     blank = next((k for k in range(len(names)) if names[k] == "-" and k not in used), None)
-    if best and best[0] >= (0.6 if CHANGING_RE.search(said) or blank is None else 0.85):
+    if best and best[0] >= (0.75 if CHANGING_RE.search(said) or blank is None else 0.85):
         return best[1]
     return None if CHANGING_RE.search(said) else blank
 

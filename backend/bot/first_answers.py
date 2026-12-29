@@ -44,20 +44,23 @@ async def _save_quietly(msg: Message) -> None:
         log.exception("Saving a detail quietly failed for %s", msg.customer)
 
 
-async def stay_quiet(msg: Message) -> bool:
-    biz, customer = msg.biz, msg.customer
-    if await bot_stays_out(customer):
-        return True  # group or saved contact: never reply, never read
+async def staff_in_chat(biz: str, customer: str) -> bool:
+    """Staff look after this chat now: the bot sends nothing."""
     if await db().fetchval("SELECT bot_paused_at IS NOT NULL FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2",
                            biz, customer):
-        await _save_quietly(msg)
         return True  # Rule: staff paused the bot in this chat (screenshots were still read before this point)
     recent_staff = await db().fetch(
         "SELECT body FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' "
         "AND source='staff' AND created_at > now() - make_interval(mins => $3)", biz, customer, STAFF_HOLD_MIN)
     # Rule: staff replied from Chats in the last few minutes: the bot stays quiet (details are still read quietly).
     # Not for the WhatsApp app's automatic greeting, nor a staff message that is only the Order ID (the bot uses it).
-    if any(not FULL_ID_RE.fullmatch(re.sub(r"\s+", "", r["body"] or "")) for r in recent_staff or []):
+    return any(not FULL_ID_RE.fullmatch(re.sub(r"\s+", "", r["body"] or "")) for r in recent_staff or [])
+
+
+async def stay_quiet(msg: Message) -> bool:
+    if await bot_stays_out(msg.customer):
+        return True  # group or saved contact: never reply, never read
+    if await staff_in_chat(msg.biz, msg.customer):
         await _save_quietly(msg)
         return True
     return False

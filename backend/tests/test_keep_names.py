@@ -48,6 +48,7 @@ check(join_names(TEN, "2: Rohan"), TEN.replace("Ravi", "Rohan"), "by its number"
 check(join_names(TEN, "2: Rohan | 9: Tina Rao"), TEN.replace("Ravi", "Rohan").replace("Tina", "Tina Rao"), "two of them by number")
 check(join_names(TEN, "Meenaa", "spelling galat hai, Meenaa"), TEN.replace("Meena", "Meenaa"), "a corrected spelling")
 check(join_names(TEN, "Rohan", "change the name to Rohan"), None, "which name to change isn't said: nothing is written over")
+check(join_names(TEN.replace("Ravi", "Rohan"), "Farhan", "change one name to Farhan"), None, "another name that only looks a little alike is not a corrected spelling")
 check(join_names(TEN, "12: Rohan", pieces=10), None, "a number beyond the order")
 check(join_names(TEN, "Asha | Ravi", "Asha and Ravi are correct"), TEN, "two names we have: all ten stay")
 check(join_names(TEN, "Asha | Ravi", "only Asha and Ravi please"), "Asha | Ravi", "fewer names when they say only")

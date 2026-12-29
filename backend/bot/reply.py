@@ -11,7 +11,7 @@ from bot.colours_out import _colour_orders, _named_orders, ask_colour_out
 from bot.message import Message, closing_word, read_chat
 from bot.first_answers import (
     change_or_query, charm_help, choose_language, delivery_or_photo, for_the_team, form_or_button, greeting, new_chat,
-    only_an_s_code, order_form_button, reply_to_ask, start_again, stay_quiet,
+    only_an_s_code, order_form_button, reply_to_ask, staff_in_chat, start_again, stay_quiet,
 )
 from bot.collect import (
     ask_what_is_missing, check_order_id, choose_from_sets, find_order_id, finish_details, late_details, photo,
@@ -66,7 +66,7 @@ async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
         ask = await db().fetchval("SELECT details_ask FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2", biz, customer) if saved else None
         if isinstance(ask, dict) and any(e.get("need") for e in ask.get("entries") or []):
             return  # an item's details are still asked: the buttons follow the last answer, never hide the question
-        if saved:
+        if saved and not await staff_in_chat(biz, customer):
             await send_follow_buttons(cfg, customer, saved[-1], await chat_language(biz, customer, ""))
     except Exception:  # noqa: BLE001  (the order is saved and confirmed already)
         log.exception("Could not send the follow buttons")
@@ -79,6 +79,8 @@ async def _handle_with_colours(cfg: Dict[str, Any], customer: str, text: str):
     before = {r["id"]: r["colour"] for r in await _colour_orders(cfg["logical_id"], customer)}
     await _handle_bot_message(cfg, customer, text)
     try:
+        if await staff_in_chat(cfg["logical_id"], customer):
+            return
         await ask_colour_out(cfg, customer, before, since, any(ln.strip() == "Order form" for ln in text.splitlines()))
     except Exception:  # noqa: BLE001  (the order is saved; the label still says Check Colour)
         log.exception("Could not check the colours out of stock")
