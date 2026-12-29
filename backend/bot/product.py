@@ -94,25 +94,25 @@ def choose_set(fields: Dict[str, str], items: List[str]) -> None:
 
 _ITEM_ON_RE = re.compile(r"^(?:pr|par|pe|per|on|upar|mein|me|ke\s+upar|ke\s+liye|for|[:=\-])\s*", re.I)
 _ITEM_CHARM_RE = re.compile(r"(?:charm\s*)?(?:no\.?\s*|number\s*|#\s*)?(\d{1,3})", re.I)
-
-
 _ITEM_BOTH_RE = re.compile(r"(.*?[^\W\d].*?)[\s,;\-]+(?:charms?|ch)\s*(?:no\.?|number|#)?\s*[:=\-]?\s*(\d{1,3})", re.I)  # "Asha, charm 5"
 _ITEM_SECOND_RE = re.compile(r"(?:covers?|holders?|tags?|chains?|keychains?|wallets?|purses?|kadas?)[:,\-]*", re.I)
 _ITEM_WISH_RE = re.compile(r"\b(?:colou?rs?|charms?|same|chahiye|chahie|chaiye|lagana|lagao|laga\s*do|karna|kar\s*do|kardo|rakhna|only|sirf|change|"
                            r"black|brown|blue|red|green|tan|pink|white|gr[ae]y|maroon|want|need)\b", re.I)
 
 
-def item_answers(said: str) -> List[tuple]:
-    """Lines that start with an item: 'Wallet pr 47' -> (wallet, charm, 47); 'Purse pr 100NU SAINI' -> (purse, name,
-    100NU SAINI); 'Wallet 100NU Arti' -> (wallet, name, 100NU Arti). The rest of the line is kept whole (digits are
-    part of a name unless the rest is only a charm number)."""
-    out = []
+def _item_lines(said: str) -> List[tuple]:
+    """Every line with what it answers: [(line, [(item, "name" or "charm", value), ...]), ...]."""
+    out: List[tuple] = []
     last = None  # the item named on the line before: "Wallet pe Asha" then "5" = the wallet's charm
     for line in (said or "").splitlines():
         words = line.strip().split()
         bare = _ITEM_CHARM_RE.fullmatch(line.strip())
-        if bare and last and not any(i == last and k == "charm" for i, k, _ in out[-1:]):
-            out.append((last, "charm", bare.group(1)))
+        out.append((line, []))
+        if bare and last:
+            before = [x for _, found in out for x in found]
+            without = {i for i, k, _ in before if k == "name"} - {i for i, k, _ in before if k == "charm"} - {last}
+            if not without and cat.takes_charm(last):  # after several items with only names, the charm is for all of them
+                out[-1] = (line, [(last, "charm", bare.group(1))])
             last = None
             continue
         last = None
@@ -131,27 +131,24 @@ def item_answers(said: str) -> List[tuple]:
             continue
         both = _ITEM_BOTH_RE.fullmatch(rest)
         if both:  # "Wallet - Asha, charm 5"
-            out += [(items[0], "name", whole(both.group(1).strip(), KEEP_PIECE)), (items[0], "charm", both.group(2))]
+            out[-1] = (line, [(items[0], "name", whole(both.group(1).strip(), KEEP_PIECE)), (items[0], "charm", both.group(2))])
             continue
         m = _ITEM_CHARM_RE.fullmatch(rest)
-        out.append((items[0], "charm", m.group(1)) if m else (items[0], "name", whole(rest, KEEP_PIECE)))
+        out[-1] = (line, [(items[0], "charm", m.group(1)) if m else (items[0], "name", whole(rest, KEEP_PIECE))])
         last = items[0] if not m else None
     return out
 
 
+def item_answers(said: str) -> List[tuple]:
+    """Lines that start with an item: 'Wallet pr 47' -> (wallet, charm, 47); 'Purse pr 100NU SAINI' -> (purse, name,
+    100NU SAINI); 'Wallet 100NU Arti' -> (wallet, name, 100NU Arti). The rest of the line is kept whole (digits are
+    part of a name unless the rest is only a charm number)."""
+    return [x for _, found in _item_lines(said) for x in found or []]
+
+
 def item_answer_text(said: str) -> str:
     """The message without the lines item_answers used (so "5" after "Wallet pe Asha" isn't read again)."""
-    keep, last = [], False
-    for line in (said or "").splitlines():
-        if item_answers(line):
-            last = item_answers(line)[-1][1] == "name"
-            continue
-        if last and _ITEM_CHARM_RE.fullmatch(line.strip()):
-            last = False
-            continue
-        last = False
-        keep.append(line)
-    return "\n".join(keep)
+    return "\n".join(line for line, found in _item_lines(said) if not found)
 
 
 SET_SIZE_RE = re.compile(r"\b([2-6])\s*-?\s*(?:set|piece|pcs?|in\s*1)\b", re.I)
