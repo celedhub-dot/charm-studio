@@ -16,8 +16,9 @@ from order_ids import FLIPKART_ID_DIGITS, bad_od_id, clean_order_id, detect_ids,
 from ai import AI_PROVIDER, OCR_KEY, OCR_URL, ai_ready, claude_text, ocr_text, parse_json_any
 from whatsapp import bot_stays_out, fetch_media
 from products import CATALOGUE
-from pieces import capitalize_engraving_name, clean_buyer_name, piece_charms
+from pieces import capitalize_engraving_name, clean_buyer_name, item_takes_charm, per_item, piece_charms
 from orders import insert_order, save_buyer_name
+from bot.keep_names import fill_charms, longer_list, moved_charms, row_items
 
 
 SCREENSHOT_SYSTEM = (
@@ -378,6 +379,17 @@ async def same_order_cut_off(label: str, customer: str, order_id: str):
     return r
 
 
+async def _fill_items(rows: List[Any], kinds: List[str], new: Dict[str, str]) -> None:
+    """Names and charms read from the chat for a combo saved one row per item. A saved name or charm is never replaced."""
+    names = per_item(new.get("product_name") or "", kinds, not any(r["product_name"] for r in rows))
+    charms_now = per_item(new.get("charm") or "", [k for k in kinds if item_takes_charm(k)], not any(r["charm"] for r in rows))
+    for kind, r in zip(kinds, rows):
+        name = longer_list(r["product_name"] or "", capitalize_engraving_name(names.get(kind, "")))
+        charm = fill_charms(name, moved_charms(r["product_name"] or "", r["charm"] or "", name), names.get(kind, ""), charms_now.get(kind, ""))
+        if (name, charm) != (r["product_name"] or "", r["charm"] or ""):
+            await db().execute("UPDATE orders SET product_name=$2, charm=$3 WHERE id=$1", r["id"], name, piece_charms(name, charm))
+
+
 async def save_extracted_order(label: str, customer: str, row: Dict[str, str]) -> Optional[Dict[str, Any]]:
     """Create the order, or fill blank fields of an existing one with the same order ID (never overwrite)."""
     if not row.get("order_id"):
@@ -397,12 +409,22 @@ async def save_extracted_order(label: str, customer: str, row: Dict[str, str]) -
         return await insert_order(
             {"source": "whatsapp", **row, "channel": label, "customer_phone": customer}
         )
-    changes = {f: row[f] for f in ("product_name", "colour", "charm", "quantity", "notes") if row.get(f) and not existing[f]}
-    if "charm" in changes or "product_name" in changes:
-        charm = changes.get("charm", existing["charm"])
-        tidy = piece_charms(changes.get("product_name", existing["product_name"]), charm)
-        if tidy != charm:
-            changes["charm"] = tidy
+    if row.get("product_name") or row.get("charm"):
+        same = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders WHERE order_id=$1 AND customer_phone=$2 AND channel=$3 ORDER BY created_at, id",
+                                existing["order_id"], existing["customer_phone"], existing["channel"])
+        kinds = row_items(same)
+        if kinds:  # a combo saved one row per item: each row gets its own item's name and charm
+            await _fill_items(same, kinds, row)
+            row = {**row, "product_name": "", "charm": ""}
+            existing = await db().fetchrow(f"SELECT {ORDER_SELECT} FROM orders WHERE id=$1", existing["id"])
+    changes = {f: row[f] for f in ("colour", "quantity", "notes") if row.get(f) and not existing[f]}
+    names = longer_list(existing["product_name"] or "", row.get("product_name") or "")  # names that came later are added
+    charm = fill_charms(names, moved_charms(existing["product_name"] or "", existing["charm"] or "", names),
+                        row.get("product_name") or "", row.get("charm") or "")
+    if names != (existing["product_name"] or ""):
+        changes["product_name"] = names
+    if charm and (charm != existing["charm"] or "product_name" in changes):
+        changes["charm"] = piece_charms(names, charm)
     if row.get("buyer_name") and not existing["buyer_name"]:
         changes["buyer_name"] = clean_buyer_name(row["buyer_name"])
     if changes and existing["source"] in PARTIAL_SOURCES and row.get("source") not in PARTIAL_SOURCES:

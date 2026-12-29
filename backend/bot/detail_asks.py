@@ -349,9 +349,10 @@ async def _save_answer(e: Dict[str, Any], name: str, charm: str, combo: bool) ->
     await db().execute("UPDATE orders SET product_name=$2, charm=$3, notes=$4 WHERE id=$1", e["row"], names, each, notes)
 
 
-async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> bool:
+async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str, quiet: bool = False) -> bool:
     """A reply to the item list sent at label download: each answer is saved against its own item of the SKU
-    (its row, the set's shared row, or a new row with the same Order ID). True when the message was handled."""
+    (its row, the set's shared row, or a new row with the same Order ID). True when the message was handled.
+    quiet: staff are in the chat: the answer is saved and nothing is sent."""
     label = cfg["logical_id"]
     c = await db().fetchrow("SELECT details_ask, details_ask_at FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2",
                             label, customer)
@@ -379,7 +380,9 @@ async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> b
         waiting = [k for k, e in enumerate(entries) if "name" in e["need"]]
         if len(waiting) == 1:  # a photo / logo for the one item still waiting for its design
             got.setdefault(waiting[0], {})["name"] = "Photo / logo sent on WhatsApp (see chat)"
-    language = await chat_language(label, customer, said)
+    if quiet and not got:
+        return False
+    language = "" if quiet else await chat_language(label, customer, said)
     if not got:
         if said and not OK_RE.fullmatch(said) and not said.lower().startswith("hi! we are preparing your order"):
             return False  # a question or something else: the bot handles it as usual
@@ -400,5 +403,7 @@ async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str) -> b
     entries = await _entries_now({**ask, "entries": entries}, label, customer)
     left = any(e["need"] for e in entries)
     await remember(entries if left else None)
+    if quiet:
+        return True
     await send_wa(cfg, customer, await (ask_in_language if left else saved_in_language)(ask["order_id"], entries, language))
     return True

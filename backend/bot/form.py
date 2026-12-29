@@ -8,6 +8,7 @@ import engraving
 import order_form
 import query_form
 from core import BOT_RULE, ORDER_SELECT, db, log, row_dict
+from order_ids import detect_ids, norm_id
 from pieces import (
     capitalize_engraving_name, drop_names, item_label, limit_charms, off_chart, resolve_charm_text, split_charms,
 )
@@ -120,9 +121,17 @@ def form_set_rows(text: str, saved: List[Dict[str, Any]]) -> List[Dict[str, Any]
                for clean in ([y for _, y in engraving.item_names([x])] or [x])]
         given = item["names"]
         blank = lambda n: n in ("", order_form.SAME)  # noqa: E731
-        names = [old[i] if blank(n) and i < len(old) and len(old[i]) > order_form.NAME_CHARS else n for i, n in enumerate(given)]
+        # a box the customer saw empty because the saved name didn't fit in it, isn't known yet ("-") or has no box of its
+        # own (above 10 sets) keeps what is saved
+        big = len(given) > order_form.MAX_SETS
+        kept = lambda i, n: blank(n) and i < len(old) and (n == "" or i and big or old[i] == "-" or len(old[i]) > order_form.NAME_CHARS)  # noqa: E731
+        names = [old[i] if kept(i, n) else n for i, n in enumerate(given)]
         names = [names[0] if n == order_form.SAME else n for n in names]
-        charm_list = [item["charms"][0] if c == order_form.SAME else c for c in item["charms"]]
+        had = [x.strip() for x in ((mine[0]["charm"] if mine else "") or "").split("|")]
+        had = had if len(had) == len(old) > 1 else had * len(given) if len(had) == 1 and ":" not in had[0] else []
+        charm_list = [had[i] if blank(c) and i < len(had) and had[i] not in ("", "-") and (c == "" or i and big or len(had[i]) > 20) else c
+                      for i, c in enumerate(item["charms"])]
+        charm_list = [charm_list[0] if c == order_form.SAME else c for c in charm_list]
         done = [set_charm(c) for c in charm_list]
         wrong = [f"Set {i} - {bad}" for i, (_, bad) in enumerate(done, 1) if bad]
         rows.append({
@@ -144,6 +153,18 @@ def own_names(o: Dict[str, Any]) -> str:
     return " | ".join(parts)
 
 
+def _with_other_side(name: str, side: str, saved: str) -> str:
+    """The name from the form next to the saved one: a box left empty keeps the saved name, and one side of a keychain keeps
+    the other side when the form had no room to show it."""
+    both = engraving.front_back(saved)
+    if not name or not side or not saved or "|" in saved and not both:
+        return name or saved
+    if both and max(map(len, both)) <= order_form.NAME_CHARS or not both and side == "Front":
+        return name  # the customer saw both sides in the form
+    front, back = both or (saved, "")
+    return f"Front: {name if side == 'Front' else front}, Back: {name if side == 'Back' else back}"
+
+
 async def form_saved(channel: str, customer: str, order_id: str) -> Tuple[str, str]:
     """The saved order's names and charms to fill the form in again: a combo's items each on their own."""
     rows = [row_dict(r) for r in await db().fetch(
@@ -152,9 +173,13 @@ async def form_saved(channel: str, customer: str, order_id: str) -> Tuple[str, s
     if not rows:
         return "", ""
     items = [(engraving.items_of(r) or [""])[0] for r in rows]
-    if len(rows) > 1 and all(items) and not any("|" in own_names(r) for r in rows):
-        return (" | ".join(f"{item_label(i)}: {own_names(r) or '-'}" for i, r in zip(items, rows)),
-                " | ".join(f"{item_label(i)}: {r['charm'] or '-'}" for i, r in zip(items, rows)))
+    if len(rows) > 1 and all(items):  # set by set: "Wallet: Asha | Pen: Asha | Wallet: Ravi | Pen: Ravi"
+        names = [engraving.piece_names({"product_name": own_names(r)}) or ["-"] for r in rows]
+        given = [[x.strip() for x in (r["charm"] or "").split("|")] for r in rows]
+        given = [c if len(c) == len(n) else [r["charm"] or "-"] for r, c, n in zip(rows, given, names)]
+        each = lambda lists: " | ".join(f"{item_label(i)}: {(v[k] if k < len(v) else '') or '-'}"  # noqa: E731
+                                        for k in range(max(map(len, names))) for i, v in zip(items, lists))
+        return each(names), each(given)
     return own_names(rows[-1]), rows[-1]["charm"] or ""
 
 
@@ -265,7 +290,7 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
         if not target and not (it["name"] or it["charm"] or it["colour"]):
             continue
         old = target or {}
-        name = capitalize_engraving_name(it["name"].replace("|", "/")) or own_names(old)
+        name = _with_other_side(capitalize_engraving_name(it["name"].replace("|", "/")), it["side"], own_names(old))
         charm, bad = set_charm(it["charm"]) if it["charm"] else ("-", "")
         charm, over = limit_charms("" if charm == "-" else charm, kind, it["caption"] == "yes")
         if not charm and (bad or not combo):  # not possible (another was asked for) or one item left blank: what is saved stays
@@ -375,6 +400,22 @@ async def save_form_sets(channel: str, customer: str, order_id: str, text: str) 
     cells = lambda k: " | ".join(tag(r, r["sets"][n][k] or "-") for n in range(qty) for r in rows)  # noqa: E731  set by set
     return {"product_name": cells(0), "charm": cells(1) if any(r["charm"] for r in rows) else "",
             "quantity": str(qty), "check": "; ".join(f"{r['title']}: {r['check']}" for r in rows if r["check"])}
+
+
+async def save_form_quietly(channel: str, customer: str, text: str) -> None:
+    """A form that comes while staff are in the chat is saved like any other; the bot only says nothing."""
+    order_id = next((i for i in detect_ids(text)), "")
+    saved = await db().fetch(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND "
+                             "regexp_replace(upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g')),'^OD(?=[0-9])','')=$3",
+                             channel, customer, norm_id(order_id)) if order_id else []
+    if not saved or await save_form_sets(channel, customer, saved[0]["order_id"], text):
+        return
+    items = order_form.parse_items(text)
+    if len(items) == 1 and len(saved) == 1:  # one item: its name and charm (the bot's own reading does this otherwise)
+        name = _with_other_side(capitalize_engraving_name(items[0]["name"].replace("|", "/")), items[0]["side"], own_names(row_dict(saved[0])))
+        charm, bad = set_charm(items[0]["charm"]) if items[0]["charm"] else ("-", "")
+        await db().execute("UPDATE orders SET product_name=$2, charm=$3 WHERE id=$1", saved[0]["id"], name,
+                           (saved[0]["charm"] or "") if bad or charm == "-" else charm)
 
 
 def sets_text(shown: Dict[str, Any]) -> str:

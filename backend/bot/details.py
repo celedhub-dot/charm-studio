@@ -7,8 +7,9 @@ from fastapi import HTTPException
 from core import BOT_RULE, ORDER_SELECT, chat_platform, chat_rule_mode, db, log
 from order_ids import detect_ids, parse_order_date
 from whatsapp import _cache_media, send_payload, send_wa, wa_upload
-from pieces import KEEP, capitalize_engraving_name, combo_names, item_label, name_parts, piece_charms, whole
+from pieces import KEEP, KEEP_NOTES, capitalize_engraving_name, combo_names, item_label, name_parts, piece_charms, whole
 from form_sync import form_data, order_form_id
+from bot.keep_names import fill_charms, join_charms, join_names, longer_list, moved_charms, pieces_of
 from bot.words import (
     BAD_ID_QUESTION, BAD_ID_QUESTION_MEESHO, COMBO_NAME_QUESTION, FEWER_FOLLOWUPS, GUIDE_NOTE, ID_GUIDE_NOTE,
     ORDER_ID_GUIDE, ORDER_ID_GUIDE_MEESHO, PIECE_CHARM_QUESTION, PRODUCT_QUESTION, SET_STAFF_REPLY, SKIP_WORDS,
@@ -339,10 +340,42 @@ DO UPDATE SET step = EXCLUDED.step, fields = EXCLUDED.fields, updated_at = now()
 """
 
 
+def _next_to_saved(order: Any, new: Dict[str, Any], corrections: Any) -> List[str]:
+    """New names, charms and notes for an order that has some already. Changes `new` to what is saved: a correction of one
+    name changes that one, a longer list takes the place of a shorter one, a note is added; what can't be placed goes in
+    the notes for staff, never lost. Returns the details that may be written over the saved ones."""
+    names, charm, unclear, grown = order["product_name"] or "", order["charm"] or "", [], []
+    given_names, given_charm, full = new.get("product_name") or "", new.get("charm") or "", ""
+    if names and given_names:
+        full = join_names(names, given_names, "", pieces_of(order)) if "product_name" in corrections else longer_list(names, given_names)
+        if full is None:
+            unclear.append(f"Check name: {new.pop('product_name')}")
+        elif full != names:
+            new["product_name"] = full
+            grown.append("product_name")
+        elif "product_name" in corrections:
+            new.pop("product_name")  # all of them are saved already
+    now = new["product_name"] if "product_name" in grown or not names and given_names else names
+    moved = moved_charms(names, charm, now)
+    if charm and (given_charm or moved != charm):
+        full = moved if not given_charm else join_charms(now, moved, given_charm) if "charm" in corrections else \
+            fill_charms(now, moved, given_names, given_charm)
+        if full is None:
+            unclear.append(f"Check charm: {new.pop('charm')}")
+        elif full != charm:
+            new["charm"] = full
+            grown.append("charm")
+    old, note = order["notes"] or "", "; ".join(filter(None, (new.get("notes") if "notes" in corrections else "", *unclear)))
+    if note:
+        new["notes"] = old if note.casefold() in old.casefold() else whole("; ".join(filter(None, (old, note))), KEEP_NOTES)
+        grown.append("notes")
+    return grown
+
+
 async def fill_late_details(label, customer, fields, *, corrections=()):
     """Fill blanks on a uniquely identified order; without an ID conflicting details need clarification."""
     oid = re.sub(r"^OD(?=\d{8})", "", (fields.get("order_id") or "").strip(), flags=re.I)  # compared without Flipkart's OD
-    columns = ("product_name", "charm", "colour", "quantity", "notes", "order_date")
+    columns = ("product_name", "charm", "colour", "quantity", "notes", "order_date", "caption")
     supplied = {k: fields[k] for k in columns if fields.get(k)}
     if "product_name" in supplied:
         supplied["product_name"] = capitalize_engraving_name(supplied["product_name"])
@@ -360,10 +393,11 @@ async def fill_late_details(label, customer, fields, *, corrections=()):
         if len(rows) != 1:
             return None
         order = rows[0]
-        if not oid and any(order[k] and str(order[k]).strip().casefold() != str(v).strip().casefold()
+        grown = _next_to_saved(order, supplied, corrections if oid else ())
+        if not oid and any(k not in grown and order[k] and str(order[k]).strip().casefold() != str(v).strip().casefold()
                            for k,v in supplied.items()):
             return None
-        changes = {k: v for k, v in supplied.items() if not order[k] or (oid and k in corrections and order[k] != v)}
+        changes = {k: v for k, v in supplied.items() if v != order[k] and (not order[k] or k in grown or oid and k in corrections)}
         if not changes:
             return order if oid else None
         if "charm" in changes or "product_name" in changes:

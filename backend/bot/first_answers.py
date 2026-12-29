@@ -4,7 +4,7 @@ import re
 from datetime import timedelta
 
 import query_form
-from core import BOT_RULE, ORDER_SELECT, chat_rule_mode, db, now_utc
+from core import BOT_RULE, ORDER_SELECT, chat_rule_mode, db, log, now_utc
 from order_ids import detect_ids
 from whatsapp import bot_stays_out, send_wa
 from pieces import NO_CHARM_REPLY
@@ -27,8 +27,21 @@ from bot.menu import (
     send_start_menu, take_query,
 )
 from bot.detail_asks import answer_details_ask
+from bot.form import save_form_quietly
 from bot.colours_out import answer_colour_out
 from bot.message import Message
+
+
+async def _save_quietly(msg: Message) -> None:
+    """Staff are in this chat: the bot sends nothing, but a filled form and an answer to its question about missing
+    details are saved all the same."""
+    try:
+        if any(ln.strip() == "Order form" for ln in msg.text.splitlines()):
+            await save_form_quietly(msg.biz, msg.customer, msg.text)
+        else:
+            await answer_details_ask(msg.cfg, msg.customer, msg.text, quiet=True)
+    except Exception:  # noqa: BLE001  (the chat is still read a little later)
+        log.exception("Saving a detail quietly failed for %s", msg.customer)
 
 
 async def stay_quiet(msg: Message) -> bool:
@@ -37,13 +50,17 @@ async def stay_quiet(msg: Message) -> bool:
         return True  # group or saved contact: never reply, never read
     if await db().fetchval("SELECT bot_paused_at IS NOT NULL FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2",
                            biz, customer):
+        await _save_quietly(msg)
         return True  # Rule: staff paused the bot in this chat (screenshots were still read before this point)
     recent_staff = await db().fetch(
         "SELECT body FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' "
         "AND source='staff' AND created_at > now() - make_interval(mins => $3)", biz, customer, STAFF_HOLD_MIN)
     # Rule: staff replied from Chats in the last few minutes: the bot stays quiet (details are still read quietly).
     # Not for the WhatsApp app's automatic greeting, nor a staff message that is only the Order ID (the bot uses it).
-    return any(not FULL_ID_RE.fullmatch(re.sub(r"\s+", "", r["body"] or "")) for r in recent_staff or [])
+    if any(not FULL_ID_RE.fullmatch(re.sub(r"\s+", "", r["body"] or "")) for r in recent_staff or []):
+        await _save_quietly(msg)
+        return True
+    return False
 
 
 async def reply_to_ask(msg: Message) -> bool:

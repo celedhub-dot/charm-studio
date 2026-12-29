@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any, Dict, List
 
 from core import active_numbers, db, log, now_utc
-from order_ids import bad_od_id, detect_ids, id_core, ids_match, shop_today
+from order_ids import bad_od_id, detect_ids, id_core, ids_match, norm_id, shop_today
 from ai import ai_ready, claude_text, parse_orders
 from whatsapp import is_group_chat, is_saved_contact
 from pieces import capitalize_engraving_name
@@ -43,6 +43,31 @@ READ_MAX_ATTEMPTS = 3
 READ_RETRY_S = 120
 
 
+async def _saved_lists(label: str, customer: str) -> str:
+    """The customer's saved orders with several names, for the AI: names that came later belong to that list."""
+    rows = await db().fetch(
+        "SELECT order_id, product_name, charm FROM orders WHERE channel=$1 AND customer_phone=$2 AND product_name LIKE '%|%' "
+        "AND created_at > now() - interval '30 days' ORDER BY created_at DESC LIMIT 3", label, customer)
+    return "" if not rows else (
+        "Saved already: " + json.dumps([dict(r) for r in rows], ensure_ascii=False) + "\nWhen the messages give more names for one of "
+        "these, return that order with its WHOLE list: the saved names in their order, then the new ones ('-' for a piece whose name "
+        "isn't given yet), and a charm per name. Don't return a saved order the messages say nothing about.\n")
+
+
+async def _with_its_id(customer: str, found: List[Dict[str, str]], last: str) -> List[Dict[str, str]]:
+    """The details of one order, and one Order ID without details (staff typed it, or it came on its own): one order."""
+    has = lambda r: r.get("product_name") or r.get("charm")  # noqa: E731
+    if len(found) != 2 or bool(has(found[0])) == bool(has(found[1])) or re.search(r"\b(?:new|another|second)\s+order\b", last, re.I):
+        return found
+    details, bare = sorted(found, key=lambda r: not has(r))
+    if details.get("order_id") or not bare.get("order_id") or await db().fetchval(
+            "SELECT 1 FROM orders WHERE customer_phone=$1 AND product_name <> '' AND "
+            "regexp_replace(upper(regexp_replace(order_id,'[^A-Za-z0-9]','','g')),'^OD(?=[0-9])','') = $2 LIMIT 1",
+            customer, norm_id(bare["order_id"])):
+        return found
+    return [{**bare, **{k: v for k, v in details.items() if v}}]
+
+
 async def read_order_details(label: str, customer: str, days: int = 3, limit: int = 20, in_progress: bool = False) -> Dict[str, Any]:
     if is_group_chat(customer):
         return {"orders": [], "used_ai": False, "group": True}  # group chats are never read
@@ -75,11 +100,11 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
             "SELECT body, created_at FROM wa_messages WHERE number_label=$1 AND customer_phone=$2 AND direction='out' "
             "AND source IN ('staff','phone_app') AND body<>'' AND created_at >= $3::timestamptz - interval '2 hours' AND created_at <= $4::timestamptz "
             "ORDER BY created_at, id", label, customer, rows[0]["created_at"], rows[-1]["created_at"])
-        lines += [(s["created_at"], "Shop staff said: " + " ".join(s["body"].split())[:2000]) for s in staff]
+        lines += [(s["created_at"], "Shop staff said: " + " ".join(s["body"].split())[:4096]) for s in staff]
         lines.sort(key=lambda x: x[0])
     transcript = without_buyer("\n".join(body for _, body in lines))
     if rows and rows[0]["pending_details"]:
-        transcript = "Previously collected incomplete orders: " + json.dumps(rows[0]["pending_details"]) + "\n" + transcript
+        transcript = "Previously collected incomplete orders: " + json.dumps(rows[0]["pending_details"], ensure_ascii=False) + "\n" + transcript
     if not transcript.strip():
         return {"orders": [], "used_ai": False}
     found: List[Dict[str, str]] = []
@@ -87,13 +112,15 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
     if ai_ready():
         try:
             found = parse_orders(await claude_text(
-                CHAT_EXTRACT_SYSTEM, f"Today: {shop_today().isoformat()}\n\n{transcript}", max_tokens=8000, effort="medium"))
+                CHAT_EXTRACT_SYSTEM, f"Today: {shop_today().isoformat()}\n{await _saved_lists(label, customer)}\n{transcript}", max_tokens=8000,
+                effort="medium", complete=True))
             used_ai = True
         except Exception:  # noqa: BLE001
             log.exception("AI order reading failed; falling back to order-ID patterns")
     for oid in detect_ids(transcript):  # catch IDs the AI missed (or when no AI is configured)
         if not any(r.get("order_id") and ids_match(oid, r["order_id"]) for r in found):
             found.append({"order_id": oid, "product_name": "", "colour": "", "charm": "", "quantity": "", "notes": ""})
+    found = await _with_its_id(customer, found, rows[-1]["body"] if rows else "")
     if len(found) == 1 and not found[0].get("order_id") and not re.search(r"\b(?:new|another|second)\s+order\b", rows[-1]["body"], re.I):
         updated = await fill_late_details(label, customer, found[0])
         if updated:

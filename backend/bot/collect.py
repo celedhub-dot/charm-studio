@@ -24,7 +24,7 @@ from bot.details import (
     prompt_for_details, step_filled,
 )
 from bot.screenshots import SCREENSHOT_NOTE, save_extracted_order
-from bot.form import save_form_sets, sets_text, shop_menu
+from bot.form import form_set_rows, save_form_sets, sets_text, shop_menu
 from bot.which_order import (
     OLDER_ORDER_RE, ORDER_ID_CHANGED_RE, S_CODE_RE, misread_pair, move_to_new_id, open_orders, settle_order_id,
     too_short_for_id,
@@ -34,6 +34,7 @@ from bot.ask_ai import ai_bot_turn
 from bot.payment import ask_extra_payment
 from bot.follow_up import follow_up
 from bot.message import Message
+from bot.keep_names import WHICH_CHARM, WHICH_NAME, for_ai, join_charms, join_names, moved_charms, which_one
 
 NEW_ORDER_RE = re.compile(r"\b(?:new|another|second|2nd|one more|ek aur|dusra)\s+order\b", re.I)
 
@@ -193,14 +194,18 @@ async def product_from_words(msg: Message) -> bool:
 async def read_details(msg: Message) -> bool:
     fields, said, cleaned = msg.fields, msg.said, msg.cleaned
     step = next_step(fields)
+    asked = STEP_KEYS[step] if step < len(STEP_KEYS) else ""  # nothing left to ask: every detail is there already
     # labelled details ("name AARAV", "charm no 5") and replies laid out like the shop's numbered list (no AI needed)
     labelled = {**pattern_details(said), **numbered_reply(said, shop_menu(msg.history))} if said else {}
-    if not msg.is_new and STEP_KEYS[step] == "notes" and set(labelled) == {"notes"} and not re.search(r"\bnotes?\b", said, re.I):
+    if not msg.is_new and asked == "notes" and set(labelled) == {"notes"} and not re.search(r"\bnotes?\b", said, re.I):
         labelled = {}  # answering "Any notes?": keep the whole reply ("gift wrap please"), not just the keyword
     # With an AI key, the AI reads every message in context (any wording, language, several details or a
     # correction). Without one, or if it finds nothing, fall back to patterns and the step-by-step answer.
-    turn = await ai_bot_turn(cleaned, None if msg.is_new else STEP_KEYS[step], fields, msg.history, msg.language,
-                             product_context(fields)) if ai_ready() and not msg.choice_only else None
+    reads = ai_ready() and not msg.choice_only
+    turn = await ai_bot_turn(cleaned, None if msg.is_new else asked or None, fields, msg.history, msg.language,
+                             product_context(fields) + for_ai(fields.get("product_name", ""), _pieces(fields))) if reads else None
+    if reads and not turn:
+        await schedule_read(msg.biz, msg.customer)  # the AI didn't answer: the chat is read again, so no detail is lost
     understood, action, msg.answer = turn if turn else (None, "", "")
     msg.labelled, msg.understood = labelled, understood
     # A reference ID in a status question identifies the subject; it isn't a new intake.
@@ -226,10 +231,10 @@ async def take_details(msg: Message) -> bool:
         # asks its current question again below, so it never strays from taking the order.
         pass
     elif understood:
-        _take_understood(msg)
+        await _take_understood(msg)
     elif len(said.split()) >= 6:
         _fill_in(msg, labelled)
-        if not labelled and not ids and not msg.is_new and STEP_KEYS[step] == "notes":
+        if not labelled and not ids and not msg.is_new and STEP_KEYS[step:step + 1] == ["notes"]:
             fields["notes"] = whole(said, KEEP["notes"])  # a long answer to "Any notes?" (never a whole sentence as an ID/name/charm)
     elif any(not step_filled(fields, k) for k in labelled):
         _fill_in(msg, labelled)  # a short message with labelled details still missing, e.g. "name AARAV, heart charm"
@@ -250,7 +255,44 @@ def _fill_in(msg: Message, found: Dict[str, str]) -> None:
         fields["order_id"] = msg.ids[0]
 
 
-def _take_understood(msg: Message) -> None:
+def _pieces(fields: Dict[str, str]) -> int:
+    """How many pieces the order being collected has (0: not known, or a combo, whose quantity may count its items)."""
+    qty = (fields.get("quantity") or "").strip()
+    return int(qty) if qty.isdigit() and "," not in (fields.get("_items") or "") else 0
+
+
+async def _take_names(msg: Message) -> None:
+    """Names, charms and notes next to the ones given before: a later message adds to them or corrects one, it never
+    takes the place of all of them. A filled form gives the whole order again."""
+    fields, new, said = msg.fields, msg.understood, msg.said
+    if any(ln.strip() == "Order form" for ln in said.splitlines()):
+        return
+    items = [i for i in (fields.get("_items") or "").split(",") if i]
+    names, charm, ask = fields.get("product_name") or "", fields.get("charm") or "", ""
+    if names and new.get("product_name"):
+        full = join_names(names, new["product_name"], said, _pieces({**fields, **new}), more=True, items=items)
+        if full is None:
+            ask = await which_one(WHICH_NAME, names, new.pop("product_name"), msg.language)
+        else:
+            new["product_name"] = full
+            charm = moved_charms(names, charm, full)
+            names = full
+    if charm and new.get("charm"):
+        full = join_charms(names, charm, new["charm"], said, items)
+        if full is None:
+            ask = ask or await which_one(WHICH_CHARM, names, new.pop("charm"), msg.language)
+        else:
+            new["charm"] = full
+    elif charm != (fields.get("charm") or ""):
+        new["charm"] = charm
+    old, note = fields.get("notes") or "", new.get("notes") or ""
+    if old and note and old.casefold() not in note.casefold():
+        new["notes"] = old if note.casefold() in old.casefold() else whole(f"{old}; {note}", KEEP["notes"])
+    if ask:
+        msg.answer = "\n\n".join(filter(None, (msg.answer, ask)))
+
+
+async def _take_understood(msg: Message) -> None:
     fields, understood = msg.fields, msg.understood
     # (a colour the customer states is kept for any product, e.g. a silver kada; the bot only never asks for one)
     if understood.get("product_name"):
@@ -263,6 +305,7 @@ def _take_understood(msg: Message) -> None:
             fields["_no_charm"] = "yes"
     if S_CODE_RE.fullmatch(understood.get("order_id", "") or "x"):
         understood.pop("order_id")
+    await _take_names(msg)
     for k, v in understood.items():
         fields[k] = v  # the AI only returns what this message says, so a new value is a correction
     if msg.ids and not fields.get("order_id"):
@@ -386,6 +429,9 @@ async def save_draft(label: str, customer: str, fields: Dict[str, str]) -> None:
     got = {k: whole(fields.get(k), KEEP[k]) for k in ("product_name", "charm", "colour", "quantity") if fields.get(k)}
     if fields.get("_charm_pick"):
         got.pop("charm", None)  # "crown" fits several numbers: not a charm yet
+    sets = form_set_rows(fields["_sets"], []) if fields.get("_sets") else []
+    if len(sets) == 1 and sets[0]["product_name"]:  # a form for several sets: every name, not only Set 1's
+        got.update({k: sets[0][k] for k in ("product_name", "charm") if sets[0][k]}, quantity=str(order_form.quantity(fields["_sets"])))
     row = await save_extracted_order(label, customer, {"order_id": oid, "source": "pending", **got})
     if row and row.get("source") in PARTIAL_SOURCES:
         if got.get("product_name"):

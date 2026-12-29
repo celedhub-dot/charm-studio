@@ -154,7 +154,7 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
         f"NEW customer message(s) to read (may also appear at the end of history):\n{order_form.first_set(text)}"
     )
     try:
-        raw = await claude_text(BOT_TURN_SYSTEM, prompt, max_tokens=8000, effort="medium")  # room for 50 names after its thinking
+        raw = await claude_text(BOT_TURN_SYSTEM, prompt, max_tokens=8000, effort="medium", complete=True)  # room for 50 names after its thinking
     except Exception:  # noqa: BLE001
         log.exception("Bot AI turn failed")
         return None
@@ -163,7 +163,7 @@ async def ai_bot_turn(text: str, asked: Optional[str], fields: Dict[str, str],
         data = data[0] if data else {}
     if not isinstance(data, dict):
         return None
-    out = {k: whole(data.get(k), KEEP[k]) for k in DETAIL_KEYS}
+    out = {k: whole(" | ".join(map(str, v)) if isinstance(v := data.get(k), list) else v, KEEP[k]) for k in DETAIL_KEYS}
     out = {k: v for k, v in out.items() if v}
     d = parse_order_date(data.get("order_date"))
     if d:

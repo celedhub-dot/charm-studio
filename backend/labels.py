@@ -160,7 +160,8 @@ def label_order(order: Dict[str, Any], detected: List[str], piece: int, pieces: 
         parts = name_parts(value if key == "product_name" or "|" in value or "\n" in value else "")
         start, count, total = (int(x) for x in share.split(",")) if share else (piece - 1, 1, pieces)
         if pieces > 1 and len(parts) == total:
-            out[key] = " | ".join(parts[start:start + count])
+            mine = parts[start:start + count]
+            out[key] = "" if key == "product_name" and set(mine) == {"-"} else " | ".join(mine)  # "-": its name isn't given yet
     return out
 
 

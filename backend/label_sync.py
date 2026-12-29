@@ -6,6 +6,8 @@ from typing import Any, Dict, Iterable, Iterator, List
 
 import pymupdf as fitz
 
+from pieces import KEEP, whole
+
 AMAZON_ID = re.compile(r"\b\d{3}-\d{7}-\d{7}\b")
 _MEESHO_ID = re.compile(r"\d{12,}_\d{1,3}$")
 _FK_CODE = re.compile(r"\bFMP[A-Z]\d{10}\b")
@@ -135,7 +137,7 @@ def custom_text(orders: Iterable[Dict[str, Any]]) -> str:
                                      one("colour") and f"Colour: {one('colour')}") if x)
         if said and said not in out:
             out.append(said)
-    return " | ".join(out)[:600]
+    return whole(" | ".join(out), KEEP["product_name"])
 
 
 def page_pdf(doc: fitz.Document, i: int) -> bytes:

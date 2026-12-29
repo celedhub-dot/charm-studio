@@ -87,9 +87,11 @@ def _response_text(resp: Any) -> str:
 
 
 async def claude_text(
-    system: str, user: str, max_tokens: int = 16000, effort: Optional[str] = None, model: Optional[str] = None
+    system: str, user: str, max_tokens: int = 16000, effort: Optional[str] = None, model: Optional[str] = None,
+    complete: bool = False
 ) -> str:
-    """Send one system+user prompt to the configured AI provider and return the reply text."""
+    """Send one system+user prompt to the configured AI provider and return the reply text. complete: an answer that was
+    cut off at max_tokens is an error, never read as if it were all."""
     client = get_ai()
     model = model or AI_MODEL
     if AI_PROVIDER == "ollama":
@@ -126,6 +128,8 @@ async def claude_text(
         del AI_USAGE[:-200]
     if resp.stop_reason == "refusal":
         raise RuntimeError("Claude declined to process this text")
+    if complete and resp.stop_reason == "max_tokens":
+        raise RuntimeError("The AI's answer was cut off")
     return _response_text(resp)
 
 
@@ -139,7 +143,8 @@ def _strip_fences(text: str) -> str:
 def _clean_row(row: Any) -> Optional[Dict[str, str]]:
     if not isinstance(row, dict):
         return None
-    out = {f: str(row.get(f) or "").strip() for f in ORDER_FIELDS}
+    flat = lambda v: " | ".join(str(x).strip() for x in v if str(x).strip()) if isinstance(v, list) else str(v or "").strip()  # noqa: E731
+    out = {f: flat(row.get(f)) for f in ORDER_FIELDS}
     if not any(out.values()):
         return None
     d = parse_order_date(row.get("order_date"))
@@ -170,7 +175,25 @@ def parse_orders(text: str) -> List[Dict[str, str]]:
         data = data.get("orders", [data])
     if not isinstance(data, list):
         return []
-    return [r for r in (_clean_row(x) for x in data) if r]
+    return _one_per_order([r for r in (_clean_row(x) for x in data) if r])
+
+
+def _one_per_order(rows: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """One answer with an object for each piece of an order: "Asha" and "Ravi" with the same Order ID are "Asha | Ravi",
+    each with its charm."""
+    out: List[Dict[str, str]] = []
+    for r in rows:
+        first = next((x for x in out if r.get("order_id") and norm_id(x["order_id"]) == norm_id(r["order_id"])), None)
+        name = r.get("product_name") or ""
+        if first is None or not name or not first.get("product_name") or name in first["product_name"].split(" | "):
+            out.append(r)
+            continue
+        if first.get("charm") or r.get("charm"):
+            had = (first.get("charm") or "-").split(" | ")
+            had += ["-"] * (len(first["product_name"].split(" | ")) - len(had))
+            first["charm"] = " | ".join(had + [r.get("charm") or "-"])
+        first["product_name"] += f" | {name}"
+    return out
 
 
 def chunk_text(text: str, size: int = 15000) -> List[str]:
