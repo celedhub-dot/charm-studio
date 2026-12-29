@@ -29,7 +29,7 @@ from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import save_form_sets, sets_text
 from bot.ask_ai import ai_bot_turn
 from bot.extra_pens import NO_EXTRA_PEN, pens_split, refused_pens, save_extra_pens, set_extra_pens, settle_pens, with_pen_names
-from bot.payment import ask_extra_payment, stop_waiting
+from bot.payment import ask_extra_payment, nothing_to_pay
 from bot.keep_names import (
     for_ai, join_charms, join_names, moved_charms, on_rows, pieces_of, row_items, which_one,
 )
@@ -146,7 +146,7 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
     if pens is not None:
         if refused_pens(said):
             await set_extra_pens(holder, "")
-            await stop_waiting(order["channel"], customer, order["order_id"])
+            await nothing_to_pay(order["channel"], customer, order["order_id"])
             await send_wa(cfg, customer, await localize_reply(NO_EXTRA_PEN, language))
         else:  # Rule: an extra pen is Rs 40; it waits on the order (marked "(extra)" on the label) until staff confirm payment
             await send_wa(cfg, customer, await save_extra_pens(holder, pens, language, all_of_them=True))

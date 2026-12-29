@@ -69,8 +69,8 @@ with shop as c:
         query = lambda n: shop.run(s.db().fetchval, "SELECT inquiry_topic || ' ' || inquiry_status FROM wa_contacts WHERE customer_phone=$1", P(n))  # noqa: E731
         check(query(3) == "payment open", "the payment is waited for", query(3))
         out = say(P(3), "ji nahi, extra pen nahi chahiye", turn=gives(extra_pens="Ravi | Dev | -"))
-        check(not order(P(3), A(3))["extra_pens"] and "nothing to pay" in out and "₹" not in out and query(3) == "payment resolved",
-              "'no extra pen': the pens and the payment request go", (out, order(P(3), A(3)), query(3)))
+        check(not order(P(3), A(3))["extra_pens"] and "nothing to pay" in out and "₹" not in out and query(3) == "change open",
+              "'no extra pen': the pens go, and the team's query says there is nothing to pay", (out, order(P(3), A(3)), query(3)))
         for n, words, turn, names in ((60, "Diary aur pen dono pe naam Asha hi likhna", gives(product_name="Asha", extra_pens="-"), "Asha"),
                                       (61, "2 no name = Ravi", gives(extra_pens="Ravi"), "Asha | Ravi"),
                                       (62, "Diary with pen\nAsha", gives(extra_pens="Asha"), "Asha")):
