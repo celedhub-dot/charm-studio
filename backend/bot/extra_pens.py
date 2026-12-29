@@ -135,15 +135,20 @@ def pens_split(order: Dict[str, Any]) -> Tuple[List[str], List[str]]:
     return [x for x in pens if x.endswith(_PAID)], [x for x in pens if not x.endswith(_PAID)]
 
 
+def pens_kept(order: Dict[str, Any], waiting: bool) -> str:
+    """The order's extra pens while another extra waits for payment: those already paid stay marked, never charged again."""
+    paid, due = pens_split(order)
+    return " | ".join([x if x.endswith(_PAID) else x + _PAID for x in paid] + due) if waiting else order.get("extra_pens") or ""
+
+
 async def set_extra_pens(order: Dict[str, Any], due: str) -> None:
     """Write the extra pens still to pay on the order; the paid ones stay paid."""
-    paid = [x if x.endswith(_PAID) else x + _PAID for x in pens_split(order)[0]]
     if not due and order.get("extra_paid"):
         return
-    pens = " | ".join(paid + pen_names(due))
-    await db().execute("UPDATE orders SET extra_pens=$2, extra_paid=CASE WHEN $3 THEN false ELSE extra_paid END WHERE id=$1",
-                       order["id"], pens, bool(due))
-    order["extra_pens"], order["extra_paid"] = pens, bool(order.get("extra_paid")) and not due
+    pens = " | ".join(filter(None, (pens_kept({**order, "extra_pens": " | ".join(pens_split(order)[0])}, True), due)))
+    paid = bool(pens) and not due and not order.get("extra_names") and not order.get("extra_charms")  # only paid pens are left
+    await db().execute("UPDATE orders SET extra_pens=$2, extra_paid=$3 WHERE id=$1", order["id"], pens, paid)
+    order["extra_pens"], order["extra_paid"] = pens, paid
 
 
 async def extra_pens_text(due: str, language: str) -> str:

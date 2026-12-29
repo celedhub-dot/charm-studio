@@ -15,6 +15,7 @@ from pieces import (
 from orders import insert_order
 from bot.charm import out_in
 from bot.details import menu_from_shop_message
+from bot.extra_pens import pens_kept
 from bot.screenshots import SCREENSHOT_NOTE, read_new_screenshots, without_buyer
 
 
@@ -261,8 +262,8 @@ async def save_twins(channel: str, customer: str, order_id: str, kind: str, item
     if target:
         await db().execute(
             "UPDATE orders SET product_name=$2, charm=$3, notes=$4, colour=CASE WHEN $5 <> '' THEN $5 ELSE colour END, "
-            "extra_names=$6, extra_charms=$7, extra_paid=CASE WHEN $8 THEN false ELSE extra_paid END WHERE id=$1",
-            target["id"], names, joined(2), "; ".join(notes), colour, new_names, new_charms, changed)
+            "extra_names=$6, extra_charms=$7, extra_pens=$9, extra_paid=CASE WHEN $8 THEN false ELSE extra_paid END WHERE id=$1",
+            target["id"], names, joined(2), "; ".join(notes), colour, new_names, new_charms, changed, pens_kept(old, changed))
     else:
         row = await insert_order({"order_id": order_id, "product_name": names, "charm": joined(2), "colour": colour,
                                   "notes": "; ".join(notes), "extra_charms": new_charms, "source": "whatsapp",
@@ -332,8 +333,8 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
             left.remove(target)
             await db().execute(
                 "UPDATE orders SET product_name=$2, charm=$3, notes=$4, colour=CASE WHEN $5 <> '' THEN $5 ELSE colour END, "
-                "extra_names=$6, extra_charms=$7, extra_paid=CASE WHEN $8 THEN false ELSE extra_paid END WHERE id=$1",
-                target["id"], full, charm, "; ".join(notes), it["colour"], x_names, x_charms, new)
+                "extra_names=$6, extra_charms=$7, extra_pens=$9, extra_paid=CASE WHEN $8 THEN false ELSE extra_paid END WHERE id=$1",
+                target["id"], full, charm, "; ".join(notes), it["colour"], x_names, x_charms, new, pens_kept(old, new))
         else:
             row = await insert_order({"order_id": order_id, "product_name": full, "charm": charm, "colour": it["colour"],
                                       "notes": "; ".join(notes), "extra_charms": x_charms, "source": "whatsapp",

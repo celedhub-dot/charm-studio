@@ -92,6 +92,13 @@ with shop as c:
         shop.run(s.confirm_extra_charms, order(P(64), A(64))["id"], s.ExtraCharmsIn(confirm=False))
         o = order(P(64), A(64))
         check(o["extra_pens"] == "Ravi" and o["extra_paid"], "the new pen is dropped, the paid one stays", o)
+        say(P(64), "one more pen for Dev", turn=gives(extra_pens="Dev"))
+        say(P(64), "extra pen nahi chahiye", turn=gives(extra_pens="-"))
+        o = order(P(64), A(64))
+        check("Ravi" in o["extra_pens"] and "Dev" not in o["extra_pens"] and o["extra_paid"], "the customer drops the new pen: the paid one stays paid", o)
+        say(P(64), f"Order form\nOrder ID: {A(64)}\nWallet - Name: Asha, Charm: 5, Extra charm: 7")
+        o = order(P(64), A(64))
+        check(o["extra_charms"] and not o["extra_paid"] and o["extra_pens"] == "Ravi (paid for extra)", "an extra charm later: only the charm is to pay", o)
         with shop.live_form():
             shop.save(P(65), A(65), product_name="Asha", charm="5 (Infinite love)")
             for words in ("please add my name Anu", "Name: Anu, Address: 12 Rose Street", "add charm no 5"):

@@ -367,7 +367,7 @@ def piece_extras(item: str, o: Dict[str, Any], name: str, charm: str, n: int) ->
         return names, []
     each = [c for c in split_charms(charm) if c != "-"]
     allowed = free_charms(item, engraving.caption_cover(o)) * max(1, n)
-    return names, [c for c in each[allowed:] if c not in each[:allowed]]  # the same charm again is not one more charm
+    return names, [c for c in dict.fromkeys(each[allowed:]) if c not in each[:allowed]]  # the same charm again is not one more charm
 
 
 def own_charms(o: Dict[str, Any]) -> bool:

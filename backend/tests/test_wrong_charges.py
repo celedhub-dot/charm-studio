@@ -17,7 +17,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://nobody:nothing@localhost:1/n
 import labels  # noqa: E402
 import order_form as F  # noqa: E402
 from bot.ask_ai import BOT_TURN_SYSTEM  # noqa: E402
-from bot.extra_pens import extra_pens_said, pens_split, refused_pens, settle_pens, with_pen_names  # noqa: E402
+from bot.extra_pens import extra_pens_said, pens_kept, pens_split, refused_pens, settle_pens, with_pen_names  # noqa: E402
 from bot.which_order import edit_asked  # noqa: E402
 from pieces import merge_extra_pens  # noqa: E402
 
@@ -85,6 +85,8 @@ check(with_pen_names("Asha", "", ["Ravi"], False) == "Asha | Ravi" and with_pen_
       and with_pen_names("", "Diary: Asha", ["Ravi"], True) == "Diary: Asha | Pen: Ravi", "a name for the order's own pen is kept, never over another name")
 check(pens_split({"extra_pens": "Ravi", "extra_paid": True}) == (["Ravi"], []) and pens_split({"extra_pens": "Ravi (paid for extra) | Dev", "extra_paid": False})
       == (["Ravi (paid for extra)"], ["Dev"]), "a paid pen is never charged again")
+check(pens_kept({"extra_pens": "Ravi", "extra_paid": True}, True) == "Ravi (paid for extra)" and pens_kept({"extra_pens": "Ravi", "extra_paid": True}, False) == "Ravi"
+      and pens_kept({"extra_pens": "Dev", "extra_paid": False}, True) == "Dev" and pens_kept({}, True) == "", "a paid pen beside a new extra charm stays paid")
 rows = [{"extra_pens": "Ravi (paid for extra) | Dev", "extra_paid": False}]
 check([str(x) for x in labels.extra_pen_lines(rows)[0]] == ["Pen  Name - Ravi (paid for extra)", "Pen  Name - Dev (extra)"] and labels.extra_pen_lines(rows)[1], "the label shows which is paid",
       labels.extra_pen_lines(rows))
