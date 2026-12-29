@@ -87,11 +87,9 @@ def _response_text(resp: Any) -> str:
 
 
 async def claude_text(
-    system: str, user: str, max_tokens: int = 16000, effort: Optional[str] = None, model: Optional[str] = None,
-    complete: bool = False
+    system: str, user: str, max_tokens: int = 16000, effort: Optional[str] = None, model: Optional[str] = None
 ) -> str:
-    """Send one system+user prompt to the configured AI provider and return the reply text. complete: an answer that was
-    cut off at max_tokens is an error, never read as if it were all."""
+    """Send one system+user prompt to the configured AI provider and return the reply text."""
     client = get_ai()
     model = model or AI_MODEL
     if AI_PROVIDER == "ollama":
@@ -128,8 +126,6 @@ async def claude_text(
         del AI_USAGE[:-200]
     if resp.stop_reason == "refusal":
         raise RuntimeError("Claude declined to process this text")
-    if complete and resp.stop_reason == "max_tokens":
-        raise RuntimeError("The AI's answer was cut off")
     return _response_text(resp)
 
 
@@ -167,6 +163,14 @@ def parse_json_any(text: str) -> Any:
             except json.JSONDecodeError:
                 continue
     return None
+
+
+def whole_answer(text: str) -> str:
+    """The AI's answer as it came. An answer that was cut off half way is an error, never read as if it were all."""
+    t = _strip_fences(text)
+    if ("[" in t or "{" in t) and (parse_json_any(t) is None or t.startswith("[") and "]" not in t[t.rfind("}"):]):
+        raise RuntimeError("The AI's answer was cut off")
+    return text
 
 
 def parse_orders(text: str) -> List[Dict[str, str]]:

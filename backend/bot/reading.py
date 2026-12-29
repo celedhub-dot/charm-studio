@@ -7,7 +7,7 @@ from typing import Any, Dict, List
 
 from core import active_numbers, db, log, now_utc
 from order_ids import bad_od_id, detect_ids, id_core, ids_match, norm_id, shop_today
-from ai import ai_ready, claude_text, parse_orders
+from ai import ai_ready, claude_text, parse_orders, whole_answer
 from whatsapp import is_group_chat, is_saved_contact
 from pieces import capitalize_engraving_name
 from bot.details import fill_late_details
@@ -111,9 +111,9 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
     used_ai = False
     if ai_ready():
         try:
-            found = parse_orders(await claude_text(
+            found = parse_orders(whole_answer(await claude_text(
                 CHAT_EXTRACT_SYSTEM, f"Today: {shop_today().isoformat()}\n{await _saved_lists(label, customer)}\n{transcript}", max_tokens=8000,
-                effort="medium", complete=True))
+                effort="medium")))
             used_ai = True
         except Exception:  # noqa: BLE001
             log.exception("AI order reading failed; falling back to order-ID patterns")

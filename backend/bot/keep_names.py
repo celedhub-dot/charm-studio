@@ -261,6 +261,11 @@ def join_charms(names_value: str, saved: str, new: str, said: str = "", items: L
         for k, m in zip(at, spots):
             have[k - 1] = m.group(2).strip()
         return place(" | ".join(have))
+    named = [x.partition(":") for x in got]
+    if not charm and have and all(sep and [_plain(n) for n in names].count(_plain(who)) == 1 for who, sep, _ in named):
+        for who, _, colour in named:  # "Ravi: Black" (piece_charms does this for charms)
+            have[[_plain(n) for n in names].index(_plain(who))] = colour.strip()
+        return " | ".join(have)
     out = place(new, " | ".join(have))
     if len(out.split("|")) == len(names) or not saved or len(set(have)) == 1 and not any(":" in x for x in got):
         return out
@@ -333,7 +338,7 @@ def pieces_of(order: Any, ask: Any = None) -> int:
 
 async def which_one(question: str, names_value: str, new: str, language: str) -> str:
     """The question which piece a name or charm is for, with the saved list. The names themselves are never translated."""
-    names, new = _parts(names_value), new.replace("|", ",")
+    names, new = _parts(names_value), ", ".join(m.group(2) if (m := _NUMBER_RE.match(x)) else x for x in _parts(new))
     told = f"{names[-1].split(':', 1)[0]}: {new}" if _labelled(names) else f"{len(names)} - {new}"
     return "\n".join([await localize_reply(question, language), told, "",
                       *(names if _labelled(names) else [f"{k}. {'?' if n == '-' else n}" for k, n in enumerate(names, 1)])])

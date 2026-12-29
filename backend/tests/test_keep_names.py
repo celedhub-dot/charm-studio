@@ -5,6 +5,7 @@ AI. Made-up names only.
     .venv/Scripts/python.exe tests/test_keep_names.py
 """
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -13,7 +14,15 @@ sys.path.insert(0, str(BACKEND))
 os.environ.update({"DATABASE_URL": "postgresql://nobody@localhost/none", "AUTH_SECRET": "x" * 48, "ANTHROPIC_API_KEY": ""})
 
 from whole_app import server  # noqa: E402,F401
-from bot.keep_names import join_names, longer_list, moved_charms, numbered  # noqa: E402
+import asyncio  # noqa: E402
+import ai  # noqa: E402
+import order_form as F  # noqa: E402
+from bot.details import _next_to_saved  # noqa: E402
+from bot.form import _with_other_side, form_set_rows  # noqa: E402
+from bot.keep_names import (  # noqa: E402
+    WHICH_NAME, fill_charms, join_charms, join_names, longer_list, moved_charms, named_charms, numbered, on_rows, pieces_of,
+    row_items, which_one,
+)
 
 passed = 0
 TEN = "Asha | Ravi | Meena | Kabir | Zoya | Tarun | Neha | Veer | Tina | Omkar"
@@ -77,7 +86,7 @@ print("The chat is read again")
 check(longer_list(SIX, TEN), TEN, "names that came later are added")
 check(longer_list("Asha", "Asha | Ravi | Meena"), "Asha | Ravi | Meena", "also after one name")
 check(longer_list(TEN, SIX), TEN, "a shorter reading changes nothing")
-check(longer_list(SIX, "Rohan | " + TEN), SIX + "" if False else "Rohan | " + TEN, "a list holding every saved name in its order")
+check(longer_list(SIX, "Rohan | " + TEN), "Rohan | " + TEN, "a list holding every saved name in its order")
 check(longer_list(SIX, TEN.replace("Zoya", "Ziya")), SIX, "another spelling of a saved name: a person decides, nothing is written over")
 check(longer_list("Asha | - | Meena", "Asha | Ravi | Meena"), "Asha | Ravi | Meena", "an open place is filled")
 check(longer_list("Asha", "Ravi"), "Asha", "one other name: the saved one stays")
@@ -87,4 +96,99 @@ check(moved_charms("Asha | Ravi", "5", "Asha | Ravi | Meena"), "5", "one charm f
 print("The numbered list for the AI")
 check(numbered("Asha | Ravi", 3), "1: Asha | 2: Ravi | 3: -", "with the pieces that have no name yet")
 check(numbered("Asha"), "", "nothing for one piece")
+def bare(value):
+    """Charms without the names our chart adds to them: "5 (Infinite love)" -> "5"."""
+    return value and re.sub(r" \([^)]*\)", "", value)
+
+
+cj = lambda *a, **k: bare(join_charms(*a, **k))  # noqa: E731
+cf = lambda *a: bare(fill_charms(*a))  # noqa: E731
+print("One charm per name")
+check(cj("Asha | Ravi", "5 | 7", "Ravi: 44"), "5 | 44", "a charm with its name")
+check(cj("Asha | Ravi", "5 | 7", "2: 44"), "5 | 44", "a charm with its number")
+check(cj("Asha | Ravi", "5", "2: 44"), "5 | 44", "one charm for all, then one piece changes: the other keeps its own")
+check(cj("Asha | Ravi", "5 | -", "44"), "5 | 44", "the one that was missing")
+check(cj("Asha | Ravi", "5 | 7", "44"), None, "a bare charm and two different ones saved: not guessed")
+check(cj("Asha | Ravi", "5 | 7", "44", "same charm for all 44"), "44", "one for all when they say so")
+check(cj("Asha | Ravi", "5 | 7", "1 | 2"), "1 | 2", "a charm for every name")
+check(cj("Asha | Ravi", "5 | 7", "3: 44"), None, "a number beyond the list")
+check(cj("Asha", "5", "44"), "44", "one piece: as before")
+check(join_charms("Asha | Ravi", "Blue | Red", "Ravi: Black", charm=False), "Blue | Black", "one piece's colour changes")
+check(join_charms("Asha | Ravi", "Blue | Red", "Black", charm=False), None, "a colour for one of two pieces: not guessed")
+check(named_charms("Asha | Ravi", "5 | 44"), "Asha: 5 | Ravi: 44", "each charm with its name")
+check(cf("Asha | Ravi | Meena", "5 | 44 | -", "Ravi | Meena", "9 | 12"), "5 | 44 | 12", "the chat read again fills only the open place")
+check(cf("Asha | Ravi", "5 | 44", "Asha | Ravi", "1 | 2"), "5 | 44", "saved charms stay")
+
+print("A combo saved one row per item")
+ROWS = [{"product_name": "Asha", "notes": "Item: Wallet"}, {"product_name": "Ravi", "notes": "Item: Pen"}]
+KINDS = row_items(ROWS)
+check(len(KINDS), 2, "each row is one item")
+check(row_items(ROWS[:1]), [], "one row isn't a combo")
+check(on_rows(KINDS, ["Asha", "Ravi"], "Pen: Dev", "pen pe Dev"), (["Asha", "Dev"], ""), "only the pen's row changes")
+check(on_rows(KINDS, ["Asha", "Ravi"], "Dev", "change Asha to Dev"), (["Dev", "Ravi"], ""), "the row whose name is in the message")
+check(on_rows(KINDS, ["Asha", "Ravi"], "Dev", "Dev"), None, "which item isn't said: nothing is written over")
+check(on_rows(KINDS, ["", "Ravi"], "Wallet: Asha"), (["Asha", "Ravi"], ""), "an empty row is filled")
+
+
+def order(**kw):
+    return {"id": "r1", "order_id": "111", "product_name": "", "charm": "", "quantity": "", "notes": "", "colour": "", "caption": "", **kw}
+
+
+print("How many pieces, and the question which one")
+check(pieces_of(order(quantity="10")), 10, "the quantity the customer gave")
+check(pieces_of(order(quantity="2"), {"order_id": "111", "entries": [{"row": "r1", "of": 4}]}), 4, "the label's number of pieces comes first")
+check(pieces_of(order(quantity="")), 0, "not known")
+check(asyncio.run(which_one(WHICH_NAME, "Asha | -", "Rohan", "English")), WHICH_NAME + "\n2 - Rohan\n\n1. Asha\n2. ?", "the saved list with its numbers")
+
+print("Details for an order that is saved already")
+new = {"product_name": "Rohan", "notes": "gift wrap"}
+grown = _next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7", notes="red box"), new, ("product_name", "notes"))
+check(new["notes"], "red box; gift wrap; Check name: Rohan", "a name that can't be placed goes in the notes, and the old note stays")
+check("product_name" in new, False, "and the saved names stay")
+new = {"product_name": "2: Rohan"}
+_next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7"), new, ("product_name",))
+check({k: bare(v) for k, v in new.items()}, {"product_name": "Asha | Rohan"}, "one name by its number")
+new = {"product_name": "Asha | Ravi | Meena", "charm": "5 | 7 | 9"}
+grown = _next_to_saved(order(product_name="Asha | Ravi", charm="5 | 7"), new, ())
+check(({k: bare(v) for k, v in new.items()}, sorted(grown)), ({"product_name": "Asha | Ravi | Meena", "charm": "5 | 7 | 9"}, ["charm", "product_name"]), "a longer list with its charms")
+new = {"product_name": "Rohan"}
+check((_next_to_saved(order(product_name="Asha | Ravi"), new, ()), new), ([], {"product_name": "Rohan"}), "another name without a correction: not written over")
+
+print("The AI's answer about a chat")
+one = lambda oid, name, charm="": {"order_id": oid, "product_name": name, "charm": charm}  # noqa: E731
+check(ai._one_per_order([one("111", "Asha", "5"), one("111", "Ravi", "44")]), [one("111", "Asha | Ravi", "5 | 44")], "a row for each piece is one list")
+check(ai._one_per_order([one("111", "Asha"), one("222", "Ravi")]), [one("111", "Asha"), one("222", "Ravi")], "two orders stay two")
+check(ai._clean_row({"order_id": "123456789012", "product_name": ["Asha", "Ravi"]})["product_name"], "Asha | Ravi", "names given as a list")
+
+def cut(text):
+    try:
+        return ai.whole_answer(text) and False
+    except RuntimeError:
+        return True
+
+
+check([cut('[{"product_name": "Asha"}, {"product_na'), cut('[{"product_name": "Asha"}, {"product_name": "Ravi"}'), cut('[{"product_name": "Ash')], [True] * 3, "an answer cut off half way is never read as if it were all")
+check([cut("[]"), cut('[{"product_name": "Asha"}]'), cut("```json\n[]\n```"), cut("No orders."), cut('{"orders": []}')], [False] * 5, "a whole answer is")
+
+print("The form, filled with what is saved")
+p = F.prefill("1", "Asha | - | Meena", "5 | - | 9")
+check([p["a_name"], p["a_s2_name"], p["a_s3_name"], p["a_s3_charm"]], ["Asha", "", "Meena", "9"], "a name not given yet is an empty box, the others keep their place")
+p = F.prefill("1", "Front: Asha, Back: Ravi", "")
+check([p["a_name"], p["a_back"]], ["Asha", "Ravi"], "both sides of a keychain in their boxes")
+p = F.prefill("1", "Wallet: Asha | Passport cover: Ravi", "Passport cover: 46 | Wallet: 5")
+check([p["a_charm"], p["b_charm"]], ["5", "46"], "each charm in its own item's box")
+p = F.prefill("1", "Asha | Ravi", "46 (Red heart), 52 (Om) | 5")
+check(p["a_charm"], "46, 52", "two charms of one name are never cut")
+check(F.prefill("1", "Asha | Ravi", "7")["a_charm"], "7", "one charm for all names is shown")
+
+print("The form, sent back")
+FORM = "Order form\nQuantity: 3\nOrder ID: 1\nWallet - Name: Asha, Charm: 5\nSet 2: Wallet - Name: same as Set 1, Charm: same as Set 1\nSet 3: Wallet - Name: Meena, Charm: 9"
+got = form_set_rows(FORM, [order(product_name="Asha | - | Meena", charm="5 | - | 9")])
+check(got[0]["product_name"], "Asha | - | Meena", "an open place stays open, it doesn't get the first name")
+got = form_set_rows(FORM, [])
+check(got[0]["product_name"], "Asha | Asha | Meena", "a new order: a blank box is Set 1's, as before")
+check(_with_other_side("Neha", "Back", two("Ravi", "Sunrise Residency Tower")), two("Neha", "Sunrise Residency Tower"), "one side changed, the other had no room in the form")
+check(_with_other_side("", "", "Asha"), "Asha", "an empty box keeps the saved name")
+check(_with_other_side("Neha", "", "Asha"), "Neha", "a new name")
+
 print(f"\nALL {passed} CHECKS PASSED")
