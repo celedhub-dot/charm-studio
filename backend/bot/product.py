@@ -96,6 +96,12 @@ _ITEM_ON_RE = re.compile(r"^(?:pr|par|pe|per|on|upar|mein|me|ke\s+upar|ke\s+liye
 _ITEM_CHARM_RE = re.compile(r"(?:charm\s*)?(?:no\.?\s*|number\s*|#\s*)?(\d{1,3})", re.I)
 
 
+_ITEM_BOTH_RE = re.compile(r"(.*?[^\W\d].*?)[\s,;\-]+(?:charms?|ch)\s*(?:no\.?|number|#)?\s*[:=\-]?\s*(\d{1,3})", re.I)  # "Asha, charm 5"
+_ITEM_SECOND_RE = re.compile(r"(?:covers?|holders?|tags?|chains?|keychains?|wallets?|purses?|kadas?)[:,\-]*", re.I)
+_ITEM_WISH_RE = re.compile(r"\b(?:colou?rs?|charms?|same|chahiye|chahie|chaiye|lagana|lagao|laga\s*do|karna|kar\s*do|kardo|rakhna|only|sirf|change|"
+                           r"black|brown|blue|red|green|tan|pink|white|gr[ae]y|maroon|want|need)\b", re.I)
+
+
 def item_answers(said: str) -> List[tuple]:
     """Lines that start with an item: 'Wallet pr 47' -> (wallet, charm, 47); 'Purse pr 100NU SAINI' -> (purse, name,
     100NU SAINI); 'Wallet 100NU Arti' -> (wallet, name, 100NU Arti). The rest of the line is kept whole (digits are
@@ -112,12 +118,20 @@ def item_answers(said: str) -> List[tuple]:
         last = None
         if len(words) < 2 or len(line) > 80 or detect_ids(line):
             continue
-        items = cat.items_in(words[0])
+        two = " ".join(words[:2]).rstrip(" :,-")  # "Passport cover - Ravi": the item has two words
+        n = 2 if len(words) > 2 and _ITEM_SECOND_RE.fullmatch(words[1]) and len(cat.items_in(two)) == 1 else 1
+        items = cat.items_in(two if n == 2 else words[0])
         if len(items) != 1:
             continue
-        rest = _ITEM_ON_RE.sub("", " ".join(words[1:])).strip(" .,!")
+        rest = _ITEM_ON_RE.sub("", " ".join(words[n:])).strip(" .,!")
+        if _ITEM_WISH_RE.search(rest) and not re.search(r"[:=]|\s-|-\s|\bna(?:me|am)\b", line, re.I) and not _ITEM_CHARM_RE.fullmatch(rest):
+            continue  # "wallet black chahiye" is a wish, not the name on the wallet: the AI reads it
         rest = re.sub(r"^(?:name|naam)\s*[:=\-]?\s*", "", rest, flags=re.I)
         if not rest or cat.items_in(rest):
+            continue
+        both = _ITEM_BOTH_RE.fullmatch(rest)
+        if both:  # "Wallet - Asha, charm 5"
+            out += [(items[0], "name", whole(both.group(1).strip(), KEEP_PIECE)), (items[0], "charm", both.group(2))]
             continue
         m = _ITEM_CHARM_RE.fullmatch(rest)
         out.append((items[0], "charm", m.group(1)) if m else (items[0], "name", whole(rest, KEEP_PIECE)))

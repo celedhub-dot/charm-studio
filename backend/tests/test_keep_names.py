@@ -17,7 +17,8 @@ from whole_app import server  # noqa: E402,F401
 import asyncio  # noqa: E402
 import ai  # noqa: E402
 import order_form as F  # noqa: E402
-from bot.details import _next_to_saved  # noqa: E402
+from bot import product  # noqa: E402
+from bot.details import _next_to_saved, gives_details  # noqa: E402
 from bot.form import _with_other_side, form_set_rows  # noqa: E402
 from bot.keep_names import (  # noqa: E402
     WHICH_ONE, fill_charms, grown_list, join_charms, join_names, longer_list, moved_charms, named_charms, numbered, on_rows, pieces_of,
@@ -122,6 +123,7 @@ check(cj("Asha | Ravi", "5 | 7", "3: 44"), None, "a number beyond the list")
 check(cj("Wallet: Asha | Passport cover: Ravi", "Wallet: 5", "46", "46", ["wallet", "passport cover"]), "Wallet: 5 | Passport cover: 46", "a combo: the item that had no charm yet")
 check(cj("Asha", "5", "44"), "44", "one piece: as before")
 check(join_charms("Asha | Ravi", "Blue | Red", "Ravi: Black", charm=False), "Blue | Black", "one piece's colour changes")
+check(join_charms("Asha | Ravi", "Asha: Black", "Ravi: Brown", charm=False), "Black | Brown", "the second one's colour in a later message")
 check(join_charms("Asha | Ravi", "Blue | Red", "Black", charm=False), None, "a colour for one of two pieces: not guessed")
 check(named_charms("Asha | Ravi", "5 | 44"), "Asha: 5 | Ravi: 44", "each charm with its name")
 check(cf("Asha | Ravi | Meena", "5 | 44 | -", "Ravi | Meena", "9 | 12"), "5 | 44 | 12", "the chat read again fills only the open place")
@@ -195,6 +197,25 @@ check([p["a_charm"], p["b_charm"]], ["5", "46"], "each charm in its own item's b
 p = F.prefill("1", "Asha | Ravi", "46 (Red heart), 52 (Om) | 5")
 check(p["a_charm"], "46, 52", "two charms of one name are never cut")
 check(F.prefill("1", "Asha | Ravi", "7")["a_charm"], "7", "one charm for all names is shown")
+
+print("The box for more than 10 sets")
+more = lambda raw, sets=12, sig=(1, 1, ""): F._more_lines(raw, sets, sig)  # noqa: E731
+check(more("Ravi, 5\nMeena"), {2: ("Ravi", "5"), 3: ("Meena", "")}, "one line a set, as before")
+check(more("2. Ravi, 5\n4. Dev 7"), {2: ("Ravi", "5"), 4: ("Dev", "7")}, "their own numbers")
+check(more("Set 2: Ravi, charm 5 (Infinite love)"), {2: ("Ravi", "5")}, "our own line sent back")
+check(more("1. Asha\n2. Ravi\n3. Meena", 4), {2: ("Asha", ""), 3: ("Ravi", ""), 4: ("Meena", "")}, "1 to 3 for sets 2 to 4")
+check(more("1. Asha\n2. Ravi\n3. Meena", 3), {2: ("Ravi", ""), 3: ("Meena", "")}, "1 to 3 for three sets: the first is Set 1")
+check(more("Ravi, Meena, Dev", 4), {2: ("Ravi", ""), 3: ("Meena", ""), 4: ("Dev", "")}, "all names on one line")
+check(more("Flat 12, Rose Villa", 12, (1, 0, "")), {2: ("Flat 12, Rose Villa", "")}, "an item without a charm: numbers belong to the name")
+check(more("${form.more}"), {}, "a box the customer never opened")
+
+print("A combo's lines")
+lines = product.item_answers
+check(lines("Wallet - Asha, charm 5\nDiary - Ravi charm 7"), [("wallet", "name", "Asha"), ("wallet", "charm", "5"), ("diary", "name", "Ravi"), ("diary", "charm", "7")], "name and charm on one line")
+check(lines("Passport cover - Ravi\nPassport cover 7"), [("passport cover", "name", "Ravi"), ("passport cover", "charm", "7")], "an item of two words")
+check(lines("wallet black chahiye\npen bhi same naam\nwallet pe sirf 12 charm lagana"), [("pen", "name", "bhi same naam")], "a wish is not a name")
+check(lines("Wallet pr 47\nPurse pr 100NU SAINI\nWallet 100NU Arti")[1:], [("purse", "name", "100NU SAINI"), ("wallet", "name", "100NU Arti")], "as before")
+check([gives_details(x) for x in ("Asha\n5\nKab tak milega?", "Name Asha, delivery kab?", "1. Asha\n2. Ravi", "kab tak aayega?", "Hi")], [True, True, True, False, False], "a question with details in it")
 
 print("The form, sent back")
 FORM = "Order form\nQuantity: 3\nOrder ID: 1\nWallet - Name: Asha, Charm: 5\nSet 2: Wallet - Name: same as Set 1, Charm: same as Set 1\nSet 3: Wallet - Name: Meena, Charm: 9"

@@ -274,6 +274,9 @@ def join_charms(names_value: str, saved: str, new: str, said: str = "", items: L
         return new or saved
     place = (lambda v, before="": piece_charms(names_value, v, before)) if charm else (lambda v, before="": v)
     have = place(saved).split(" | ") if saved else []
+    if not charm and have and all(":" in x for x in have):  # "Asha: Black": the colour of one of the names
+        whose = {_plain(x.split(":", 1)[0]): x.split(":", 1)[1].strip() for x in have}
+        have = [whose.get(_plain(n), "-") for n in names] if set(whose) <= {_plain(n) for n in names} else have
     if len(have) != len(names):
         one = len(have) == 1 and (not charm or len(split_charms(saved)) == 1)
         have = [saved if one else "-"] * len(names) if one or not saved else []

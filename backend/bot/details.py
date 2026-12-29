@@ -181,6 +181,13 @@ def _clean_value(v: str) -> str:
     return _DETAIL_STOP.sub("", v).strip(" :-'\"*")
 
 
+def gives_details(text: str) -> bool:
+    """The message holds a name or a charm besides whatever else it says: "Name Asha", a numbered list, a line "5"."""
+    lines = [x.strip() for x in (text or "").splitlines() if x.strip()]
+    return bool({"product_name", "charm"} & set(pattern_details(text or ""))) or len(lines) > 1 and any(
+        re.fullmatch(r"(?:charm\s*)?(?:no\.?\s*)?\d{1,2}|\d{1,2}\s*[.):\-]\s*[^\W\d].*", x, re.I) for x in lines)
+
+
 def pattern_details(text: str) -> Dict[str, str]:
     """Details the customer labelled in their message (works without an AI key)."""
     found: Dict[str, str] = {}

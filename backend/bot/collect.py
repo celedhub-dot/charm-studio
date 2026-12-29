@@ -286,6 +286,12 @@ async def _take_names(msg: Message) -> None:
             new["charm"] = full
     elif charm != (fields.get("charm") or ""):
         new["charm"] = charm
+    if fields.get("colour") and new.get("colour") and len(name_parts(names)) > 1:
+        full = join_charms(names, fields["colour"], new["colour"], said, items, charm=False)
+        if full is None:
+            unclear["colour"] = new.pop("colour")
+        else:
+            new["colour"] = full
     old, note = fields.get("notes") or "", new.get("notes") or ""
     if old not in ("", "-") and note and old.casefold() not in note.casefold():  # "-": no notes
         new["notes"] = old if note == "-" or note.casefold() in old.casefold() else whole(f"{old}; {note}", KEEP["notes"])

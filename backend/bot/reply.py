@@ -8,7 +8,9 @@ from form_sync import order_form_id
 from bot.language import chat_language
 from bot.menu import send_follow_buttons
 from bot.colours_out import _colour_orders, _named_orders, ask_colour_out
+from bot.details import gives_details
 from bot.message import Message, closing_word, read_chat
+from bot.reading import schedule_read
 from bot.first_answers import (
     change_or_query, charm_help, choose_language, delivery_or_photo, for_the_team, form_or_button, greeting, new_chat,
     only_an_s_code, order_form_button, reply_to_ask, staff_in_chat, start_again, stay_quiet,
@@ -53,6 +55,9 @@ STEPS = (
 )
 
 
+ANSWERS_ONLY = (new_chat, charm_help, delivery_or_photo, for_the_team)  # they answer the message and save no detail of it
+
+
 async def handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     """Every message the bot answers comes through here. Owner's rule (25 Dec 2026): however the bot saved an order's
     details, the customer gets the Follow buttons (once). Checked here, in one place, so no way of saving can miss it."""
@@ -95,4 +100,6 @@ async def _handle_bot_message(cfg: Dict[str, Any], customer: str, text: str):
     msg = Message(cfg, customer, text, biz)
     for step in STEPS:
         if await step(msg):
+            if step in ANSWERS_ONLY and gives_details(msg.cleaned):
+                await schedule_read(biz, customer)  # "Asha, charm 5, kab tak milega?": their details are read from the chat
             return

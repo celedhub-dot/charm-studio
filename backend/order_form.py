@@ -337,16 +337,31 @@ def _more_lines(raw: Any, sets: int, sig: Tuple[int, int, str]) -> Dict[int, Tup
     """The lines box: one line a set from Set 2, "name, charm" -> {2: (name, charm), ...}."""
     out: Dict[int, Tuple[str, str]] = {}
     lines = [x.strip() for x in re.split(r"[\n;]", str(raw or "")) if not str(raw or "").startswith("${")]
-    for n, line in zip(range(2, sets + 1), lines):
-        bits = [b.strip() for b in line.split(",") if b.strip()]
-        name = charm = ""
-        if sig[0] and sig[1] and bits and re.fullmatch(r"\d{1,2}", bits[-1]):
-            name, charm = ", ".join(bits[:-1]), bits[-1]
-        elif sig[0]:
-            name = ", ".join(bits)
-        elif sig[1]:
-            charm = ", ".join(bits)
-        out[n] = (" ".join(name.split())[:40], charm[:20])
+    while lines and not lines[-1]:
+        lines.pop()
+    if len(lines) == 1 and sig[0]:  # "Ravi, Meena, Dev": all names on one line
+        names = [x.strip() for x in lines[0].split(",") if x.strip()]
+        if len(names) == sets - 1 and not any(re.fullmatch(r"\d+", x) for x in names):
+            lines = names
+    told = [re.match(r"(?:set\s*)?(\d{1,2})\s*[.):\-]\s*(?=\D|\d+$)", x, re.I) for x in lines]  # "3. Meena", "Set 3: Meena"
+    numbers = [int(m.group(1)) for m in told if m]
+    if not numbers or len(numbers) != sum(map(bool, lines)) or len(set(numbers)) != len(numbers) or max(numbers) > sets:
+        places = range(2, sets + 1)  # not a numbered list: one line after the other
+        numbered = False
+    else:  # their own numbers; a list 1 to 11 for sets 2 to 12 starts at Set 2
+        shift = 1 if sorted(numbers) == list(range(1, sets)) else 0
+        places, numbered = [int(m.group(1)) + shift if m else 0 for m in told], True
+    for n, line, m in zip(places, lines, told):
+        line = line[m.end():] if m and numbered else line
+        name, charm = line.strip(" ,-"), ""
+        if sig[1]:
+            c = re.search(r"(?:^|[,\s\-]+)(?:charms?\s*(?:no\.?|number)?\s*[:#\-]?\s*)?(\d{1,2}(?:\s*[,&]\s*\d{1,2})*)\s*(?:\([^)]*\))?$", name, re.I)
+            if not sig[0]:
+                name, charm = "", c.group(1) if c else name
+            elif c:
+                name, charm = name[:c.start()].strip(" ,-"), c.group(1)
+        if n > 1 and (name or charm or not numbered):
+            out[n] = (" ".join(name.split())[:100], charm[:20])
     return out
 
 
