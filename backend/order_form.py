@@ -355,7 +355,8 @@ def _more_lines(raw: Any, sets: int, sig: Tuple[int, int, str]) -> Dict[int, Tup
         line = line[m.end():] if m and numbered else line
         name, charm = line.strip(" ,-"), ""
         if sig[1]:
-            c = re.search(r"(?:^|[,\s\-]+)(?:charms?\s*(?:no\.?|number)?\s*[:#\-]?\s*)?(\d{1,2}(?:\s*[,&]\s*\d{1,2})*)\s*(?:\([^)]*\))?$", name, re.I)
+            # after a comma, a dash or the word charm; "Virat 18" is a name with a number in it
+            c = re.search(r"(?:(?:^|[,\s\-]+)charms?\s*(?:no\.?|number)?\s*[:#\-]?\s*|^|\s*,\s*|\s+-\s*)(\d{1,2}(?:\s*[,&]\s*\d{1,2})*)\s*(?:\([^)]*\))?$", name, re.I)
             if not sig[0]:
                 name, charm = "", c.group(1) if c else name
             elif c:

@@ -218,7 +218,7 @@ check(pieces.keep_emojis("Asha | Ravi | Meena", "Asha ❤️\nRavi\nMeena"), "As
 print("The box for more than 10 sets")
 more = lambda raw, sets=12, sig=(1, 1, ""): F._more_lines(raw, sets, sig)  # noqa: E731
 check(more("Ravi, 5\nMeena"), {2: ("Ravi", "5"), 3: ("Meena", "")}, "one line a set, as before")
-check(more("2. Ravi, 5\n4. Dev 7"), {2: ("Ravi", "5"), 4: ("Dev", "7")}, "their own numbers")
+check(more("2. Ravi, 5\n4. Dev - 7\n5. Virat 18"), {2: ("Ravi", "5"), 4: ("Dev", "7"), 5: ("Virat 18", "")}, "their own numbers")
 check(more("Set 2: Ravi, charm 5 (Infinite love)"), {2: ("Ravi", "5")}, "our own line sent back")
 check(more("1. Asha\n2. Ravi\n3. Meena", 4), {2: ("Asha", ""), 3: ("Ravi", ""), 4: ("Meena", "")}, "1 to 3 for sets 2 to 4")
 check(more("1. Asha\n2. Ravi\n3. Meena", 3), {2: ("Ravi", ""), 3: ("Meena", "")}, "1 to 3 for three sets: the first is Set 1")
