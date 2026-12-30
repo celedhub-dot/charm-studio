@@ -252,7 +252,7 @@ with TestClient(server.app) as client:
     Fake.got.clear()
     i = up("analyze").json()["saved_id"]
     until(lambda: box(i)["done"], "the upload to be sent")
-    m, f, n = Fake.got[0]["rows"]
+    m, f, n = next(g for g in Fake.got if g["batch"] == i)["rows"]  # connecting sends two messages of older labels: the second may come only now
     check([m["order_id"], m["code"], m["channel"], m["shop"], m["pay"], m["custom"], m["page"]] == [M1, "VL0000000000001", "meesho", "celed", "prepaid", "Asha, Charm: Heart", 1], "the Meesho label", m)
     check([f["order_id"], f["code"], f["channel"], f["pay"], f["buyer"], f["sku"]] == [F1, "FMPP0000000001", "flipkart", "cod", "Second Buyer", "Test-Wallet"], "the Flipkart label", f)
     check(m["also"] == ["0000000000001"] and f["also"] == ["SF0000000001F"], "a parcel that another courier takes: its second barcode too", (m["also"], f["also"]))
