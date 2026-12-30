@@ -253,6 +253,8 @@ src/
                               OrderEditor, PendingEditor and ComboOrderForm; format (times, links), select (ticks)
   pages/labels/               the pieces of Label Studio: UploadBox, PageCard (one label), OverrideDialog (its order),
                               LabelPreview and PreviewDialog, NewSkus, SavedInBusinessOs, notes
+  pages/orders/               the pieces of the Orders page: NewOrder (the form), OrderFilters and dates, OrderRow (one order,
+                              saved or being changed), ImportCsv, OrderSheetDialog
   pages/settings/             one file for each tab: AccountTab, WhatsAppNumbersTab, ShopBotTab, LabelsTab, SecurityTab…
 ```
 
@@ -438,7 +440,7 @@ What's in place:
 ## Extension points
 
 - **New marketplace ID formats**: add a regex to `ID_PATTERNS` (order matters; earlier patterns win).
-- **New order fields**: update `schema.sql` (add a column with `ALTER TABLE … ADD COLUMN IF NOT EXISTS`), `ORDER_COLUMNS`, `build_order()`, `order_args()`, the Pydantic models, the extraction prompts, and the form and columns in `Orders.jsx` and `EditableRows`.
+- **New order fields**: update `schema.sql` (add a column with `ALTER TABLE … ADD COLUMN IF NOT EXISTS`), `ORDER_COLUMNS`, `build_order()`, `order_args()`, the Pydantic models, the extraction prompts, and the form and columns in `Orders.jsx`, `pages/orders/` (`NewOrder`, `OrderRow`, the CSV headings in `ImportCsv`) and `EditableRows`.
 - **Another AI provider**: add a branch to `get_ai()` and `claude_text()`.
 - **More bot steps**: extend `STEP_KEYS` and add an `ask_<step>` entry to `DEFAULT_SETTINGS["bot"]` and `BotSettingsIn`. Then add the field to `BOT_FIELDS` in `ShopBotTab.jsx` and `STEP_LABELS` in `WhatsAppBot.jsx`.
 - **A new setting**: add a section or key to `DEFAULT_SETTINGS` and a Pydantic model with a `PUT /settings/<section>` route. Stored values are merged over the defaults, so older rows keep working.
