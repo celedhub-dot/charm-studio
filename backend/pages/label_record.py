@@ -19,7 +19,7 @@ from core import breathe, db, now_utc, save_setting, secret_box
 from logins import api
 from order_ids import shop_today
 from orders import label_order_rows
-from business_os import _label_sync_wake, business_os, queue_labels
+from business_os import _label_sync_wake, business_os, queue_labels, recorded_labels
 from label_record import (
     PHOTO_ROOM, _photo_bytes, _photo_turns, _photos, fresh_photos, in_background, label_details, label_filter,
     load_photos, picture_kind, shared_by, small_photo, take_codes, take_new_skus, take_packets, take_photos,
@@ -228,8 +228,9 @@ async def connect_business_os(body: BusinessOsIn):
                 "title": r["product"], "qty": r["qty"], "shop": r["shop"], "pay": r["payment"], "buyer": r["buyer"], "address": r["address"],
                 "city": r["city"], "state": r["state"], "pincode": r["pincode"], "custom": label_sync.custom_text([r["order"]] if r["order"] else []),
                 "at": r["at"].isoformat() if r["at"] else None} for r in await label_order_rows()]
-        for part in label_sync.chunks(old):
-            await queue_labels("history", part, "Labels from before")
+        for rows in (old, await recorded_labels()):
+            for part in label_sync.chunks(rows):
+                await queue_labels("history", part, "Labels from before")
     await db().execute("UPDATE label_outbox SET next_at = now() WHERE done_at IS NULL")
     _label_sync_wake.set()
     return {"ok": True}

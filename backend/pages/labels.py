@@ -28,7 +28,7 @@ from labels import (
     listing_products, match_orders, new_label_sku, open_pdf, order_stamp, partial_digits, plan_labels, product_stamp,
     query_alerts, save_extras,
 )
-from business_os import label_sync_row, printed_rows, queue_labels
+from business_os import label_sync_row, printed_rows, queue_labels, with_codes
 from label_record import record_labels, record_printed
 from bot.detail_asks import send_detail_asks
 
@@ -110,9 +110,10 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
         shown = page["status"] == "matched" or page["check_names"]
         row["custom"] = label_sync.custom_text([page["printed"]] if len(page["matches"]) == 1 and page["printed"] else page["matches"] if shown else [])
     sync = label_sync.join_amazon(sync, texts)
-    await record_labels(sync, file.filename or "labels.pdf", label_full.full_rows(sync, texts, codes, pictures))
+    full = label_full.full_rows(sync, texts, codes, pictures)
+    await record_labels(sync, file.filename or "labels.pdf", full)
     return {"filename": file.filename, "summary": summary, "pages": pages, "new_skus": list(new_skus.values()),
-            "saved_id": await queue_labels("labels", sync, file.filename or "labels.pdf", data)}
+            "saved_id": await queue_labels("labels", with_codes(sync, [f["codes"] for f in full]), file.filename or "labels.pdf", data)}
 
 
 @api.post("/pdf/preview")
