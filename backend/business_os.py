@@ -31,7 +31,9 @@ def label_sync_row(page: int, text: str, detected: List[str], title: str, qty: i
     code = label_sync.tracking_of(text) or barcode
     who = label_customer(text, title, qty, hit)
     order_id = label_sync.order_of(detected, text, code)
-    return {"page": page, "order_id": order_id, "code": code, "channel": label_sync.market_of(who["marketplace"], order_id, text),
+    # also: a Flipkart parcel that another courier takes has a second barcode, and the packing table may scan either
+    return {"page": page, "order_id": order_id, "code": code, "also": [n for n in dict.fromkeys(label_sync.numbers_in(text)) if n != code],
+            "channel": label_sync.market_of(who["marketplace"], order_id, text),
             "mark": "" if order_id or code else hashlib.sha256(pix.samples).hexdigest(), "sku": who["sku"] or label_sync.long_sku(text), "title": who["product"],
             "qty": who["qty"], "shop": who["shop"], "pay": who["payment"], "buyer": who["buyer_name"], "address": who["address"],
             "city": who["city"], "state": who["state"], "pincode": who["pincode"], "order_day": ordered.isoformat() if ordered else None,

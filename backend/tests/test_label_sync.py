@@ -95,6 +95,11 @@ check(S.tracking_of(MEESHO.format(code="VL0000000000001", order=M1)) == "VL00000
 check(S.tracking_of(MEESHO.format(code="1490000000000001", order=M1)) == "1490000000000001", "Meesho: a number of digits only")
 check(S.tracking_of(MEESHO.format(code="Pickup", order=M1)) == "", "no number: nothing is guessed (a PIN code isn't one)")
 check(S.tracking_of(FLIPKART.format(code="FMPP0000000001", order=F1)) == "FMPP0000000001", "Flipkart")
+_two = FLIPKART.format(code="FMPP0000000001", order=F1) + "\nAWB No. SF0000000001F"
+_page = pymupdf.open().new_page()
+_row = lambda t: server.label_sync_row(1, t, [F1], "", 1, None, None, _page.get_pixmap())  # noqa: E731
+check([_row(_two)["code"], _row(_two)["also"]] == ["FMPP0000000001", ["SF0000000001F"]], "a Flipkart parcel of another courier: both barcodes")
+check(_row(FLIPKART.format(code="FMPP0000000001", order=F1))["also"] == [], "one barcode: nothing more")
 check(S.tracking_of("Tracking ID: 123456789012") == "123456789012" and S.tracking_of("tracking details below") == "", "other couriers")
 check(S.order_of(["123456789012"], "Order 403-1234567-1234567", "") == "403-1234567-1234567", "Amazon order number")
 check(S.order_of(["1490000000000001"], "", "1490000000000001") == "", "a tracking number is never an order number")
