@@ -512,6 +512,14 @@ CREATE TABLE IF NOT EXISTS packet_scans (
 );
 CREATE INDEX IF NOT EXISTS packet_scans_day_idx ON packet_scans (day);
 ALTER TABLE packet_scans ENABLE ROW LEVEL SECURITY;
+-- Packets that were scanned here or taken back, until the CELED Business OS knows of it (owner, 30 Dec 2026).
+CREATE TABLE IF NOT EXISTS packet_changes (
+    code text NOT NULL,
+    way  text NOT NULL,
+    at   timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (code, way)
+);
+ALTER TABLE packet_changes ENABLE ROW LEVEL SECURITY;
 
 -- Scan to Chat (owner, 28 Dec 2026): the labels the team scanned in the last 24 hours, each with the chat of its order.
 CREATE TABLE IF NOT EXISTS label_scans (

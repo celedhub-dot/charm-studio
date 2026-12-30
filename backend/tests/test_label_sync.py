@@ -178,9 +178,13 @@ class Fake(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         code = 401 if self.headers["authorization"] != "Bearer label_test" else Fake.answer
-        if code == 200:
-            Fake.got.append(body)
-        out = json.dumps({"saved": len(body["rows"]) - 1, "twice": 1} if code == 200 else {"error": "x"}).encode()
+        if self.path != "/api/labelsin":  # packet scans and SKU items: test_os_exchange.py looks at these
+            body, code = {}, 401 if Fake.old else 200
+            out = b'{"error":"Please sign in."}' if Fake.old else b'{"saved":0,"twice":0,"refused":[],"packets":[],"gone":[],"news":0}'
+        else:
+            if code == 200:
+                Fake.got.append(body)
+            out = json.dumps({"saved": len(body["rows"]) - 1, "twice": 1} if code == 200 else {"error": "x"}).encode()
         self.send_response(code)
         self.send_header("content-length", str(len(out)))
         self.end_headers()
@@ -218,7 +222,7 @@ def until(cond, what):
     raise AssertionError(f"FAILED: waited for {what}")
 
 
-server.SHARE_LOOK_S = 9999  # here the questions are asked by the test
+server.SHARE_LOOK_S = server.EXCHANGE_LOOK_S = 9999  # here the questions are asked by the test
 with TestClient(server.app) as client:
     tok = client.post("/api/auth/login", json={"password": "legacy-pass-123"}).json()["token"]
     tok = client.post("/api/account/setup", headers={"Authorization": f"Bearer {tok}"},
@@ -309,10 +313,9 @@ with TestClient(server.app) as client:
     save = lambda sku: client.put("/api/catalogue/listing", headers=head, json={"shop": "CELED HUB", "marketplace": "flipkart", "sku": sku, "products": [{"name": name}]})  # noqa: E731
     check(save("new-one").status_code == 200 and number() == before + 1, "the number goes down when the details are filled in")
     check(client.post("/api/catalogue/new-skus/dismiss", headers=head, json={"marketplace": "", "sku": "Sheet Only"}).status_code == 200 and number() == before, "or when it is taken off the list")
-    n = len(Fake.asked)
+    last = server._photos["asked"]
     look()
-    until(lambda: len(Fake.asked) > n, "the next look")
-    time.sleep(0.5)
+    until(lambda: server._photos["asked"] > last, "the next look, all of it")
     check(number() == before, "the next sync brings neither back")
     after = sorted(tuple(r) for r in asyncio.run(on_db(f'SELECT shop, marketplace, product_id, sku, title, products_fixed FROM "{SCHEMA}".catalogue_products')))
     check([r for r in after if r[3] != "new-one"] == products, "nothing saved in Products was changed")

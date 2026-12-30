@@ -1,5 +1,6 @@
 """Packets on the Dashboard and the Scan to Chat page (owner, 29 Dec 2026): scan one out, scan one that came back, and the labels
 whose packet still waits."""
+import asyncio
 import re
 from datetime import date
 from typing import Literal
@@ -12,6 +13,7 @@ from core import db
 from label_record import PACKET_WAYS, labels_by_code, not_a_label
 from logins import api, current_user
 from order_ids import shop_today
+from os_exchange import scan_changed
 
 
 class PacketIn(BaseModel):
@@ -65,12 +67,15 @@ async def scan_packet(body: PacketIn):
         "day = CASE WHEN packet_scans.kind = 'cancelled' AND EXCLUDED.kind = 'sent' THEN EXCLUDED.day ELSE packet_scans.day END, "
         "at = CASE WHEN packet_scans.kind = 'cancelled' AND EXCLUDED.kind = 'sent' THEN now() ELSE packet_scans.at END",
         code, way, body.kind, body.channel or ("flipkart" if code.startswith("FMP") else ""), body.shop, shop_today(), current_user.get())
-    row = next(r for r in await packets.packet_rows(code) if r["way"] == way)
+    # it counts in the Business OS too; a packet that will not go out is only a mark on this app's own list
+    rows, _ = await asyncio.gather(packets.packet_rows(code), scan_changed(code, way) if body.kind != "cancelled" else asyncio.sleep(0))
+    row = next(r for r in rows if r["way"] == way)
     return {**row, "result": result}
 
 
 @api.delete("/packets")
 async def remove_packet(code: str, way: Literal["out", "back"]):
-    """Takes back a wrong scan. The label stays."""
-    await db().execute("DELETE FROM packet_scans WHERE code = $1 AND way = $2", code, way)
+    """Takes back a wrong scan, in the Business OS too. The label stays."""
+    if await db().fetchval("DELETE FROM packet_scans WHERE code = $1 AND way = $2 RETURNING kind", code, way) not in (None, "cancelled"):
+        await scan_changed(code, way)
     return {"ok": True}

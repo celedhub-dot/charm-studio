@@ -54,6 +54,7 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `customer_list.py` | The customer database (its rules: `customers.py`) |
 | `labels.py` | Reading a label PDF, matching each label to its order, and what is printed on it (the drawing: `label_pdf.py`) |
 | `business_os.py` | Sends the uploaded labels to the CELED Business OS, through the table `label_outbox` |
+| `os_exchange.py` | Packet scans both ways and the SKU items, between this app and the CELED Business OS, through the table `packet_changes` |
 | `label_full.py` | All that is on a label: reads its barcodes and square codes, and the details in its text (courier, invoice, tax). No database |
 | `label_record.py` | Every uploaded label with its barcode number, and what the Business OS sends: product photos, new SKUs, barcode numbers, packets scanned there |
 | `packets.py` | Packets dispatched and returned, and the labels still pending for dispatch |

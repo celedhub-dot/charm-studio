@@ -27,7 +27,7 @@ export default function OsSync({ canSync, onSynced }) {
     try {
       const s = await syncOsNow();
       setState(s);
-      if (s.error) toast.error(s.error);
+      if (s.error || s.both_error) toast.error(s.error || s.both_error);
       else toast.success("Synced with CELED OS");
       onSynced?.();
     } catch (e) {
@@ -44,7 +44,7 @@ export default function OsSync({ canSync, onSynced }) {
       <CardHeader className="flex-row flex-wrap items-center justify-between gap-3">
         <div>
           <CardTitle>CELED OS sync</CardTitle>
-          <CardDescription>Labels go to CELED OS a moment after each upload. Its new SKUs and photos are asked for every 3 hours.</CardDescription>
+          <CardDescription>Labels and packet scans go to CELED OS within a minute, SKU items after a change. Its own scans come every 10 minutes from 9 am to 9 pm, its new SKUs and photos every 3 hours.</CardDescription>
         </div>
         {canSync && state.connected && (
           <Button variant="outline" onClick={sync} disabled={busy} data-testid="os-sync-now">
@@ -62,6 +62,15 @@ export default function OsSync({ canSync, onSynced }) {
               {state.sent && `, last on ${formatDate(state.sent)}`}
             </p>
             {state.send_error && <p className="text-danger" role="alert">{state.send_error}</p>}
+            <p data-testid="os-sync-scans">
+              <b>Packet scans, both ways:</b> {state.scans_waiting ? `${state.scans_waiting} waiting, sent by itself` : "all sent"}
+              {state.scans_took && `, last came from CELED OS on ${formatDate(state.scans_took)}`}
+            </p>
+            {state.scans_refused && <p className="text-danger" role="alert">{state.scans_refused}</p>}
+            <p data-testid="os-sync-items">
+              <b>SKU items to CELED OS:</b> {state.items_sent ? `last sent on ${formatDate(state.items_sent)}` : "not sent yet"}
+            </p>
+            {state.both_error && state.both_error !== state.error && <p className="text-danger" role="alert">{state.both_error}</p>}
             <p data-testid="os-sync-skus">
               <b>SKUs and photos from CELED OS:</b>{" "}
               {state.took ? `last came on ${formatDate(state.took)}${state.took_from === "pc" ? ", from the CELED OS on the PC" : ""}` : "none since this was added"}

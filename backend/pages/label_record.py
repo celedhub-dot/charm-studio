@@ -18,6 +18,7 @@ import label_sync
 from core import breathe, db, now_utc, save_setting, secret_box
 from logins import api
 from order_ids import shop_today
+from os_exchange import exchange, exchange_state
 from orders import label_order_rows
 from business_os import _label_sync_wake, business_os, queue_labels, recorded_labels
 from label_record import (
@@ -86,25 +87,29 @@ def _iso(seconds: float) -> str:
 
 @api.get("/business-os/sync")
 async def business_os_sync():
-    """Products & SKUs: when labels last went to the Business OS, when its SKUs and photos last came, and what holds either up."""
+    """Products & SKUs: when labels, packet scans and SKU items last went to the Business OS, when its own last came, and what holds any of it up."""
     await load_photos()
     out = await db().fetchrow("SELECT max(done_at) AS sent, count(*) FILTER (WHERE done_at IS NULL) AS waiting, "
                               "(array_agg(error ORDER BY created_at DESC) FILTER (WHERE done_at IS NULL AND error <> ''))[1] AS error FROM label_outbox")
     took = await db().fetchval("SELECT value FROM app_settings WHERE key = 'business_os_took'") or {}
-    return {"connected": bool(await business_os()), "sent": out["sent"].isoformat() if out["sent"] else "", "waiting": out["waiting"], "send_error": out["error"] or "",
+    both = await exchange_state()
+    return {"scans_sent": both["sent"], "scans_took": both["took"], "scans_waiting": await db().fetchval("SELECT count(*) FROM packet_changes"),
+            "scans_refused": both["refused"], "items_sent": both["items"], "both_error": both["error"],
+            "connected": bool(await business_os()), "sent": out["sent"].isoformat() if out["sent"] else "", "waiting": out["waiting"], "send_error": out["error"] or "",
             "took": took.get("at", ""), "took_from": took.get("by", ""), "online": _photos["online"], "error": _photos["error"],
             "asked": _iso(_photos["asked"]), "next": _iso(_photos["next"])}
 
 
 @api.post("/business-os/sync")
 async def sync_business_os_now():
-    """The Sync now button: sends what is waiting and asks for new SKUs. The question goes out at most once a minute."""
+    """The Sync now button: sends what is waiting, asks for new SKUs (at most once a minute), and exchanges the packet scans and SKU items."""
     if not await business_os():
         raise HTTPException(400, "The Business OS isn't connected. Open Labels there and press Connect Label Studio.")
     await db().execute("UPDATE label_outbox SET next_at = now() WHERE done_at IS NULL AND next_at > now() AND error <> ''")
     _label_sync_wake.set()
     await load_photos()
     await fresh_photos(now=True, gap=60)
+    await exchange(now=True)
     return await business_os_sync()
 
 

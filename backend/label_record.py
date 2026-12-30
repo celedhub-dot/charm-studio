@@ -3,7 +3,7 @@ import asyncio
 import re
 import time
 from collections import OrderedDict
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import httpx
@@ -118,7 +118,7 @@ def why_not_shared(r: httpx.Response) -> str:
     if r.status_code == 401 and "key" in r.text.lower():
         return "The online CELED OS no longer accepts this connection. Connect Label Studio again there."
     if r.status_code in (401, 404):
-        return "The online CELED OS is an older version that can't share its SKUs yet. Its newest version has to be put online."
+        return "The online CELED OS is an older version that doesn't know all of this yet. Its newest version has to be put online."
     return f"The online CELED OS answered with error {r.status_code}."
 
 
@@ -261,20 +261,37 @@ def label_filter(q: str, sku: str, channel: str, shop: str, pay: str, start: str
     return (" WHERE " + " AND ".join(conds)) if conds else "", args
 
 
+async def last_asked() -> float:
+    """When the Business OS was last asked for its SKUs, in seconds."""
+    await load_photos()
+    return _photos["asked"]
+
+
 PACKET_WAYS = {"sent": "out", "cancelled": "out", "rto": "back", "return": "back", "back": "back"}
+
+
+async def own_codes(codes: Iterable[Any]) -> List[str]:
+    """The numbers that packets have here. The OS may name a packet by its order ID, this app by its barcode number."""
+    said, own = [re.sub(r"\s", "", str(c or "")).upper() for c in codes], {}
+    for r in await db().fetch("SELECT order_key, code FROM label_record WHERE order_key = ANY($1::text[])", [c.replace("-", "_") for c in said]):
+        own[r["order_key"]] = r["code"] or own.get(r["order_key"]) or r["order_key"]
+    return [own.get(c.replace("-", "_"), c) for c in said]
+
+
+async def take_back(found: Iterable[Tuple[Any, Any, datetime]]) -> None:
+    """Scans that were taken back in the Business OS: (code, 'out' or 'back', when). One that was scanned here after that stays."""
+    found = list(found)
+    rows = [(c, way, at) for c, (_, way, at) in zip(await own_codes(x[0] for x in found), found)]
+    if rows:
+        await db().executemany("DELETE FROM packet_scans p WHERE code = $1 AND way = $2 AND kind <> 'cancelled' AND (who = 'os' OR at < $3) "
+                               "AND NOT EXISTS (SELECT 1 FROM packet_changes c WHERE c.code = p.code AND c.way = p.way)", rows)
 
 
 async def take_packets(found: Iterable[Any]) -> int:
     """Scans of the CELED Business OS: [code, kind, marketplace, day]. What was scanned here stays as it is, only a label marked here
-    as cancelled counts as sent when its packet left all the same."""
+    as cancelled counts as sent when its packet left all the same. A packet whose change here is still on its way there is left alone."""
     found, rows, today = list(found), {}, shop_today()
-    said = [str(x[0] or "").strip().upper().replace("-", "_") for x in found]
-    own: Dict[str, str] = {}  # the OS may name a packet by its order ID, this app by its barcode number
-    for r in await db().fetch("SELECT order_key, code FROM label_record WHERE order_key = ANY($1::text[])", said):
-        own[r["order_key"]] = r["code"] or own.get(r["order_key"]) or r["order_key"]
-    for code, kind, channel, day in found:
-        code = re.sub(r"\s", "", str(code or "")).upper()
-        code = own.get(code.replace("-", "_"), code)
+    for code, (_, kind, channel, day) in zip(await own_codes(x[0] for x in found), found):
         try:
             when = date.fromisoformat(str(day)[:10])
         except ValueError:
@@ -283,7 +300,8 @@ async def take_packets(found: Iterable[Any]) -> int:
             rows[(code, PACKET_WAYS[kind])] = (code, PACKET_WAYS[kind], kind, channel if channel in ("flipkart", "meesho", "amazon") else "", when)
     if rows:
         await db().executemany(
-            "INSERT INTO packet_scans (code, way, kind, channel, day, at, who) VALUES ($1, $2, $3, $4, $5::date, ($5::date + time '12:00') AT TIME ZONE 'Asia/Kolkata', 'os') "
+            "INSERT INTO packet_scans (code, way, kind, channel, day, at, who) SELECT $1::text, $2::text, $3::text, $4::text, $5::date, "
+            "($5::date + time '12:00') AT TIME ZONE 'Asia/Kolkata', 'os' WHERE NOT EXISTS (SELECT 1 FROM packet_changes c WHERE c.code = $1 AND c.way = $2) "
             "ON CONFLICT (code, way) DO UPDATE SET kind = EXCLUDED.kind, day = EXCLUDED.day, who = 'os' "
             "WHERE packet_scans.kind = 'cancelled' OR (packet_scans.who = 'os' AND packet_scans.kind <> EXCLUDED.kind)", list(rows.values()))
     return len(rows)

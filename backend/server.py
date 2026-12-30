@@ -22,6 +22,7 @@ from products import load_catalogue
 from form_sync import order_form_worker
 from business_os import label_sync_worker
 from label_record import share_worker
+from os_exchange import exchange_worker
 from bot.learning import learning_worker, refresh_learned
 from bot.screenshots import name_worker
 from bot.incoming import read_worker, webhook_worker
@@ -73,7 +74,7 @@ async def lifespan(_: FastAPI):
     await refresh_learned()
     workers = [asyncio.create_task(read_worker()), asyncio.create_task(name_worker()), asyncio.create_task(learning_worker()),
                asyncio.create_task(order_form_worker()), asyncio.create_task(webhook_worker()), asyncio.create_task(label_sync_worker()),
-               asyncio.create_task(share_worker())]
+               asyncio.create_task(share_worker()), asyncio.create_task(exchange_worker())]
     yield
     for worker in workers:
         worker.cancel()
