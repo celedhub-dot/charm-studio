@@ -43,6 +43,9 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `security.py` | Crypto helpers (scrypt password hashing, HMAC token signing, AES-GCM `SecretBox`, password rules); no app imports, so it can be reviewed on its own |
 | `core.py` | Configuration from the environment, the database pool (`open_database()`, `db()`), and what is held in memory: `ACCOUNT`, `SETTINGS`, `WA_ALL` / `WA_NUMBERS` |
 | `logins.py` | Who is asking and what they may do: login tokens, staff permissions, the unlock for locked pages, and the three routers |
+| `login_guard.py` | The limit on wrong tries, the login history, checking a name, email or password, logging someone out |
+| `login_mail.py` | Emails about logins: sending one, telling the owner about a changed password, code or login |
+| `login_codes.py` | The second step of a login: the phone code, backup codes, trusted devices |
 | `order_ids.py` | Order IDs and order dates: finding, cleaning and comparing them |
 | `ai.py` | `get_ai()` (provider-aware client), `claude_text()`, reading JSON answers, OCR |
 | `whatsapp.py` | Calls to Meta and 360dialog, sending messages and files, `record_message()` |
@@ -87,7 +90,10 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `bot/save_order.py` | Saving the order the bot collected, and telling the customer |
 | `bot/reply.py` | `handle_bot_message()`: every message goes through the list `STEPS`, one step per rule, until one answers it |
 | `bot/incoming.py` | What WhatsApp sends us: saved first, then handled, and handled again after a crash |
-| `pages/account.py` | Login, 2-step, first-time setup, passwords and email reset, profile, sessions, login history, staff and developer logins |
+| `pages/account.py` | Login, first-time setup, Settings > Account: profile, password, how long a login lasts, login history |
+| `pages/two_step.py` | The phone code: the second step of a login, connecting a phone, opening the sensitive settings, backup codes |
+| `pages/staff_logins.py` | Settings > Employee access and Developer: logins, passwords, permissions, which pages they see |
+| `pages/password_reset.py` | A forgotten password: the email with a link, choosing a new one |
 | `pages/prices.py` | Direct order price |
 | `pages/products.py` | Products: SKUs, custom charms, colours, sets, and the listings of every shop |
 | `pages/settings.py`, `pages/numbers.py` | Settings and the WhatsApp numbers (add / edit / pause / delete / check with Meta; tokens encrypted at rest) |

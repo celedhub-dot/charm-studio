@@ -28,6 +28,9 @@ from bot.screenshots import name_worker
 from bot.incoming import read_worker, webhook_worker
 from pages.orders import clean_saved_order_ids
 import pages.account  # noqa: F401  (its actions)
+import pages.two_step  # noqa: F401  (its actions)
+import pages.staff_logins  # noqa: F401  (its actions)
+import pages.password_reset  # noqa: F401  (its actions)
 import pages.prices  # noqa: F401  (its actions)
 import pages.products  # noqa: F401  (its actions)
 import pages.settings  # noqa: F401  (its actions)
