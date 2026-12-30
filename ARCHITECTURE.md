@@ -238,9 +238,15 @@ src/
   components/ui/              shadcn-style primitives on Radix: button, primitives (input, card, badge,
                               switch, table, alert…), overlays (dialog, confirm, tabs, accordion, select)
   components/AuthShell.jsx    card layout for Login, AccountSetup, ResetPassword; PasswordInput.jsx
-  pages/                      Dashboard, Orders, WhatsAppExtract, LabelStudio, WhatsAppBot, Settings,
-                              Login, AccountSetup, ResetPassword
-  pages/settings/             AccountTab, WhatsAppNumbersTab, ShopBotTab, LabelsTab, SecurityTab
+  components/StickerPreview.jsx  a small label with the box in the chosen corner (Label Studio and Settings)
+  pages/                      one file for each page: Dashboard, Chats (also Important Chat/Order and Required
+                              Order Booking), ScanChat, Orders, LabelStudio, Products, Database, Settings, Login…
+  pages/chats/                the pieces of the Chats page: ConversationList (the list), Thread (one open chat, also
+                              on Scan to Chat) with ThreadHeader, MessageList and ReplyForm, and OrdersPanel with
+                              OrderEditor, PendingEditor and ComboOrderForm; format (times, links), select (ticks)
+  pages/labels/               the pieces of Label Studio: UploadBox, PageCard (one label), OverrideDialog (its order),
+                              LabelPreview and PreviewDialog, NewSkus, SavedInBusinessOs, notes
+  pages/settings/             one file for each tab: AccountTab, WhatsAppNumbersTab, ShopBotTab, LabelsTab, SecurityTab…
 ```
 
 - State is mostly local to each page (`useState`). The logged-in account and app settings live in `SessionContext` (used by the sidebar, Settings and Label Studio defaults).

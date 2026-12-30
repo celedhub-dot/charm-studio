@@ -21,15 +21,17 @@ const BACK = [
 const spotName = ({ shop, market }) => [SHOP[shop], MARKET[market]].filter(Boolean).join(" · ");
 const shortDay = (iso, today) => (iso === today ? "Today" : dayName(iso, { day: "numeric", month: "short" }));
 
-/** The numbers of the last 7 days. They are read again every minute, and after `again()`. */
+/** The numbers of the last 7 days. They are read again every minute while the page is in front, and after `again()`. */
 export function usePackets() {
   const [counts, setCounts] = useState(null);
   const [failed, setFailed] = useState(false);
   const again = useCallback(() => getPacketCounts().then((d) => { setCounts(d); setFailed(false); }).catch(() => setFailed(true)), []);
   useEffect(() => {
     again();
-    const t = setInterval(again, 60000);
-    return () => clearInterval(t);
+    const look = () => !document.hidden && again();
+    const t = setInterval(look, 60000);
+    document.addEventListener("visibilitychange", look);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", look); };
   }, [again]);
   return { counts, failed, again };
 }

@@ -224,7 +224,7 @@ with TestClient(server.app) as client:
     tok = client.post("/api/account/setup", headers={"Authorization": f"Bearer {tok}"},
                       json={"name": "Owner", "email": "o@x.test", "password": "mango-river-42"}).json()["token"]
     head = {"Authorization": f"Bearer {tok}"}
-    data = label_pdf(MEESHO.format(code="VL0000000000001", order=M1), FLIPKART.format(code="FMPP0000000001", order=F1), "Nothing to read here")
+    data = label_pdf(MEESHO.format(code="VL0000000000001", order=M1), FLIPKART.format(code="FMPP0000000001", order=F1) + "\nAWB No. SF0000000001F", "Nothing to read here")
     up = lambda path: client.post(f"/api/pdf/{path}", headers=head, files={"file": ("day.pdf", io.BytesIO(data), "application/pdf")})  # noqa: E731
     box = lambda i: client.get(f"/api/pdf/saved/{i}", headers=head).json()  # noqa: E731
     rows = lambda: asyncio.run(on_db(f'SELECT * FROM "{SCHEMA}".label_outbox'))  # noqa: E731
@@ -255,6 +255,7 @@ with TestClient(server.app) as client:
     m, f, n = Fake.got[0]["rows"]
     check([m["order_id"], m["code"], m["channel"], m["shop"], m["pay"], m["custom"], m["page"]] == [M1, "VL0000000000001", "meesho", "celed", "prepaid", "Asha, Charm: Heart", 1], "the Meesho label", m)
     check([f["order_id"], f["code"], f["channel"], f["pay"], f["buyer"], f["sku"]] == [F1, "FMPP0000000001", "flipkart", "cod", "Second Buyer", "Test-Wallet"], "the Flipkart label", f)
+    check(m["also"] == ["0000000000001"] and f["also"] == ["SF0000000001F"], "a parcel that another courier takes: its second barcode too", (m["also"], f["also"]))
     check(n["order_id"] == "" and n["code"] == "" and len(n["mark"]) == 64 and m["mark"] == "", "an unreadable label is told apart by its page")
     one = pymupdf.open(stream=base64.b64decode(f["pdf"]), filetype="pdf")
     check(one.page_count == 1 and F1 in one[0].get_text() and M1 not in one[0].get_text(), "each label brings only its own page")
@@ -397,6 +398,13 @@ with TestClient(server.app) as client:
     until(lambda: box(i)["refused"], "the refused try")
     check(not box(i)["done"], "Label Studio can say that these labels are not saved yet")
     Fake.answer = 200
+
+    print("Connected again: every saved label with its barcodes")
+    Fake.got.clear()
+    check(link().status_code == 200, "connected again")
+    until(lambda: any(x.get("also") for g in Fake.got for x in g["rows"] if g["history"]), "the labels with their barcodes")
+    x = next(x for g in Fake.got for x in g["rows"] if g["history"] and x.get("also") and x["code"].startswith("FMP"))
+    check([x["order_id"], x["code"], x["also"], x["shop"]] == [F1, "FMPP0000000001", ["SF0000000001F"], "celed"], "both barcodes of a label from before", x)
 
     print("Disconnecting")
     check(link(url="", key="").status_code == 200 and up("analyze").json()["saved_id"] == "", "nothing more is kept or sent")

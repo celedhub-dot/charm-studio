@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import uuid
 from datetime import date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 import httpx
 
@@ -47,6 +47,21 @@ def printed_rows(labels: List[tuple], page_names: Dict[int, tuple]) -> List[Dict
         if order_id and custom:
             rows.append({"order_id": order_id, "channel": label_sync.market_of(engraving.label_sku(text)[1], order_id, text), "custom": custom})
     return rows
+
+
+def with_codes(rows: List[Dict[str, Any]], codes: Iterable[List[str]]) -> List[Dict[str, Any]]:
+    """Each label with what its other barcodes and square codes read, so that a scan of any of them finds the packet and counts
+    it once (owner, 30 Dec 2026)."""
+    return [{**r, "also": [c for c in own if c != r["code"]]} for r, own in zip(rows, codes)]
+
+
+async def recorded_labels() -> List[Dict[str, Any]]:
+    """Every label of the Label Record that has a barcode number, for a Business OS that is newly connected."""
+    rows = await db().fetch("SELECT r.*, COALESCE(f.codes, '{}') AS codes FROM label_record r LEFT JOIN label_full f USING (order_key, code) "
+                            "WHERE r.code <> '' ORDER BY r.first_seen")
+    keep = ("order_id", "code", "channel", "sku", "asin", "title", "qty", "shop", "pay", "buyer", "address", "city", "state", "pincode", "custom")
+    return with_codes([{"page": 0, **{k: r[k] for k in keep}, "order_day": r["order_day"].isoformat() if r["order_day"] else None,
+                        "at": r["first_seen"].isoformat()} for r in rows], [list(r["codes"]) for r in rows])
 
 
 async def queue_labels(kind: str, rows: List[Dict[str, Any]], filename: str, pdf: Optional[bytes] = None) -> str:
