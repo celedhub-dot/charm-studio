@@ -108,6 +108,19 @@ check(items([row(1, "Asha | Ravi")], P3) == [("keychain", "Asha", 1), ("keychain
       items([row(1, "Asha | Ravi")], P3))
 check(items([row(1, "Asha")], P3) == [("keychain", "Asha", 3)], "one name for the pack goes on all three")
 
+print("Items with nothing to fill (sold plain, belt, rose, card, heart box): names saved for them never stop the label")
+for item in [i for i in server.cat.ITEM_ORDER if not server.cat.NEEDS[i][0]]:
+    T = f"[set: {item}] Plain Ladies Wallet"
+    for rows, qty in (([row(1, "Asha", "5"), row(2, "Ravi", "7")], 1), ([row(1, "Asha | Ravi", "5 | 7")], 1), ([row(1, "Asha"), row(2, "Asha")], 1),
+                      ([row(1, "Asha"), row(2, "Ravi"), row(3, "Dev")], 2)):
+        got, b, miss = items(rows, T, qty), box(rows, T, qty), server.label_missing(rows, T, qty, None)
+        check(sum(k for *_, k in got) == qty and {i for i, *_ in got} == {item}, f"{item}, {len(rows)} saved rows on a label for {qty}: {qty} on the label", got)
+        check("Name -" not in b and server.EXTRA_NOTE not in b and server.MISSING_NOTE not in b, "the box: only the product, no extra name to pay for", b)
+        check(miss == [], "nothing to ask the customer", miss)
+        check(engraving.txt_blocks_for_page(rows, T, qty, "") == [], "nothing to engrave", engraving.txt_blocks_for_page(rows, T, qty, ""))
+W1 = "[set: wallet] MK Wallet"
+check("Name - Asha, Ravi (extra)" in box([row(1, "Asha", "5"), row(2, "Ravi", "7")], W1), "a wallet takes a name: the second one is still extra")
+
 print("Combo sets: the label's quantity is the number of sets, names are shared out set by set")
 S = "[set: diary, pen] Diary Pen Set"
 

@@ -11,10 +11,16 @@ from order_names import PieceName, _WHOSE_RX, _key, _same_name, caption_cover, f
 TWO_SIDED = ("metal keychain", "keychain")
 
 
+def takes_extra(item: str) -> bool:
+    """Rule (BOT Rule sheet): an extra name (Rs 20) only on an item that takes a name and has the extra option. A belt,
+    rose, card, heart box or an item sold plain has nothing to fill, so a name saved for it is never charged."""
+    return item not in cat.NO_EXTRA and cat.NEEDS.get(item, (True, True))[0]
+
+
 def extra_piece(item: str, order: Dict[str, Any], first: str, rest: List[str]) -> "PieceName":
     """Rule (BOT Rule sheet): names beyond the one a piece takes. Items with no extra option keep only the first name;
     a Caption passport cover takes 3 names free; otherwise the rest are extra (Rs 20 each)."""
-    if item in cat.NO_EXTRA:
+    if not takes_extra(item):
         return PieceName(first)
     if item == "passport cover" and caption_cover(order):
         return PieceName(" / ".join([first] + list(rest[:2])), rest[2:])
@@ -217,7 +223,7 @@ def fit_rows(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Dict[st
             keep = keep * (cap // len(keep))
         last = len(keep) - 1
         for k, x in enumerate(keep):
-            over = [y["name"] for y in rest] if k == last and item not in cat.NO_EXTRA else []
+            over = [y["name"] for y in rest] if k == last and takes_extra(item) else []
             o = x["row"]
             fixed.append({**o, "product_name": x["name"], "charm": x["charm"], "quantity": str(qty),
                           # colours that can't be told apart go to the label as given: it prints Check Colour
@@ -225,7 +231,7 @@ def fit_rows(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Dict[st
                           "notes": "; ".join(t for t in (
                               f"Item: {item.capitalize()}", _without_tags(o),
                               f"Check charm: {o['charm']}" if o.get("charm") and not x["charm"] and cat.NEEDS[item][1] else "") if t),
-                          "_piece": PieceName(x["name"], over, x["back"]),
+                          "_item": item, "_piece": PieceName(x["name"], over, x["back"]),
                           "_caption_text": o.get("_caption_text", "") if not any(y["row"] is o for y in keep[:k]) else ""})
     if not fixed:
         return rows

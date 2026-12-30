@@ -40,7 +40,10 @@ def caption_cover(order: Dict[str, Any]) -> bool:
 
 
 def items_of(order: Dict[str, Any]) -> List[str]:
-    """Every item an order row is for: "Item: Keychain; Item: Passport cover" -> both (each once)."""
+    """Every item an order row is for: "Item: Keychain; Item: Passport cover" -> both (each once). A row fitted to a
+    label (label_fit.fit_rows) says its item itself: "plain item", "rose" and "card" can't be read back from words."""
+    if order.get("_item"):
+        return [order["_item"]]
     found: List[str] = []
     for tag in re.findall(r"Item:\s*([^;]+)", order.get("notes") or ""):
         found += [i for i in cat.items_in(tag) if i not in found]
