@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import catalogue as cat
 import customers
-import engraving
+import label_text
 import label_orders
 from core import db, log, now_utc
 from logins import permitted
@@ -57,7 +57,7 @@ def label_customer(text: str, title: str, qty: int, hit: Optional[Dict[str, Any]
     """The customer printed on one label page, with what was ordered."""
     ids = detect_ids(text)
     addr = customers.label_address(text)
-    sku, market, _ = engraving.label_sku(text)
+    sku, market, _ = label_text.label_sku(text)
     product = cat.product_text(hit) if hit else (title or "")
     return {"order_id": ids[0] if ids else "", "marketplace": market, "buyer_name": clean_buyer_name(addr["name"]) or addr["name"],
             "address": addr["address"], "city": addr["city"], "state": addr["state"], "pincode": addr["pincode"],

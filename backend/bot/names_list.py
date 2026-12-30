@@ -6,7 +6,7 @@ from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
 import catalogue as cat
-import engraving
+import order_names
 
 OK_RE = re.compile(r"\s*(?:ok+|okay|yes|ha+n?|haa+|ji|done|correct|right|thanks?|thank\s*you|👍)[\s.!🙏👍]*", re.I)
 # "Charm No - 3", "Name: Asha": a line that says itself what it is
@@ -66,7 +66,7 @@ def _for_item(line: str, entries: List[Dict[str, Any]]) -> Optional[Tuple[str, i
     of_set = _SET_RE.search(m.group(1))
     word = _SET_RE.sub("", m.group(1)).strip(" ()-").lower()
     kinds = cat.items_in(word) if word else []
-    item = next((e["item"] for e in entries if any(engraving.same_item(i, e["item"]) for i in kinds)
+    item = next((e["item"] for e in entries if any(order_names.same_item(i, e["item"]) for i in kinds)
                  or (len(word) >= 3 and word in e["label"].lower())), "")
     if not item and (word or not of_set):
         return None
@@ -86,7 +86,7 @@ def _without_label(text: str, entries: List[Dict[str, Any]]) -> str:
 def sides_of(text: str) -> Dict[str, str]:
     """What the customer wrote for one piece: {"text": "Asha", ...}, or its front and back when they say which side."""
     bare = NAME_PART_RE.sub("", text)
-    both, half = engraving.front_back(bare), SIDED_RE.match(bare)
+    both, half = order_names.front_back(bare), SIDED_RE.match(bare)
     if both:
         return {"text": "", "front": both[0], "back": both[1]}
     if half:
@@ -178,7 +178,7 @@ def read_list(said: str, entries: List[Dict[str, Any]]) -> Optional[Dict[int, Li
     {}: not certain. None: the order has one piece of each item, which is read item by item (parse_detail_reply)."""
     waiting = [k for k, e in enumerate(entries) if "name" in e["need"]]
     several = {entries[k].get("pieces", 1) for k in waiting}
-    twice = any(engraving.same_item(a["item"], b["item"]) for k, a in enumerate(entries) for b in entries[:k])
+    twice = any(order_names.same_item(a["item"], b["item"]) for k, a in enumerate(entries) for b in entries[:k])
     if not waiting or (several == {1} and not twice):
         return None
     given = _given(said, entries)
@@ -237,7 +237,7 @@ def _same(g: Dict[str, Any], saved: str) -> bool:
     """The name we already have, sent back to us (or one side of it)."""
     clean = lambda x: " ".join(_words(re.sub(r"^\s*name\s*[:\-]", "", x or "", flags=re.I)))  # noqa: E731
     said = [clean(x) for x in (g["text"], g["front"], g["back"]) if x]
-    have = {clean(x) for x in (saved, *(engraving.front_back(saved) or ()))}
+    have = {clean(x) for x in (saved, *(order_names.front_back(saved) or ()))}
     return all(x in have or x.endswith(clean(saved)) for x in said)
 
 
@@ -247,7 +247,7 @@ def _by_item(given: List[Dict[str, Any]], entries: List[Dict[str, Any]], waiting
     for g in given:
         if not g["item"] and not g["set"]:
             continue
-        fits = [k for k, e in enumerate(entries) if (not g["item"] or engraving.same_item(g["item"], e["item"]))
+        fits = [k for k, e in enumerate(entries) if (not g["item"] or order_names.same_item(g["item"], e["item"]))
                 and (not g["set"] or e.get("set") == g["set"]) and k not in got]
         free = [k for k in fits if k in waiting]
         ks = free if g["set"] and not g["item"] else free[:1] or (fits if len(fits) == 1 else [])
@@ -287,7 +287,7 @@ def _for_all_pieces(given: List[Dict[str, Any]], entries: List[Dict[str, Any]], 
 
 def shared_side(entries: List[Dict[str, Any]], item: str) -> Tuple[str, str]:
     """The side that is the same on all pieces: ("Happy Home", "") when only their back names differ."""
-    both = [b for b in (engraving.front_back(e["name"]) for e in entries if engraving.same_item(e["item"], item)) if b]
+    both = [b for b in (order_names.front_back(e["name"]) for e in entries if order_names.same_item(e["item"], item)) if b]
     fronts, backs = {b[0].casefold() for b in both}, {b[1].casefold() for b in both}
     return (both[0][0] if len(fronts) == 1 < len(backs) else "", both[0][1] if len(backs) == 1 < len(fronts) else "")
 
@@ -295,7 +295,7 @@ def shared_side(entries: List[Dict[str, Any]], item: str) -> Tuple[str, str]:
 def with_sides(g: Dict[str, Any], saved: str, shared: Tuple[str, str]) -> Optional[str]:
     """The piece's whole name after the answer: the side the customer didn't write stays. None: which side isn't clear."""
     front, back, text = g["front"], g["back"], g["text"]
-    have = engraving.front_back(saved) or (shared if not saved else (saved, "") if back else ("", ""))
+    have = order_names.front_back(saved) or (shared if not saved else (saved, "") if back else ("", ""))
     if text and not any(have):
         return text
     if text:

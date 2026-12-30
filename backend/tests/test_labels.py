@@ -176,6 +176,8 @@ check([p["matches"][0]["id"] for p in got] == ["p", "q"] and not got[0]["piece"]
 
 print("Names follow the label's quantity: cut-off Order IDs, packs, too many names")
 import engraving  # noqa: E402
+import label_fit  # noqa: E402
+import label_text  # noqa: E402
 DIARY = "[set: diary] Personalized Name Leather Diary | Premium Customized Notebook"
 DUO = "[set: passport cover] Lavender Engraved Passport Cover Duo | Customized Holder"
 ONE = "[set: passport cover] Men & Women Travel Black Leather Wallet (4 Card Slots)"
@@ -207,7 +209,7 @@ names = [x for _, ln in got for x in ln if x]
 check(names == ["Name1"] + [f"{x} (extra)" for x in TEN[1:]], "10 names, one label for 1 diary: 1 name, 9 marked (extra)", names)
 got = engraving.txt_blocks_for_page([{"product_name": "Name1 | Name2"}], ONE, 1, "")
 check([x for _, ln in got for x in ln if x] == ["Name1", "Name2 (extra)"], "'for Men & Women' is not a pack of 2", got)
-check([engraving.label_takes(t, 2) for t in (DIARY, DUO, ONE, "Keychain pack of 5", "[set: 2 metal keychain] Keychain", "[set: wallet, pen] Combo")] == [2, 4, 2, 10, 4, 2], "how many names a label takes")
+check([label_fit.label_takes(t, 2) for t in (DIARY, DUO, ONE, "Keychain pack of 5", "[set: 2 metal keychain] Keychain", "[set: wallet, pen] Combo")] == [2, 4, 2, 10, 4, 2], "how many names a label takes")
 
 print("Box: wraps and grows, nothing cut off")
 many = " | ".join(f"Name Surname {i}" for i in range(1, 31))
@@ -260,13 +262,13 @@ print("Flipkart: the first number is the row; \"N QTY - \" before the SKU is the
 import engraving  # noqa: E402
 fk_cat = [{"marketplace": "flipkart", "sku": "Test-Diary-Pen", "title": "Test Diary with Pen", "items": "", "items_fixed": "", "products_fixed": ""}]
 fk = "SKU ID | Description\nQTY\n1 20 QTY - Test-Diary-Pen | CELED 2026 A5 Diary Ruled 150\nPages\n20\nFMPP0000000000"
-hit, _, q = engraving.label_listing(fk, fk_cat)
+hit, _, q = label_text.label_listing(fk, fk_cat)
 check(hit is fk_cat[0] and q == 20, "\"20 QTY - Test-Diary-Pen\" is the saved SKU, 20 of it", (hit, q))
-check(engraving.label_sku(fk)[0] == "Test-Diary-Pen", "a new-SKU suggestion never keeps the QTY prefix", engraving.label_sku(fk))
+check(label_text.label_sku(fk)[0] == "Test-Diary-Pen", "a new-SKU suggestion never keeps the QTY prefix", label_text.label_sku(fk))
 fk3 = "SKU ID | Description\nQTY\n" + "".join(f"{r} Test-Diary-Pen | CELED 2026 A5 Diary\n1\n" for r in (1, 2, 3))
-check(engraving.label_listing(fk3, fk_cat)[2] == 3, "3 rows of the same SKU are 3 sets, not row number 1")
+check(label_text.label_listing(fk3, fk_cat)[2] == 3, "3 rows of the same SKU are 3 sets, not row number 1")
 fk_mix = "SKU ID | Description\nQTY\n1 Test-Diary-Pen | CELED Diary\n1\n2 Other-Pen | CELED Pen\n1"
-check(engraving.label_listing(fk_mix, fk_cat)[2] == 1, "another SKU's row does not add to the quantity")
+check(label_text.label_listing(fk_mix, fk_cat)[2] == 1, "another SKU's row does not add to the quantity")
 
 print("A crash still gives the browser an answer it can read")
 from fastapi.testclient import TestClient  # noqa: E402

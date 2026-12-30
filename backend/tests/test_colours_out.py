@@ -31,7 +31,7 @@ async def drop():
 
 
 asyncio.run(drop())
-import engraving as E  # noqa: E402
+import label_text  # noqa: E402
 from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -90,7 +90,7 @@ try:
             listing = {"sku": "c", "products_fixed": products, "items_fixed": items, "title": "Combo"}
             o = {"id": "r", "order_id": "OD1", "created_at": "2026-01-01T10:00", "product_name": "Asha", "charm": "5", "colour": colour, "notes": "",
                  "quantity": "", "caption": "", "extra_names": "", "extra_charms": "", "extra_paid": False, "extra_pens": "", "source": "whatsapp"}
-            return [x.split("Colour - ")[-1] for x in server.product_stamp([o], E.listing_title(listing), 1, listing)[1] if "Name - " in x]
+            return [x.split("Colour - ")[-1] for x in server.product_stamp([o], label_text.listing_title(listing), 1, listing)[1] if "Name - " in x]
 
         print("Saving")
         check(put({"MK Wallet": ["Black", "Pinkish"]}).status_code == 200 and row("MK Wallet")["out"] == ["Black"], "a colour the item has is marked")

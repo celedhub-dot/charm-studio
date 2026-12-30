@@ -4,7 +4,8 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
 import catalogue as cat
-import engraving
+import label_fit
+import order_names
 import order_form
 import query_form
 from core import BOT_RULE, ORDER_SELECT, db, log, row_dict
@@ -135,9 +136,9 @@ def form_set_rows(text: str, saved: List[Dict[str, Any]]) -> List[Dict[str, Any]
     rows: List[Dict[str, Any]] = []
     for item in order_form.parse_sets(text):
         kind = (cat.items_in(item["title"]) or [""])[0]
-        mine = [r for r in saved if not engraving.items_of(r) or any(engraving.same_item(kind, i) for i in engraving.items_of(r))]
-        old = [clean for x in (engraving.piece_names(mine[0]) if mine else [])
-               for clean in ([y for _, y in engraving.item_names([x])] or [x])]
+        mine = [r for r in saved if not order_names.items_of(r) or any(order_names.same_item(kind, i) for i in order_names.items_of(r))]
+        old = [clean for x in (order_names.piece_names(mine[0]) if mine else [])
+               for clean in ([y for _, y in order_names.item_names([x])] or [x])]
         given = item["names"]
         blank = lambda n: n in ("", order_form.SAME)  # noqa: E731
         # a box the customer saw empty because the saved name didn't fit in it, isn't known yet ("-") or has no box of its
@@ -175,7 +176,7 @@ def own_names(o: Dict[str, Any]) -> str:
 def _with_other_side(name: str, side: str, saved: str) -> str:
     """The name from the form next to the saved one: a box left empty keeps the saved name, and one side of a keychain keeps
     the other side when the form had no room to show it."""
-    both = engraving.front_back(saved)
+    both = order_names.front_back(saved)
     if not name or not side or not saved or "|" in saved and not both:
         return name or saved
     if both and max(map(len, both)) <= order_form.NAME_CHARS or not both and side == "Front":
@@ -191,9 +192,9 @@ async def form_saved(channel: str, customer: str, order_id: str) -> Tuple[str, s
         channel, customer, order_id)]
     if not rows:
         return "", ""
-    items = [(engraving.items_of(r) or [""])[0] for r in rows]
+    items = [(order_names.items_of(r) or [""])[0] for r in rows]
     if len(rows) > 1 and all(items):  # set by set: "Wallet: Asha | Pen: Asha | Wallet: Ravi | Pen: Ravi"
-        names = [engraving.piece_names({"product_name": own_names(r)}) or ["-"] for r in rows]
+        names = [order_names.piece_names({"product_name": own_names(r)}) or ["-"] for r in rows]
         given = [[x.strip() for x in (r["charm"] or "").split("|")] for r in rows]
         given = [c if len(c) == len(n) else [r["charm"] or "-"] for r, c, n in zip(rows, given, names)]
         each = lambda lists: " | ".join(f"{item_label(i)}: {(v[k] if k < len(v) else '') or '-'}"  # noqa: E731
@@ -207,7 +208,7 @@ def one_row_each(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     "Asha | Ravi", each with its own charm and colour; never one more row, which the label would print again."""
     out: List[Dict[str, Any]] = []
     for r in rows:
-        first = next((x for x in out if r["item"] and engraving.same_item(x["item"], r["item"])), None)
+        first = next((x for x in out if r["item"] and order_names.same_item(x["item"], r["item"])), None)
         if first is None:
             out.append({**r, "pieces": [list(r["sets"])], "colours": [r["colour"]], "checks": [r["check"]]})
         else:
@@ -226,8 +227,8 @@ def one_row_each(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 async def drop_old_rows(left: List[Dict[str, Any]], kinds: List[str]) -> None:
     """A combo form gives all of its items: rows of the same items left from an earlier form are replaced by it."""
     for r in left:
-        own = engraving.items_of(r)
-        if own and r["source"] == "whatsapp" and not r["extra_paid"] and all(any(engraving.same_item(i, k) for k in kinds if k) for i in own):
+        own = order_names.items_of(r)
+        if own and r["source"] == "whatsapp" and not r["extra_paid"] and all(any(order_names.same_item(i, k) for k in kinds if k) for i in own):
             await db().execute("DELETE FROM orders WHERE id=$1", r["id"])
             log.info("Order form: an earlier form's row was replaced (order row %s)", r["id"])
 
@@ -289,14 +290,14 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
         return None
     left, done, extra = list(saved), [], False
     kinds = [(cat.items_in(it["title"]) or [""])[0] for it in items]
-    alike = lambda k: [it for it, x in zip(items, kinds) if k and engraving.same_item(x, k)]  # noqa: E731
+    alike = lambda k: [it for it, x in zip(items, kinds) if k and order_names.same_item(x, k)]  # noqa: E731
     for it, kind in zip(items, kinds):
         twins = alike(kind)
         if len(twins) > 1:  # two of the same item: one row, "Asha | Ravi", each with its own charm and colour
             if it is not twins[0]:
                 continue
-            same = [r for r in left if any(engraving.same_item(kind, i) for i in engraving.items_of(r))] or \
-                [r for r in left if not engraving.items_of(r)]
+            same = [r for r in left if any(order_names.same_item(kind, i) for i in order_names.items_of(r))] or \
+                [r for r in left if not order_names.items_of(r)]
             got = await save_twins(channel, customer, order_id, kind, twins, same[0] if same else None, saved[0],
                                    len(twins) < len(items))
             if same:
@@ -304,8 +305,8 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
             done += got["done"]
             extra = extra or got["extra"]
             continue
-        same = [r for r in left if any(engraving.same_item(kind, i) for i in engraving.items_of(r))] if kind else []
-        target = (same or [r for r in left if not engraving.items_of(r)] or ([] if combo else left) or [None])[0]
+        same = [r for r in left if any(order_names.same_item(kind, i) for i in order_names.items_of(r))] if kind else []
+        target = (same or [r for r in left if not order_names.items_of(r)] or ([] if combo else left) or [None])[0]
         if not target and not (it["name"] or it["charm"] or it["colour"]):
             continue
         old = target or {}
@@ -372,7 +373,7 @@ async def drop_unpaid(channel: str, customer: str, order_id: str, text: str) -> 
             name, charm = r["product_name"] or "", r["charm"] or ""
         notes = r["notes"] or ""
         if "Caption passport cover: yes" not in text:
-            notes = "; ".join(x for x in (t.strip(" ;") for t in engraving._CAPTION_NOTE.sub(";", notes).split(";")) if x)
+            notes = "; ".join(x for x in (t.strip(" ;") for t in label_fit._CAPTION_NOTE.sub(";", notes).split(";")) if x)
         await db().execute("UPDATE orders SET product_name=$2, charm=$3, notes=$4, extra_names='', extra_charms='' WHERE id=$1",
                            r["id"], name, charm, notes)
     await db().execute("UPDATE wa_contacts SET details_ask=NULL, inquiry_status=CASE WHEN $3 THEN 'resolved' ELSE inquiry_status END "
@@ -395,8 +396,8 @@ async def save_form_sets(channel: str, customer: str, order_id: str, text: str) 
     left, first = list(saved), saved[0]
     merged = one_row_each(rows)
     for row in merged:
-        same = [r for r in left if any(engraving.same_item(row["item"], i) for i in engraving.items_of(r))] if row["item"] else []
-        target = (same or [r for r in left if not engraving.items_of(r)] or (left if len(merged) == 1 else []) or [None])[0]
+        same = [r for r in left if any(order_names.same_item(row["item"], i) for i in order_names.items_of(r))] if row["item"] else []
+        target = (same or [r for r in left if not order_names.items_of(r)] or (left if len(merged) == 1 else []) or [None])[0]
         base = target or first
         # a check from an earlier form is replaced; a combo's rows say which item they are
         notes = _notes_kept(base["notes"], row["product_name"])

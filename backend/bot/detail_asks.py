@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import catalogue as cat
 import charms
-import engraving
+import order_names
 from core import ORDER_COLUMNS, ORDER_SELECT, active_numbers, db, log, now_utc, one_line, row_dict
 from whatsapp import bot_stays_out, is_group_chat, send_wa
 from labels import label_details
@@ -39,7 +39,7 @@ def details_ask_text(order_id: str, entries: List[Dict[str, Any]]) -> str:
         first = entries[waiting[0]]
         sample = " , ".join("your name" if n == "name" else "charm number" for n in first["need"])
         lines.append("")
-        if len(waiting) > 1 and any(engraving.same_item(first["item"], entries[k]["item"]) for k in waiting[1:]):
+        if len(waiting) > 1 and any(order_names.same_item(first["item"], entries[k]["item"]) for k in waiting[1:]):
             # several pieces of the same item: only the number says which one a name is for
             lines.append(f"{len(waiting)} names are missing. Please send them with their numbers, like this:")
             lines += [f"{k + 1} - {sample}" for k in waiting[:SAMPLE_LINES]]
@@ -168,7 +168,7 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
         if re.fullmatch(r"\d{1,2}", left) and 1 <= int(left) <= len(entries):
             return int(left) - 1
         items = cat.items_in(left)
-        hits = [k for k, e in enumerate(entries) if (items and any(engraving.same_item(i, e["item"]) for i in items))
+        hits = [k for k, e in enumerate(entries) if (items and any(order_names.same_item(i, e["item"]) for i in items))
                 or (len(left) >= 3 and (left in e["label"].lower() or e["label"].lower() in left))]
         waiting = [k for k in hits if entries[k]["need"]]
         return hits[0] if len(hits) == 1 else waiting[0] if len(waiting) == 1 else None
@@ -255,7 +255,7 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
         g.update({x: v for x, v in halves.items() if v})
         if listed is None and any(halves.values()) and g["text"]:  # "Asha", then "Back: Ravi"
             g["back" if halves["front"] else "front"], g["text"] = g["text"], ""
-        if listed is None and any(g.values()) and (g["front"] or g["back"] or engraving.front_back(e["name"])):
+        if listed is None and any(g.values()) and (g["front"] or g["back"] or order_names.front_back(e["name"])):
             vals["name"] = with_sides(g, e["name"], ("", "")) or vals.get("name") or f"Back: {g['back']}"
         if vals.get("name") == e["name"]:
             vals.pop("name", None)
@@ -269,9 +269,9 @@ def add_piece(names_value: str, charm_value: str, old: str, name: str, charm: st
     """(names, charms) of a row holding one name per set, after the customer gives one piece's name and / or charm:
     a piece that had a name is changed in its place, a missing one is added after the others. at, of: it is the row's
     piece number `at` (from 0) of `of`: the pieces still without a name keep their place as "-" ("Asha | - | Ravi")."""
-    names = engraving.piece_names({"product_name": names_value})
+    names = order_names.piece_names({"product_name": names_value})
     each = [x.strip() for x in charm_value.split("|")]
-    here = [i for i, x in enumerate(names) if old and one_line(engraving._WHOSE_RX.sub("", x) or x) == old]
+    here = [i for i, x in enumerate(names) if old and one_line(order_names._WHOSE_RX.sub("", x) or x) == old]
     place = at if at in here else here[0] if here else None
     if place is None and not name:
         return names_value, charm_value  # a charm for a piece without a name: nothing to put it on yet
@@ -294,7 +294,7 @@ def add_labelled(value: str, item: str, new: str, at: int = 0) -> str:
     """A row whose names say their item ("Diary: Asha | Pen: Ravi") after the customer gives the item's name number `at`:
     changed in its place, or added ("Diary: -" keeps the place of one that isn't given yet)."""
     parts = [x.strip() for x in value.split("|") if x.strip()]
-    mine = [i for i, x in enumerate(parts) for kinds, _ in engraving.item_names([x]) if any(engraving.same_item(k, item) for k in kinds)]
+    mine = [i for i, x in enumerate(parts) for kinds, _ in order_names.item_names([x]) if any(order_names.same_item(k, item) for k in kinds)]
     while len(mine) <= at:
         mine.append(len(parts))
         parts.append(f"{item_label(item)}: -")
@@ -339,7 +339,7 @@ async def _save_answer(e: Dict[str, Any], name: str, charm: str, combo: bool) ->
             names = add_labelled(names, e["item"], x, e.get("at", 0) + k)
         for k, x in enumerate(charm.split(" | ") if charm else []):
             each = add_labelled(each, e["item"], x, e.get("at", 0) + k)
-    elif e["mode"] == "add" or (e["name"] and len(engraving.piece_names({"product_name": names})) > 1):
+    elif e["mode"] == "add" or (e["name"] and len(order_names.piece_names({"product_name": names})) > 1):
         names, each = add_piece(names, each, e["name"], name, charm, e.get("at"), e.get("of", 0))
     else:
         names, each = name or names, charm or each

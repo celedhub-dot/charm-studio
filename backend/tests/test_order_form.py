@@ -23,6 +23,8 @@ os.environ.update({"DB_SCHEMA": "charm_test_order_form", "AUTH_SECRET": secrets.
 
 import catalogue as cat  # noqa: E402
 import engraving as E  # noqa: E402
+import label_fit  # noqa: E402
+import order_names  # noqa: E402
 import order_form as F  # noqa: E402
 from whole_app import server  # noqa: E402
 
@@ -290,8 +292,8 @@ w = [x for x in lines if "Charm - " in x]
 check([x.split("Charm - ")[1].split(" ")[0] for x in w] == ["12", "5", "6"], "label for 3 sets: each set has its own charm, also with the same name", lines)
 lines = server.product_stamp(wal, "[set: wallet, pen] Combo", 1, None)[1]
 check(any("Asha, Ravi (extra)" in x for x in lines), "label for 1 set: the form's other names are extra, a repeated name isn't", lines)
-check(E.piece_names(row(product_name="Front: Dev, Back: 98 | Om")) == ["Front: Dev, Back: 98", "Om"]
-      and E.piece_names(row(product_name="Front: Dev | Back: 98")) == ["Front: Dev | Back: 98"], "front and back in a list of sets")
+check(order_names.piece_names(row(product_name="Front: Dev, Back: 98 | Om")) == ["Front: Dev, Back: 98", "Om"]
+      and order_names.piece_names(row(product_name="Front: Dev | Back: 98")) == ["Front: Dev | Back: 98"], "front and back in a list of sets")
 txt = [x for _, ln in E.txt_blocks_for_page(wal, "[set: wallet, pen] Combo", 3, "") for x in ln if x]
 check(txt == ["Asha", "Ravi", "Asha", "Dev", "Om", "Dev"], ".txt: one name for each set of each item", txt)
 
@@ -299,19 +301,19 @@ print("Item rules from the sheet")
 check(cat.items_in("MK Keychain") == ["leather keychain"] and cat.items_in("Alpha keychain") == ["leather keychain"]
       and cat.items_in("Imported keychain") == ["leather keychain"], "MK, Alpha and Imported keychains are leather (take a charm)")
 check(cat.items_in("CA keychain") == ["keychain"] and cat.items_in("House keychain") == ["keychain"], "house and CA keychains stay metal")
-pen = E.label_pieces([row(product_name="Dev | Ravi")], "[set: pen] Pen", 1)
+pen = label_fit.label_pieces([row(product_name="Dev | Ravi")], "[set: pen] Pen", 1)
 check(pen[0][2] == "Dev" and not getattr(pen[0][2], "extra", []), "pen: the first name is kept, no extra charged", pen)
-kc = E.label_pieces([row(product_name="Dev | Ravi")], "[set: leather keychain] MK keychain", 1)
+kc = label_fit.label_pieces([row(product_name="Dev | Ravi")], "[set: leather keychain] MK keychain", 1)
 check(kc[0][2] == "Dev" and not getattr(kc[0][2], "extra", []), "leather keychain: first name only")
-w = E.label_pieces([row(product_name="Dev | Ravi")], "[set: wallet] Wallet", 1)
+w = label_fit.label_pieces([row(product_name="Dev | Ravi")], "[set: wallet] Wallet", 1)
 check(w[0][2] == "Dev" and w[0][2].extra == ["Ravi"], "wallet: the second name is extra (Rs 20)")
-cap = E.label_pieces([row(product_name="Asha | Ravi | Dev", notes="Caption passport cover")], "[set: passport cover] Caption Passport cover", 1)
+cap = label_fit.label_pieces([row(product_name="Asha | Ravi | Dev", notes="Caption passport cover")], "[set: passport cover] Caption Passport cover", 1)
 check(cap[0][2] == "Asha / Ravi / Dev" and not cap[0][2].extra, "Caption passport cover: 3 names free", cap)
-plain = E.label_pieces([row(product_name="Asha | Ravi | Dev")], "[set: passport cover] Passport cover", 1)
+plain = label_fit.label_pieces([row(product_name="Asha | Ravi | Dev")], "[set: passport cover] Passport cover", 1)
 check(plain[0][2] == "Asha" and plain[0][2].extra == ["Ravi", "Dev"], "plain passport cover: names 2 and 3 are extra")
 check(server.limit_charms("3, 5", "leather keychain", False) == ("3", ""), "leather keychain: the first charm, nothing to pay")
 check(server.limit_charms("3, 5", "wallet", False) == ("3", "5"), "wallet: the second charm is extra")
-check(server.limit_charms("1, 2, 3", "passport cover", E.caption_cover({"notes": "Caption passport cover"})) == ("1, 2, 3", ""),
+check(server.limit_charms("1, 2, 3", "passport cover", order_names.caption_cover({"notes": "Caption passport cover"})) == ("1, 2, 3", ""),
       "Caption passport cover: 3 charms free")
 check(server.limit_charms("1, 2, 3", "passport cover", False) == ("1, 2", "3"), "plain passport cover: the third charm is extra")
 check(server.piece_extras("luggage tag", row(), "Dev", "4, 6", 1) == ([], []), "luggage tag: no extras at label time")

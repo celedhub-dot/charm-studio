@@ -12,6 +12,7 @@ from fastapi.responses import Response
 
 import customers
 import engraving
+import label_text
 import label_full
 import label_orders
 import label_sync
@@ -69,7 +70,7 @@ async def pdf_analyze(file: UploadFile = File(...), model: str = Form(""), effor
                 except Exception as exc:
                     raise HTTPException(502, f"AI could not read label page {i + 1}. Try again or use standard matching.") from exc
                 detected = detect_ids(answer)
-            hit, title, n = engraving.label_listing(text, CATALOGUE)
+            hit, title, n = label_text.label_listing(text, CATALOGUE)
             fresh = new_label_sku(text, hit, title)
             if fresh:
                 new_skus.setdefault((fresh["marketplace"], fresh["sku"]), {**fresh, "pages": []})["pages"].append(i + 1)
@@ -148,14 +149,14 @@ async def pdf_preview(
             order = {k: str(d.get(k) or "")[:2000] for k in ("order_id", "product_name", "caption", "charm", "colour", "quantity", "notes")}
             text = single[0].get_text()
             num = lambda key: int(d[key]) if str(d.get(key) or "").isdigit() else 0  # noqa: E731
-            hit, title, qty = engraving.label_listing(text, CATALOGUE)
+            hit, title, qty = label_text.label_listing(text, CATALOGUE)
             share = str(d.get("share") or "")
             share = share if re.fullmatch(r"\d{1,3},\d{1,3},\d{1,3}", share) else ""
             order = label_order(order, detect_ids(text), num("piece"), num("pieces"), qty, share)
             stamp = (None if d.get("check") else product_stamp([order], title, qty, hit)) or order_stamp(order, bool(d.get("check")))
         if stamp:
             text = single[0].get_text()
-            hit, title, _ = engraving.label_listing(text, CATALOGUE)
+            hit, title, _ = label_text.label_listing(text, CATALOGUE)
             stamp = add_new_sku(stamp, new_label_sku(text, hit, title))
         out = fitz.open(stream=build_label_pdf(single, [stamp], position, font_size), filetype="pdf")
         pg = out[0]
@@ -196,7 +197,7 @@ async def engraving_txt_from_filled(file: UploadFile = File(...)):
             if text.strip().lower().startswith("engraving list"):
                 continue  # our own list page in front of the labels
             for oid in detect_ids(text):
-                hit, title, qty = engraving.label_listing(text, CATALOGUE)
+                hit, title, qty = label_text.label_listing(text, CATALOGUE)
                 labels.setdefault(norm_id(oid), (oid, title, qty, hit))
             await breathe()
         plan = await asyncio.to_thread(plan_labels, [([o], q, t) for o, t, q, _ in labels.values()], orders)
@@ -264,7 +265,7 @@ async def pdf_annotate(
         listings = []  # the catalogue listing of each label's SKU (None if unknown)
         for page in doc:
             text = page.get_text()
-            hit, title, qty = engraving.label_listing(text, CATALOGUE)
+            hit, title, qty = label_text.label_listing(text, CATALOGUE)
             labels.append((text, detect_ids(text), title, qty))
             listings.append(hit)
             fresh = new_label_sku(text, hit, title)

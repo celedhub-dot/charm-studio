@@ -15,7 +15,8 @@ os.environ.update({"DATABASE_URL": "postgresql://nobody@localhost/none", "AUTH_S
 
 from whole_app import server  # noqa: E402
 
-engraving, passed = server.engraving, 0
+label_fit = server.label_fit
+passed = 0
 NAMES = ["Asha", "Ravi", "Meena", "Kabir", "Zoya", "Tarun", "Neha", "Veer", "Tina", "Omkar"]
 KEY = "[set: keychain] House Keychain"
 SET = "[set: diary, pen] Diary Pen Set"
@@ -59,13 +60,13 @@ print("What the label counts")
 for title, qty, names, pieces, blank in (
         (KEY, 10, NAMES[:6], 10, 4), (KEY, 10, NAMES, 10, 0), (KEY, 10, NAMES[:5], 10, 0), (KEY, 3, NAMES[:1], 3, 0),
         ("[set: 5 keychain] Pack of 5", 2, NAMES[:6], 10, 4), (KEY, 30, NAMES + NAMES[:9], 30, 11)):
-    got = engraving.label_pieces([row(" | ".join(names))], title, qty)
+    got = label_fit.label_pieces([row(" | ".join(names))], title, qty)
     check((sum(n for *_, n in got), sum(n for _, _, x, n in got if not x)) == (pieces, blank),
           f"{len(names)} names on {pieces} pieces: {blank} without a name", got)
 for saved in ("", "1", "6", "10"):
-    got = engraving.label_pieces([row(" | ".join(NAMES[:6]), quantity=saved)], KEY, 10)
+    got = label_fit.label_pieces([row(" | ".join(NAMES[:6]), quantity=saved)], KEY, 10)
     check(sum(n for _, _, x, n in got if not x) == 4, f"the label's quantity counts, not the saved one ({saved or 'none'})", got)
-got = engraving.label_pieces([row("Asha | - | Meena")], KEY, 3)
+got = label_fit.label_pieces([row("Asha | - | Meena")], KEY, 3)
 check([str(x) for _, _, x, _ in got] == ["Asha", "", "Meena"], "a name not given yet keeps its place", got)
 box = server.product_stamp([row(" | ".join(NAMES[:6]))], KEY, 10, None)[1]
 check(server.MISSING_NOTE in box, "the red note is on the label", box)

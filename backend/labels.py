@@ -8,7 +8,9 @@ from fastapi import HTTPException
 
 import bot_rule
 import catalogue as cat
-import engraving
+import label_fit
+import label_text
+import order_names
 import query_form
 from label_pdf import Alert, Big, GREEN, RED, truncate
 from core import BOT_RULE, COLOURS_OUT, LABEL_GROUPS, db, one_line
@@ -107,7 +109,7 @@ def plan_labels(pages: List[tuple], orders: List[Dict[str, Any]]) -> List[Dict[s
     one order. Rule: one name per label, in order. When the number of names and labels differ, every label shows all
     the names and needs a review (check=True)."""
     plan, groups = [], {}
-    takes = [engraving.label_takes(p[2] if len(p) > 2 else "", p[1]) for p in pages]
+    takes = [label_fit.label_takes(p[2] if len(p) > 2 else "", p[1]) for p in pages]
     for i, (detected, qty) in enumerate(p[:2] for p in pages):
         found = match_orders(detected, orders) if detected else []
         plan.append({"matches": found, "status": label_status(detected, found), "piece": 0, "pieces": 0, "qty": qty, "check": False, "share": ""})
@@ -194,7 +196,7 @@ def label_note(notes: Any) -> str:
 def order_stamp(order: Dict[str, Any], check: bool = False) -> tuple:
     """The customisation box for one order: the name (large), its caption lines (passport covers), charm, notes.
     check: a bulk order whose names and labels don't add up, so all names are shown for the packer to check."""
-    names = engraving.piece_names(order)
+    names = order_names.piece_names(order)
     each = [x.strip() for x in (order.get("charm") or "").split("|")]
     if 1 < len(names) <= 10:  # several pieces under one label: a line for each, with its own charm
         big = [Big(f"{i}. {one_line(x)}" + (f"  ·  {one_line(each[i - 1])}" if len(each) == len(names) and each[i - 1] not in ("", "-") else ""))
@@ -286,7 +288,7 @@ def new_label_sku(text: str, hit: Optional[Dict[str, Any]], title: str) -> Optio
     """The label's SKU when it isn't in Products yet (or what it holds isn't known), else None."""
     if hit and cat.items_in(cat.product_text(hit)):
         return None
-    sku, market, desc = engraving.label_sku(text)
+    sku, market, desc = label_text.label_sku(text)
     return {"sku": sku, "marketplace": market, "title": desc or title} if sku else None
 
 
@@ -303,7 +305,7 @@ def _piece_value(o: Dict[str, Any], name: str, field: str) -> str:
     """One name's own charm / colour from an order row: "A | B" with "11 | 44" (by place) or "A: black | B: brown"
     (by name) -> B's value. One value for all pieces stays whole; a list that doesn't add up gives ''."""
     value = (o.get(field) or "").strip()
-    names = engraving.piece_names(o)
+    names = order_names.piece_names(o)
     if len(names) == 1 and " / " in names[0]:
         names = [x.strip() for x in names[0].split(" / ") if x.strip()]
     each = [x.strip() for x in value.split("|")]
@@ -321,7 +323,7 @@ def _piece_value(o: Dict[str, Any], name: str, field: str) -> str:
     if plain(name) in tagged:
         return tagged[plain(name)]
     if len(each) == len(names) and name not in names:  # "Set 1: Asha" is printed as Asha
-        names = [engraving._WHOSE_RX.sub("", x) or x for x in names]
+        names = [order_names._WHOSE_RX.sub("", x) or x for x in names]
     if len(each) == len(names) and name in names:
         return re.sub(r"^\s*[^:]{1,40}:\s*", "", each[names.index(name)]) if tagged else each[names.index(name)]
     return ""
@@ -366,14 +368,14 @@ def piece_extras(item: str, o: Dict[str, Any], name: str, charm: str, n: int) ->
     if re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", charm) or "logo" in charm.lower() or "photo" in charm.lower():
         return names, []
     each = [c for c in split_charms(charm) if c != "-"]
-    allowed = free_charms(item, engraving.caption_cover(o)) * max(1, n)
+    allowed = free_charms(item, order_names.caption_cover(o)) * max(1, n)
     return names, [c for c in dict.fromkeys(each[allowed:]) if c not in each[:allowed]]  # the same charm again is not one more charm
 
 
 def own_charms(o: Dict[str, Any]) -> bool:
     """The row gives each piece its own charms ("1, 32 | 1, 31"): the free ones count for every piece, not for the row."""
     parts = [x.strip() for x in (o.get("charm") or "").split("|")]
-    return len(parts) > 1 and len(parts) == len(engraving.piece_names(o)) and not all(
+    return len(parts) > 1 and len(parts) == len(order_names.piece_names(o)) and not all(
         (m := re.match(r"\s*([^:]{1,40}):", x)) and cat.items_in(m.group(1)) for x in parts)
 
 
@@ -383,8 +385,8 @@ def own_waiting(o: Dict[str, Any], name: str, item: str) -> str:
     parts = [re.match(r"\s*([^:;]{1,40}):\s*(.+)$", x) for x in value.split(";") if x.strip()]
     if not parts or not all(parts):
         return value
-    return ", ".join(m.group(2).strip() for m in parts if engraving._same_name(m.group(1), name)
-                     or any(engraving.same_item(i, item) for i in cat.items_in(m.group(1))))
+    return ", ".join(m.group(2).strip() for m in parts if order_names._same_name(m.group(1), name)
+                     or any(order_names.same_item(i, item) for i in cat.items_in(m.group(1))))
 
 
 def row_pieces(pieces: List[tuple]) -> Dict[tuple, int]:
@@ -400,9 +402,9 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
          MK Wallet  Name - Abhishek  Charm - 22
          Metal Keychain  Name - Abhishek
     A label for 2+ sets of a combo lists "Set 1", its products, then "Set 2" and so on; 2+ of one product: "Quantity 1",
-    "Quantity 2" (Rule: one name given -> the same name on every set; several -> one per set, engraving.share_names). None when it doesn't fit this layout (a big bulk order): the older box is used."""
-    rows = engraving.fit_rows(rows, title, qty)  # Rule (Master Prompt): only what the label's SKU and quantity need
-    pieces = engraving.label_pieces(rows, title, qty)
+    "Quantity 2" (Rule: one name given -> the same name on every set; several -> one per set, label_fit.share_names). None when it doesn't fit this layout (a big bulk order): the older box is used."""
+    rows = label_fit.fit_rows(rows, title, qty)  # Rule (Master Prompt): only what the label's SKU and quantity need
+    pieces = label_fit.label_pieces(rows, title, qty)
     total = sum(n for *_, n in pieces)
     if not pieces or total > 20:
         return None
@@ -413,7 +415,7 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     charms_seen: set = set()
 
     def pname_for(item: str, k: int) -> str:
-        names = next((v for i, v in by_item.items() if engraving.same_item(i, item)), [])
+        names = next((v for i, v in by_item.items() if order_names.same_item(i, item)), [])
         return names[k % len(names)] if names else cat.default_product_name(item, title, table, (listing or {}).get("sku", ""))
 
     sets: List[List[str]] = [[] for _ in range(max(1, qty))]
@@ -428,7 +430,7 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         charm = _piece_value(o, name, "charm")
         place = in_row.get((id(o), item), 0)
         in_row[(id(o), item)] = place + 1
-        row_names, row_charms = engraving.piece_names(o), [x.strip() for x in (o.get("charm") or "").split("|")]
+        row_names, row_charms = order_names.piece_names(o), [x.strip() for x in (o.get("charm") or "").split("|")]
         if len(row_names) == len(row_charms) > 1 and place < len(row_names) and row_names[place] == str(name) and ":" not in (o.get("charm") or ""):
             charm = row_charms[place]  # two sets with the same name keep their own charms
         if charm and re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", charm):  # "Wallet: 5 | Keychain: 3": this item's own charm
@@ -503,12 +505,12 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         lines.append(Alert(NOT_CAPTION_NOTE))
     lines += [Alert(x) for x in unsure]
     saved_qty = [int(o["quantity"]) for o in rows if str(o.get("quantity") or "").strip().isdigit()]
-    if len(rows) == 1 and saved_qty and saved_qty[0] > qty and len(engraving.piece_names(rows[0])) == 1 and total == qty:
+    if len(rows) == 1 and saved_qty and saved_qty[0] > qty and len(order_names.piece_names(rows[0])) == 1 and total == qty:
         lines.append(f"Check: order saved as Qty {saved_qty[0]}, label is Qty {qty}")
-    elif len(totals) > 1 and saved_qty and max(saved_qty) > qty and any(len(engraving.piece_names(o)) > qty for o in rows):
+    elif len(totals) > 1 and saved_qty and max(saved_qty) > qty and any(len(order_names.piece_names(o)) > qty for o in rows):
         lines.append(f"Check: order saved as Qty {max(saved_qty)}, label is Qty {qty}")
-    elif len(totals) == 1 and saved_qty and cat.has_set(title) and max(saved_qty) > (takes := engraving.label_takes(title, qty)) \
-            and any(len(engraving.piece_names(o)) > takes for o in rows):
+    elif len(totals) == 1 and saved_qty and cat.has_set(title) and max(saved_qty) > (takes := label_fit.label_takes(title, qty)) \
+            and any(len(order_names.piece_names(o)) > takes for o in rows):
         lines.append(f"Check: order saved as Qty {max(saved_qty)}, label is Qty {qty}")
     for k, items in enumerate(sets, 1):
         if qty > 1:
@@ -529,8 +531,8 @@ def label_details(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     the customer can answer by number. "pieces": how many an entry is for when none of them has a name yet.
     mode: "row" (its own row), "append" (a row shared by the set), "new" (no row yet), "add" (a row whose names are shared
     out, one per set)."""
-    rows = engraving.fit_rows(rows, title, qty)
-    pieces = engraving.label_pieces(rows, title, qty)
+    rows = label_fit.fit_rows(rows, title, qty)
+    pieces = label_fit.label_pieces(rows, title, qty)
     many = sum(n for *_, n in pieces) > 20  # a big bulk order: its box doesn't mark extra names, so none are asked for
     table = product_table()
     by_item = {i: v[0] for i, v in listing_products(listing).items() if v}
@@ -553,12 +555,12 @@ def label_details(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     for item, o, name, _n in split:
         at, nth = done.get(item, 0), done.get((key(o), item), 0)
         done[item], done[(key(o), item)] = at + _n, nth + 1
-        names = engraving.piece_names(o)
+        names = order_names.piece_names(o)
         blank = not one_line(name)
         shared = len(names) > 1 or (blank and (key(o), item) in named)  # this row's names are for several pieces
         listed = shared and parts[item] > 1
-        again = not listed and any(engraving.same_item(e["item"], item) and e["name"] == one_line(name) for e in out)
-        label = next((v for i, v in by_item.items() if engraving.same_item(i, item)), "") or \
+        again = not listed and any(order_names.same_item(e["item"], item) and e["name"] == one_line(name) for e in out)
+        label = next((v for i, v in by_item.items() if order_names.same_item(i, item)), "") or \
             cat.default_product_name(item, title, table, (listing or {}).get("sku", ""))
         in_set = 0
         if len(totals) > 1 and (listed or parts[item] > 1 and "_piece" in o):  # which one it is: "Diary (Set 3)"
@@ -582,9 +584,9 @@ def label_details(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         x_names = [x for x in x_names if one_line(x) not in asked]  # already asked: waiting for the payment
         if again and not x_names and not x_charms:
             continue  # the same item again (a second set): asked once
-        tags = engraving.items_of(o)
-        mine = not tags or any(engraving.same_item(i, item) for i in tags)
-        by_name = bool(engraving.item_names(names))  # "Diary: Asha | Pen: Ravi"
+        tags = order_names.items_of(o)
+        mine = not tags or any(order_names.same_item(i, item) for i in tags)
+        by_name = bool(order_names.item_names(names))  # "Diary: Asha | Pen: Ravi"
         if o.get("_stray"):
             mode = "new"  # the saved rows are for items this SKU doesn't have: never overwritten
         elif shared and mine and not by_name:
@@ -666,7 +668,7 @@ def label_sort_key(i: int, text: str, rows: List[Dict[str, Any]], title: str, cf
     courier = label_courier(text, cfg.get("couriers") or [])
     first = ""
     for o in rows:
-        names = engraving.piece_names(o)
+        names = order_names.piece_names(o)
         if names:
             first = re.sub(r"^\s*[A-Za-z &]{2,30}:\s*", "", names[0]).strip()  # "Wallet: Asha" -> "Asha"
             break
@@ -680,7 +682,7 @@ def label_sort_key(i: int, text: str, rows: List[Dict[str, Any]], title: str, cf
     else:
         group = "az"
     groups = cfg.get("groups") or list(LABEL_GROUPS)
-    size = max(len(cat.items_in(title)) if title else 0, len({i for o in rows for i in engraving.items_of(o)}), 1)
+    size = max(len(cat.items_in(title)) if title else 0, len({i for o in rows for i in order_names.items_of(o)}), 1)
     order = (cfg.get("sizes") or {}).get(group) or list(range(1, 11))
     size_rank = order.index(min(size, 10)) if min(size, 10) in order else len(order)
     return (courier, groups.index(group) if group in groups else len(groups), size_rank, first.casefold(), i)

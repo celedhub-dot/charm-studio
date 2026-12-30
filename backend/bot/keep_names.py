@@ -6,7 +6,7 @@ from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
 import catalogue as cat
-import engraving
+import order_names
 from pieces import item_label, name_parts, piece_charms, split_charms
 from bot.language import localize_reply
 from bot.names_list import shared_side, sides_of, with_sides
@@ -26,7 +26,7 @@ WHICH_ONE = "Which one is this for? Please send its number first, like this:"
 
 
 def _parts(value: str) -> List[str]:
-    return engraving.piece_names({"product_name": value or ""})
+    return order_names.piece_names({"product_name": value or ""})
 
 
 def _plain(name: str) -> str:
@@ -86,11 +86,11 @@ def _by_item(old: List[str], got: List[str], said: str) -> Optional[List[str]]:
     kind = lambda x: cat.items_in(split(x)[0])[0]  # noqa: E731
     out, seen = list(old), []
     for x in got:
-        if any(engraving.same_item(kind(x), s) for s in seen):
+        if any(order_names.same_item(kind(x), s) for s in seen):
             continue
         seen.append(kind(x))
-        mine = [k for k, o in enumerate(old) if engraving.same_item(kind(o), kind(x))]
-        new = [split(g)[1] for g in got if engraving.same_item(kind(g), kind(x))]
+        mine = [k for k, o in enumerate(old) if order_names.same_item(kind(o), kind(x))]
+        new = [split(g)[1] for g in got if order_names.same_item(kind(g), kind(x))]
         if not mine:
             out += [f"{split(x)[0]}: {n}" for n in new]
             continue
@@ -114,9 +114,9 @@ def _with_items(value: str, items: List[str]) -> str:
 def _on_items(old: List[str], got: List[str], said: str, items: List[str] = ()) -> Optional[str]:
     """A name without its item, for a combo whose items have a name each: which item it is for (None: not clear)."""
     values = [x.split(":", 1)[1].strip() for x in old]
-    open_ = [i for i in items if not any(engraving.same_item(i, k) for x in old for k in cat.items_in(x.split(":", 1)[0]))]
+    open_ = [i for i in items if not any(order_names.same_item(i, k) for x in old for k in cat.items_in(x.split(":", 1)[0]))]
     if open_ and len(got) == 1 and not FOR_ALL_RE.search(said) and not CHANGING_RE.search(said):
-        said_items = [i for i in open_ if any(engraving.same_item(i, k) for k in cat.items_in(said))]
+        said_items = [i for i in open_ if any(order_names.same_item(i, k) for k in cat.items_in(said))]
         at = said_items if len(said_items) == 1 else open_ if not cat.items_in(said) else []
         return " | ".join(old + [f"{item_label(at[0])}: {got[0]}"]) if len(at) == 1 else None  # the item that had none yet
     if 1 < len(got) < len(old):  # "Asha, Ravi" for a combo of three: names we have take nothing away
@@ -124,7 +124,7 @@ def _on_items(old: List[str], got: List[str], said: str, items: List[str] = ()) 
     if len(got) > 1 or len({_plain(v) for v in values}) == 1 or FOR_ALL_RE.search(said):
         return " | ".join(got)  # one name on every item, as saved before; or a list, as the customer wrote it
     kinds = [cat.items_in(x.split(":", 1)[0])[0] for x in old]
-    named = [k for k, i in enumerate(kinds) if any(engraving.same_item(i, s) for s in cat.items_in(said))]
+    named = [k for k, i in enumerate(kinds) if any(order_names.same_item(i, s) for s in cat.items_in(said))]
     at = named[0] if len(named) == 1 else _spot(got[0], values, [], said, [_plain(got[0])])
     if at is None:
         return None
@@ -145,7 +145,7 @@ def _spot(name: str, names: List[str], used: List[int], said: str, given: List[s
         return told[0]  # "Ravi ki jagah Kabir"
     scores = []
     for k in here:
-        both = engraving.front_back(names[k])
+        both = order_names.front_back(names[k])
         forms = [_plain(x) for x in (both or (names[k],)) if x]
         whole = any(set(f.split()) <= set(_plain(name).split()) or set(_plain(name).split()) <= set(f.split()) for f in forms)
         scores.append((1.0 if whole else max(SequenceMatcher(None, f, _plain(name)).ratio() for f in forms), k))
@@ -333,11 +333,11 @@ def fill_charms(names_value: str, saved: str, new_names: str, new: str) -> str:
 
 def row_items(rows: List[Any]) -> List[str]:
     """The item of each row of a combo saved one row per item; [] when the rows aren't one item each."""
-    kinds = [engraving.items_of(dict(r)) for r in rows]
+    kinds = [order_names.items_of(dict(r)) for r in rows]
     if len(rows) < 2 or any(len(k) != 1 for k in kinds):
         return []
     out = [k[0] for k in kinds]
-    return [] if any(engraving.same_item(a, b) for i, a in enumerate(out) for b in out[:i]) else out
+    return [] if any(order_names.same_item(a, b) for i, a in enumerate(out) for b in out[:i]) else out
 
 
 def on_rows(kinds: List[str], values: List[str], new: str, said: str = "") -> Optional[Tuple[List[str], str]]:
@@ -353,7 +353,7 @@ def on_rows(kinds: List[str], values: List[str], new: str, said: str = "") -> Op
     out, left = [[] for _ in kinds], []
     for x in parts:
         label, value = (y.strip() for y in x.split(":", 1))
-        at = next((k for k, i in enumerate(kinds) if any(engraving.same_item(i, j) for j in cat.items_in(label))), None)
+        at = next((k for k, i in enumerate(kinds) if any(order_names.same_item(i, j) for j in cat.items_in(label))), None)
         left.append(x) if at is None else out[at].append(value)
     return ["" if set(v) <= {"-"} else " | ".join(v) for v in out], "; ".join(left)
 
@@ -365,7 +365,7 @@ def pieces_of(order: Any, ask: Any = None) -> int:
         if any(places):
             return max(places)
     qty = str(order["quantity"] or "").strip()
-    return min(int(qty), MOST_PIECES) if qty.isdigit() and not engraving.items_of(dict(order)) else 0
+    return min(int(qty), MOST_PIECES) if qty.isdigit() and not order_names.items_of(dict(order)) else 0
 
 
 async def which_one(names_value: str, unclear: Dict[str, str], language: str) -> str:

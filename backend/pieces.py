@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Tuple
 
 import catalogue as cat
 import charms
-import engraving
+import order_names
 from label_pdf import _EMOJI_RUN
 from core import EXTRA_CHARM_PRICE, EXTRA_NAME_PRICE, EXTRA_PEN_PRICE, RULE_CHARMS, log
 from products import CUSTOM_CHARMS
@@ -77,7 +77,7 @@ def name_parts(value: str) -> List[str]:
     """The separate names saved in one order ("A | B | C", one per line, or with commas). A combo's
     "Wallet: A | Keychain: B" stays whole: those are items, not pieces of a bulk order."""
     value = (value or "").strip()
-    if engraving.one_two_sided(value):
+    if order_names.one_two_sided(value):
         return [value]  # the two sides of one piece
     for sep in (r"\|", r"\n", ","):
         parts = [p.strip() for p in re.split(sep, value) if p.strip()]
@@ -144,10 +144,10 @@ def charm_spot(row: Dict[str, Any], name: str, item: str) -> int:
     if len(parts) < 2:
         return -1
     kinds = [cat.items_in(m.group(1)) if (m := re.match(r"\s*([^:]{1,40}):", x)) else [] for x in parts]
-    names = [clean for x in engraving.piece_names(row) for clean in ([y for _, y in engraving.item_names([x])] or [x])]
-    spots = [i for i, ks in enumerate(kinds) if any(engraving.same_item(k, item) for k in ks)] if item and all(kinds) else \
+    names = [clean for x in order_names.piece_names(row) for clean in ([y for _, y in order_names.item_names([x])] or [x])]
+    spots = [i for i, ks in enumerate(kinds) if any(order_names.same_item(k, item) for k in ks)] if item and all(kinds) else \
         list(range(len(parts))) if len(names) == len(parts) else []
-    same = [i for i in spots if len(names) == len(parts) and engraving._same_name(names[i], name)]
+    same = [i for i in spots if len(names) == len(parts) and order_names._same_name(names[i], name)]
     return (same or (spots if len(spots) == 1 else []) or [-1])[0]
 
 
@@ -235,7 +235,7 @@ def per_item(value: str, items: List[str], one_for_all: bool = True) -> Dict[str
         for i in items:
             if not i.strip():
                 continue  # an item the listing doesn't name: nothing to match the label against
-            if kinds and any(engraving.same_item(k, i) for k in kinds) or not kinds and label and (
+            if kinds and any(order_names.same_item(k, i) for k in kinds) or not kinds and label and (
                     label in i or i.split()[-1].startswith(label.split()[-1][:4])):
                 out[i] = f"{out[i]} | {val}" if i in out else val
                 last = i

@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault("DATABASE_URL", "postgresql://none")
 os.environ.setdefault("AUTH_SECRET", "x" * 40)
 import engraving  # noqa: E402
+import label_fit  # noqa: E402
 from whole_app import server  # noqa: E402
 
 passed = 0
@@ -77,7 +78,7 @@ D, W = f"[set: diary] {DIARY}", "[set: wallet, metal keychain] Wallet Keychain C
 
 
 def items(rows, title, qty=1):
-    return [(i, str(n), k) for i, _, n, k in engraving.label_pieces(rows, title, qty)]
+    return [(i, str(n), k) for i, _, n, k in label_fit.label_pieces(rows, title, qty)]
 
 
 def box(rows, title, qty=1):

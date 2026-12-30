@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-import engraving
+import order_names
 import label_orders
 from all_labels import uploaded_labels
 from core import ORDER_COLUMNS, ORDER_SELECT, SOURCES, db, iso, now_utc, one_line, row_dict
@@ -148,11 +148,11 @@ async def confirm_extra_charms(oid: str, payload: ExtraCharmsIn):
         if one_line(row["caption"]) in drop:
             await db().execute("UPDATE orders SET caption='' WHERE id=$1", oid)
         # the same item's other rows (an earlier form) can hold the dropped name too
-        tags = engraving.items_of(dict(row))
+        tags = order_names.items_of(dict(row))
         for r in await db().fetch(
                 "SELECT id, product_name, charm, notes, extra_names, extra_paid FROM orders WHERE order_id=$1 AND channel=$2 "
                 "AND customer_phone=$3 AND id<>$4", row["order_id"], row["channel"], row["customer_phone"], oid) if drop else []:
-            if engraving.items_of(dict(r)) != tags or r["extra_paid"]:
+            if order_names.items_of(dict(r)) != tags or r["extra_paid"]:
                 continue
             left_name, left_charm = drop_names(r["product_name"] or "", r["charm"] or "", drop, True)
             if not left_name and r["product_name"]:

@@ -6,7 +6,7 @@ import asyncpg
 
 import catalogue as cat
 import charms
-import engraving
+import order_names
 import order_form
 from core import ORDER_SELECT, db
 from order_ids import detect_ids
@@ -267,9 +267,9 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
     tags = re.findall(r"Item:\s*([^;]+)", note, re.I)
     if tags:  # "Passport cover is also there": another item of the combo gets its own row, never a note on this one
         note = "; ".join(x for x in (p.strip() for p in note.split(";")) if x and not re.match(r"Item:", x, re.I))
-        have = [i for r in rows for i in engraving.items_of(dict(r))]
+        have = [i for r in rows for i in order_names.items_of(dict(r))]
         for item in dict.fromkeys(i for t in tags for i in cat.items_in(t)):
-            if any(engraving.same_item(item, h) for h in have):
+            if any(order_names.same_item(item, h) for h in have):
                 continue
             if len(rows) < 2:
                 note = "; ".join(filter(None, (note, f"Also: {item_label(item)}")))

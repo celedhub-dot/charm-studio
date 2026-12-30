@@ -37,6 +37,7 @@ async def drop():
 asyncio.run(drop())
 
 import engraving as E  # noqa: E402
+import label_text  # noqa: E402
 from whole_app import server  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -76,16 +77,16 @@ THREE = {"sku": "three", "products_fixed": "MK Wallet, MK Passport Cover, MK Key
 
 
 def box(rows, listing, qty=1):
-    lines = server.product_stamp(rows, E.listing_title(listing), qty, listing)[1]
+    lines = server.product_stamp(rows, label_text.listing_title(listing), qty, listing)[1]
     return [x for x in lines if "  Name - " in x], [str(x) for x in lines if isinstance(x, server.Alert)], [str(x) for x in lines]
 
 
 def txt(rows, listing, qty=1):
-    return E.build_txt(E.txt_blocks_for_page(rows, E.listing_title(listing), qty, "1"))
+    return E.build_txt(E.txt_blocks_for_page(rows, label_text.listing_title(listing), qty, "1"))
 
 
 def missing(rows, listing, qty=1):
-    return server.label_missing(rows, E.listing_title(listing), qty, listing)
+    return server.label_missing(rows, label_text.listing_title(listing), qty, listing)
 
 
 P = "Imported Passport Cover  Name - "

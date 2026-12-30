@@ -4,7 +4,7 @@ import uuid
 from typing import Any, Dict, List, Optional
 
 import catalogue as cat
-import engraving
+import order_names
 from core import BOT_RULE, ORDER_SELECT, SETTINGS, db, row_dict
 from order_ids import detect_ids, norm_id, parse_order_date
 from whatsapp import send_wa
@@ -141,7 +141,7 @@ async def _save_combo(msg: Message, base: Dict[str, Any], names: Dict[str, str],
     rows: List[Dict[str, Any]] = []
     for item in items:
         charm, extra = limit_charms(item_charms.get(item, "") if item_takes_charm(item) else "",
-                                    item, engraving.caption_cover(base) and item == "passport cover")
+                                    item, order_names.caption_cover(base) and item == "passport cover")
         if extra:
             waiting.append(f"{item_label(item)}: {extra}")
         rows.append(await _save_row({
@@ -157,7 +157,7 @@ async def _save_combo(msg: Message, base: Dict[str, Any], names: Dict[str, str],
 
 async def _save_one(msg: Message, base: Dict[str, Any], pre_id: Any, waiting: List[str]) -> Dict[str, Any]:
     items = cat.items_in(msg.fields.get("_product") or "")
-    item, cover = items[0] if len(items) == 1 else "", engraving.caption_cover(base)
+    item, cover = items[0] if len(items) == 1 else "", order_names.caption_cover(base)
     each, people = piece_charms(base["product_name"], base["charm"]).split(" | "), name_parts(base["product_name"])
     if len(people) > 1 and len(each) == len(people):  # the free charms count for every piece, not for the order
         split = [limit_charms(x, item, cover) for x in each]

@@ -240,7 +240,7 @@ try:
 
         print("New SKUs from labels")
         label = "1 TEST-NEW-9 | Leather Diary with Pen"
-        check(server.engraving.label_sku(label) == ("TEST-NEW-9", "flipkart", "Leather Diary with Pen"), "the SKU is read off the label")
+        check(server.label_text.label_sku(label) == ("TEST-NEW-9", "flipkart", "Leather Diary with Pen"), "the SKU is read off the label")
         run(server.note_new_skus, {("flipkart", "TEST-NEW-9"): "Leather Diary with Pen"})
         run(server.note_new_skus, {("flipkart", "TEST-NEW-9"): ""})
         rows = run(server.new_skus_list)

@@ -8,7 +8,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import httpx
 
-import engraving
+import label_text
 import label_sync
 from core import _decrypt_or_none, breathe, db, log, now_utc
 from customer_list import label_customer
@@ -45,7 +45,7 @@ def printed_rows(labels: List[tuple], page_names: Dict[int, tuple]) -> List[Dict
         order_id = label_sync.order_of(detected, text, label_sync.tracking_of(text))
         custom = label_sync.custom_text(orders)
         if order_id and custom:
-            rows.append({"order_id": order_id, "channel": label_sync.market_of(engraving.label_sku(text)[1], order_id, text), "custom": custom})
+            rows.append({"order_id": order_id, "channel": label_sync.market_of(label_text.label_sku(text)[1], order_id, text), "custom": custom})
     return rows
 
 

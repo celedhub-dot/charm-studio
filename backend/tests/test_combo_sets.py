@@ -18,7 +18,7 @@ os.environ.update({"DB_SCHEMA": "charm_test_combo_sets", "AUTH_SECRET": secrets.
                    "ADMIN_PASSWORD": "legacy-pass-123", "RESET_PASSWORD": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": ""})
 
 import catalogue as cat  # noqa: E402
-import engraving  # noqa: E402
+import label_text  # noqa: E402
 from whole_app import server  # noqa: E402
 
 failures = []
@@ -56,7 +56,7 @@ check("needs for a checked set ask a name per item",
 check("a full title still matches its own listing", cat.best_match(TITLE3, LISTINGS) is LISTINGS[1])
 check("SKU on a label gives the checked set",
       cat.items_in(cat.product_text(cat.sku_match("T-BLK-LW-STP-MK", LISTINGS, "flipkart"))) == ["wallet", "metal keychain", "pen"])
-_, title, qty = engraving.label_listing("1 T-BLK-LW-STP-MK | testshop Men Casual Wallet", LISTINGS)
+_, title, qty = label_text.label_listing("1 T-BLK-LW-STP-MK | testshop Men Casual Wallet", LISTINGS)
 check("label page reads the combo from the SKU", cat.items_in(title) == ["wallet", "metal keychain", "pen"], title)
 
 # --- cut-off title: which set? ---------------------------------------------------------------------------------
@@ -135,21 +135,21 @@ for text in ("charm design kya hai?", "show charm options", "which charm list", 
           (server.charm_given(text), bool(server.CHARM_HELP_RE.search(text))))
 
 # --- a set with 2 of an item: labels print one name per piece ------------------------------------------------------
-import engraving as eng
+import label_fit
 pair = cat.product_text({"title": "Travel Document Holder (Pack of 2)", "items_fixed": "2 passport cover"})
 check("the count is kept in the set", pair.startswith("[set: 2 passport cover]") and cat.items_in(pair) == ["passport cover"]
       and cat.set_counts(pair) == {"passport cover": 2}, pair)
 check("'passport cover x2' reads the same", cat.set_entry("passport cover x2") == ("passport cover", 2))
-two = eng.label_pieces([{"product_name": "Asha | Ravi", "notes": "", "quantity": ""}], pair, 1)
+two = label_fit.label_pieces([{"product_name": "Asha | Ravi", "notes": "", "quantity": ""}], pair, 1)
 check("two names on a pair: one piece each", [(i, n, c) for i, _, n, c in two] == [("passport cover", "Asha", 1), ("passport cover", "Ravi", 1)], two)
-one = eng.label_pieces([{"product_name": "Asha", "notes": "", "quantity": ""}], pair, 1)
+one = label_fit.label_pieces([{"product_name": "Asha", "notes": "", "quantity": ""}], pair, 1)
 check("one name on a pair: 2 pieces with that name", [(n, c) for _, _, n, c in one] == [("Asha", 2)], one)
-check("2 sets of a pair: 4 pieces", [c for *_, c in eng.label_pieces([{"product_name": "Asha", "notes": "", "quantity": ""}], pair, 2)] == [4])
+check("2 sets of a pair: 4 pieces", [c for *_, c in label_fit.label_pieces([{"product_name": "Asha", "notes": "", "quantity": ""}], pair, 2)] == [4])
 duo = cat.product_text({"title": "x", "items_fixed": "2 wallet, pen"})
-got = eng.label_pieces([{"product_name": "Wallet: Asha | Wallet: Ravi | Pen: Dev", "notes": "", "quantity": ""}], duo, 1)
+got = label_fit.label_pieces([{"product_name": "Wallet: Asha | Wallet: Ravi | Pen: Dev", "notes": "", "quantity": ""}], duo, 1)
 check("a combo with 2 wallets: each wallet its own name", [(i, n, c) for i, _, n, c in got] == [("wallet", "Asha", 1), ("wallet", "Ravi", 1), ("pen", "Dev", 1)], got)
 trio = cat.product_text({"title": "x", "items_fixed": "wallet, metal keychain, pen"})
-check("a plain combo is unchanged", [c for *_, c in eng.label_pieces([{"product_name": "Asha", "notes": "", "quantity": ""}], trio, 2)] == [2, 2, 2])
+check("a plain combo is unchanged", [c for *_, c in label_fit.label_pieces([{"product_name": "Asha", "notes": "", "quantity": ""}], trio, 2)] == [2, 2, 2])
 
 print()
 print(f"ALL {len(passed)} CHECKS PASSED" if not failures else f"{len(failures)} FAILED: {failures}")

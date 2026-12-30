@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Tuple
 
 import bot_rule
 import catalogue as cat
-import engraving
+import order_names
 from core import BOT_RULE, COLOURS_OUT, ORDER_SELECT, db, row_dict
 from order_ids import detect_ids
 from whatsapp import send_wa
@@ -49,7 +49,7 @@ def colour_gaps(order: Dict[str, Any], product: str = "") -> List[Dict[str, Any]
     for i, part in enumerate((order.get("colour") or "").split("|")):
         m = re.match(r"\s*([A-Za-z][A-Za-z ]{1,20}):\s*(.*)$", part)
         label, colour = (m[1].strip(), m[2].strip()) if m else ("", part.strip())
-        kinds = cat.items_in(label) if label else engraving.items_of(order) or cat.items_in(product)
+        kinds = cat.items_in(label) if label else order_names.items_of(order) or cat.items_in(product)
         for kind in kinds:
             gone, left = bot_rule.colours_out(BOT_RULE, COLOURS_OUT, label or (product if cat.items_in(product) == [kind] else item_label(kind)), kind, cat.items_in)
             if colour and bot_rule._fits(colour, gone):

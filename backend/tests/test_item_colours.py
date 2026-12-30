@@ -33,7 +33,7 @@ async def drop():
 asyncio.run(drop())
 import bot_rule as B  # noqa: E402
 import catalogue as cat  # noqa: E402
-import engraving as E  # noqa: E402
+import label_text  # noqa: E402
 import label_pdf  # noqa: E402
 import order_form as F  # noqa: E402
 from whole_app import server  # noqa: E402
@@ -61,7 +61,7 @@ COVERS = {"sku": "p", "products_fixed": "2 MK Passport Cover", "items_fixed": "2
 
 
 def stamp(rows, listing):
-    return server.product_stamp(rows, E.listing_title(listing), 1, listing)
+    return server.product_stamp(rows, label_text.listing_title(listing), 1, listing)
 
 
 def lines(rows, listing):
