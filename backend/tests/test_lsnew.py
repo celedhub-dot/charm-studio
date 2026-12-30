@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 load_dotenv(BACKEND / ".env")
-SCHEMA = "charm_test_label_sync"
+SCHEMA = "charm_test_ls_new"
 os.environ.update({"DB_SCHEMA": SCHEMA, "AUTH_SECRET": secrets.token_urlsafe(48), "ADMIN_PASSWORD": "legacy-pass-123",
                    "RESET_PASSWORD": "", "WA_NUMBERS": "", "ANTHROPIC_API_KEY": "", "AI_PROVIDER": "anthropic", "OCR_URL": "",
                    "OCR_KEY": "", "NAME_READ_START_SECONDS": "9999"})
