@@ -55,7 +55,6 @@ BAD_ID_QUESTION_MEESHO = ("The Order ID isn't fully clear. Please type your Orde
 S_CODE_REPLY = ("This number (starting with S-) is not your Order ID. Please send the Order ID shown in your "
                 "Meesho order details, as in this picture.")
 
-SET_QUESTION = "Which set did you order?"
 
 SET_STAFF_REPLY = "Thank you! Our team will check which set you ordered and confirm here."
 

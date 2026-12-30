@@ -12,7 +12,6 @@ FLOW_NAME = "Order details"
 FLOW_VERSION = "6.3"
 SLOTS = ["a", "b", "c", "d"]  # up to 4 items in a combo
 MAX_PHOTOS = 3
-SLOT_SCREEN = {"a": "ONE", "b": "TWO", "c": "THREE", "d": "FOUR"}
 FIELDS = ["item", "colour", "name", "name_two", "name_three", "back", "charm", "charm_two", "charm_three", "xname", "xcharm", "caption"]
 NAME_CHARS = 16  # Owner (20 Dec 2026): a name in the form is at most 16 letters
 MAX_SETS = 10  # Owner (20 Dec 2026): up to this quantity each set has its own name and charm boxes

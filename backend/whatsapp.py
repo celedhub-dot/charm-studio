@@ -15,8 +15,6 @@ from ai import ocr_text
 
 
 D360_BASE = (os.environ.get("D360_BASE_URL", "").strip() or "https://waba-v2.360dialog.io").rstrip("/")
-PROVIDERS = ("meta", "360dialog")
-BOT_MODES = ("ask", "read", "off")
 STATUS_ORDER = ["", "received", "sent", "delivered", "read", "failed"]
 
 

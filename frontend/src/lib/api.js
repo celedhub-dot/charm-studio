@@ -126,7 +126,6 @@ export const resetPassword = (token, password) => api.post("/auth/reset", { toke
 export const setupAccount = (data) => api.post("/account/setup", data).then(keepToken);
 export const changePassword = (currentPassword, newPassword) =>
   api.post("/account/password", { current_password: currentPassword, new_password: newPassword }).then(keepToken);
-export const getAccount = () => api.get("/account").then((r) => r.data);
 export const updateProfile = (data) => api.put("/account/profile", data).then((r) => r.data);
 export const updateSessionLength = (days) => api.put("/account/session", { session_days: days }).then((r) => r.data);
 export const logoutOtherDevices = () => api.post("/account/logout-others").then(keepToken);
@@ -349,7 +348,6 @@ export const waTestSend = (data) => api.post("/wa/test-send", data).then((r) => 
 
 // Product names (MK Wallet, Imported Wallet, 3 Fold Clutch...) and what each listing holds
 export const getProductNames = () => api.get("/catalogue/product-names").then((r) => r.data);
-export const addProductName = (name, item) => api.post("/catalogue/product-names", { name, item }).then((r) => r.data);
 export const getItemColours = () => api.get("/catalogue/item-colours").then((r) => r.data);
 export const saveColoursOut = (out) => api.put("/catalogue/colours-out", { out }).then((r) => r.data);
 export const saveItemColours = (item) => api.put("/catalogue/item-colours", item).then((r) => r.data);

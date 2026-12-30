@@ -40,7 +40,6 @@ TOPICS: List[Dict[str, Any]] = [
      "options": [], "date": False, "photo": False, "details": "Your query"},
 ]
 TOPIC = {t["id"]: t for t in TOPICS}
-TOPIC_IDS = [t["id"] for t in TOPICS]
 
 # What the AI finds in typed chat (staff inquiry reasons) -> the same topics, for the Team Inquiry Chat buttons
 REASON_TOPIC = {

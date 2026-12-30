@@ -95,7 +95,6 @@ DEFAULT: Dict[str, Any] = {
 }
 
 FOLLOW_CHOICES = {"instagram": "Instagram", "facebook": "Facebook", "both": "Instagram and Facebook", "none": "No button"}
-FIXED_MENU = ("order", "previous", "new", "other")  # options with their own action (the form / the query list)
 
 
 def _text(v: Any, limit: int) -> str:

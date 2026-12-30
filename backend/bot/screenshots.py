@@ -1,7 +1,6 @@
 """Order screenshots: reading them with free OCR first and AI if needed, and the order ID, product and buyer's name on them."""
 import asyncio
 import base64
-import json
 import os
 import re
 from datetime import datetime
@@ -272,24 +271,6 @@ def screenshot_note(got: Optional[Dict[str, str]]) -> str:
 
 
 NAME_READ_START_S = float(os.environ.get("NAME_READ_START_SECONDS", "45"))
-
-
-async def chat_needs_order_id(label: str, customer: str) -> bool:
-    """True until this chat has an order ID (saved or being collected): only then are photos read."""
-    if await db().fetchval("SELECT 1 FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id NOT LIKE 'wa-%' LIMIT 1",
-                           label, customer):
-        return False
-    return not await db().fetchval(
-        "SELECT NULLIF(fields->>'order_id','') FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2",
-        label, customer)
-
-
-async def chat_needs_product(label: str, customer: str) -> bool:
-    """True while an order is being collected without knowing the product (the bot asked for the screenshot)."""
-    fields = await db().fetchval(
-        "SELECT fields FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2", label, customer)
-    fields = fields if isinstance(fields, dict) else (json.loads(fields) if fields else {})
-    return bool(fields.get("order_id")) and not fields.get("_product")
 
 
 async def read_new_screenshots(cfg: Dict[str, Any], label: str, customer: str, since: datetime) -> None:

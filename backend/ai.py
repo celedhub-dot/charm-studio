@@ -49,13 +49,6 @@ EXTRACT_SYSTEM = (
     "'yesterday' use the 'Today' line). Use empty strings for unknown fields. No prose."
 )
 
-BOT_EXTRACT_SYSTEM = (
-    "You extract order details from a single WhatsApp message sent by a customer ordering a "
-    "customised charm. Return ONLY a JSON object with keys order_id, product_name (name to print "
-    "on product), colour, charm, quantity, notes, order_date (when the order was placed on Meesho/Flipkart, YYYY-MM-DD, only if "
-    "stated; relative dates use the 'Today' line). Use empty strings for anything not stated. No prose."
-)
-
 
 def get_ai() -> AsyncAnthropic:
     global _ai_client

@@ -426,8 +426,7 @@ try:
         check(len(o) == 1 and o[0]["source"] == "whatsapp" and o[0]["product_name"] == "Test Khan" and not o[0]["charm"]
               and "saved" in r[-1].lower(), "the screenshot is read even though the ID was typed: pen known, saved, no charm",
               (o, r[-1:], c.portal.call(server.db().fetch, "SELECT kind, ai_note, media_id FROM wa_messages WHERE customer_phone=$1 AND direction='in'", M2),
-               c.portal.call(server.db().fetchval, "SELECT fields FROM wa_conversations WHERE customer_phone=$1", M2),
-               c.portal.call(server.chat_needs_product, "Shop M", M2)))
+               c.portal.call(server.db().fetchval, "SELECT fields FROM wa_conversations WHERE customer_phone=$1", M2)))
         S2 = "919000000321"
         BOT_TURNS[S2] = [{"order_id": "358100000000001111", "product_name": "Anshi", "action": "collect"}, {"action": "silent"}]
         msg("s21", S2, "Order I'd 358100000000001111\nName anshi")

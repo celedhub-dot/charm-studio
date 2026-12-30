@@ -12,7 +12,6 @@ import customers
 IST = timezone(timedelta(hours=5, minutes=30))
 SHOPS = {"celed": "CELED HUB", "meestuffs": "Meestuffs", "": "Shop not known"}
 MARKETS = ("flipkart", "meesho", "amazon")
-PAYMENTS = ("cod", "prepaid", "")  # "": the label was made before 26 Dec 2026, when this wasn't saved yet
 OLD_AFTER = 2  # days: the parcel of an older label has most likely left
 
 _FK_PAY = re.compile(r"\bOD\d{12,}\s+(COD|PRE-?PAID)\b", re.I)

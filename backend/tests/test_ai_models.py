@@ -65,7 +65,7 @@ async def main():
     check(res["orders"][0]["product_name"] == "AARAV", "Extract result parsed")
 
     print("Bots")
-    await server.ai_extract_message("Hi my order is 123456789012_1 please print AARAV with heart charm")
+    await server.claude_text("You help with orders.", "Hi my order is 123456789012_1", max_tokens=2000, effort="medium")
     c = calls[-1]
     check(c["model"] == "claude-haiku-5-5", "ask-questions bot runs on Haiku", c["model"])
     check(c["extra_body"].get("output_config") == {"effort": "medium"}, "Haiku gets effort medium (the owner's chosen default)")

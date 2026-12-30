@@ -56,7 +56,7 @@ check("needs for a checked set ask a name per item",
 check("a full title still matches its own listing", cat.best_match(TITLE3, LISTINGS) is LISTINGS[1])
 check("SKU on a label gives the checked set",
       cat.items_in(cat.product_text(cat.sku_match("T-BLK-LW-STP-MK", LISTINGS, "flipkart"))) == ["wallet", "metal keychain", "pen"])
-title, qty = engraving.label_product("1 T-BLK-LW-STP-MK | testshop Men Casual Wallet", LISTINGS)
+_, title, qty = engraving.label_listing("1 T-BLK-LW-STP-MK | testshop Men Casual Wallet", LISTINGS)
 check("label page reads the combo from the SKU", cat.items_in(title) == ["wallet", "metal keychain", "pen"], title)
 
 # --- cut-off title: which set? ---------------------------------------------------------------------------------

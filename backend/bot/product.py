@@ -8,7 +8,6 @@ from core import BOT_RULE, chat_catalogue_shop, chat_platform, db
 from order_ids import detect_ids
 from products import CATALOGUE
 from pieces import KEEP_PIECE, item_label, per_item, whole
-from bot.words import SET_QUESTION
 from bot.charm import chart_for_ai
 
 
@@ -57,12 +56,6 @@ def product_needs(title: str, from_words: bool = False):
 ONLY_ITEMS_RE = re.compile(r"\bonly\b|\bsirf\b|\bjust\b|\bnot\s+(?:a\s+)?(?:wallet|purse|pen|combo)|\bno\s+(?:wallet|purse|pen|combo)", re.I)
 
 SET_ONLY_RE = re.compile(r"\s*(?:option|opt|set|no\.?|number|num)?\s*#?\s*([1-4])\s*(?:st|nd|rd|th)?\s*(?:one|wala|vala|set)?\s*[.!]?\s*", re.I)
-
-
-def set_question(fields: Dict[str, str]) -> str:
-    sets = [s.split(",") for s in fields["_set_choices"].split("|")]
-    options = "\n".join(f"{n}. {' + '.join(item_label(i) for i in s)}" for n, s in enumerate(sets, 1))
-    return f"{SET_QUESTION}\n{options}\nPlease reply with the number."
 
 
 def pick_set(said: str, fields: Dict[str, str]) -> Optional[List[str]]:

@@ -18,12 +18,6 @@ import catalogue as cat
 _SIDE_RE = re.compile(r"(?:other|back|second|another|2nd|dusri|doosri|peeche|piche|reverse)\s*side[^:\-]*[:\-]\s*(.+)", re.I)
 
 
-def label_product(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[str, int]:
-    """(product title, quantity) printed on a Meesho / Flipkart label page ('' / 1 when unclear)."""
-    _, title, qty = label_listing(text, catalogue)
-    return title, qty
-
-
 def label_listing(text: str, catalogue: Iterable[Dict[str, str]]) -> Tuple[Optional[Dict[str, str]], str, int]:
     """(the catalogue listing the label's SKU is, or None; product title; quantity)."""
     hit: Optional[Dict[str, str]] = None
@@ -185,14 +179,6 @@ def extra_piece(item: str, order: Dict[str, Any], first: str, rest: List[str]) -
     if item == "passport cover" and caption_cover(order):
         return PieceName(" / ".join([first] + list(rest[:2])), rest[2:])
     return PieceName(first, rest)
-
-
-def item_of(order: Dict[str, Any]) -> str:
-    m = re.search(r"Item:\s*([^;]+)", order.get("notes") or "")
-    if not m:
-        return ""
-    found = cat.items_in(m.group(1))
-    return found[0] if found else ""
 
 
 def items_of(order: Dict[str, Any]) -> List[str]:
@@ -801,10 +787,6 @@ def out_of_combos(blocks: List[Tuple[str, List[str]]]) -> List[Tuple[str, List[s
             lines = rest + ([""] if len(rest) > 1 else [])
         out.append((sec, lines))
     return out
-
-
-def section_heading(key: str, count: int) -> str:
-    return f"{TXT_HEADINGS[key]} ({count})" + (f" - {SECTION_NOTE[key]}" if key in SECTION_NOTE else "")
 
 
 def front_and_back(front: Any, back: Any) -> Any:

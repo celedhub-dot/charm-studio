@@ -2,16 +2,16 @@
 import asyncio
 import re
 import time
-from typing import Dict, Optional
+from typing import Optional
 
 import httpx
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
-from core import WA_ALL, WA_GRAPH_VERSION, active_numbers, db, log, row_dict
+from core import WA_ALL, WA_GRAPH_VERSION, active_numbers, db, row_dict
 from logins import api
-from order_ids import norm_id, shop_today
-from ai import BOT_EXTRACT_SYSTEM, _clean_row, claude_text, ocr_text, parse_json_any
+from order_ids import norm_id
+from ai import ocr_text
 from whatsapp import all_verify_tokens, fetch_media, is_group_chat, is_saved_contact, public_base_url, send_wa
 from bot.learning import refresh_learned, scan_learning
 from bot.screenshots import SCREENSHOT_NOTE, haiku_screenshot, ocr_health, ocr_order, save_extracted_order
@@ -123,19 +123,6 @@ async def bot_learning_update(item_id: str, patch: LearningPatch):
 async def bot_learning_scan(days: int = 7):
     """Owner only: look through the last days' chats now (the app also does it every night)."""
     return await scan_learning(max(1, min(days, 30)))
-
-
-async def ai_extract_message(text: str) -> Dict[str, str]:
-    try:
-        raw = await claude_text(BOT_EXTRACT_SYSTEM, f"Today: {shop_today().isoformat()}\n\n{text}", max_tokens=2000, effort="medium")
-    except Exception:  # noqa: BLE001
-        log.exception("Bot AI extraction failed")
-        return {}
-    data = parse_json_any(raw)
-    if isinstance(data, list):
-        data = data[0] if data else {}
-    row = _clean_row(data) or {}
-    return {k: v for k, v in row.items() if v}
 
 
 @api.get("/wa/status")
