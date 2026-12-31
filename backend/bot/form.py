@@ -3,6 +3,7 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+import box_names
 import catalogue as cat
 import label_fit
 import order_names
@@ -139,6 +140,8 @@ def form_set_rows(text: str, saved: List[Dict[str, Any]]) -> List[Dict[str, Any]
         mine = [r for r in saved if not order_names.items_of(r) or any(order_names.same_item(kind, i) for i in order_names.items_of(r))]
         old = [clean for x in (order_names.piece_names(mine[0]) if mine else [])
                for clean in ([y for _, y in order_names.item_names([x])] or [x])]
+        if box_names.size_for(old):  # a box of pencils with several names: the form shows each box's own name
+            old = [box_names.split(b[0])[0] for b in box_names.grouped(old, len(old), box_names.size_for(old))]
         given = item["names"]
         blank = lambda n: n in ("", order_form.SAME)  # noqa: E731
         # a box the customer saw empty because the saved name didn't fit in it, isn't known yet ("-") or has no box of its
@@ -165,8 +168,11 @@ def form_set_rows(text: str, saved: List[Dict[str, Any]]) -> List[Dict[str, Any]
 
 
 def own_names(o: Dict[str, Any]) -> str:
-    """A row's names without the extra ones (Rs 20 each), e.g. to fill the form in again."""
+    """A row's names without the extra ones (Rs 20 each), e.g. to fill the form in again. The names of a box of pencils stay
+    with their numbers: the form has boxes for them."""
     parts = [x for x in re.split(r"\s*\|\s*", o.get("product_name") or "") if x.strip()]
+    if box_names.size_for(parts):
+        return " | ".join(parts)
     for x in [e.strip() for e in (o.get("extra_names") or "").split("|") if e.strip()]:
         if len(parts) > 1 and x in parts[1:]:
             parts.pop(len(parts) - 1 - parts[::-1].index(x))
@@ -195,6 +201,8 @@ async def form_saved(channel: str, customer: str, order_id: str) -> Tuple[str, s
     items = [(order_names.items_of(r) or [""])[0] for r in rows]
     if len(rows) > 1 and all(items):  # set by set: "Wallet: Asha | Pen: Asha | Wallet: Ravi | Pen: Ravi"
         names = [order_names.piece_names({"product_name": own_names(r)}) or ["-"] for r in rows]
+        names = [[box_names.NAMES_EACH.join(b) for b in box_names.grouped(x, box_names.boxes_for(x, size), size)]
+                 if (size := box_names.size_for(x)) else x for x in names]
         given = [[x.strip() for x in (r["charm"] or "").split("|")] for r in rows]
         given = [c if len(c) == len(n) else [r["charm"] or "-"] for r, c, n in zip(rows, given, names)]
         each = lambda lists: " | ".join(f"{item_label(i)}: {(v[k] if k < len(v) else '') or '-'}"  # noqa: E731
@@ -273,6 +281,20 @@ async def save_twins(channel: str, customer: str, order_id: str, kind: str, item
     return {"done": done, "extra": bool(new_names or new_charms)}
 
 
+def names_of_box(it: Dict[str, str], old: List[str]) -> List[str]:
+    """The names of one box of pencils as the form gives them: its own name first, on the pencils that are left. A saved
+    name that was too long for its box in the form stays."""
+    names = [box_names.split(it["name"].replace("|", "/"))[0]]
+    for k, x in enumerate([x for x in it["xname"].split(" | ") if x.strip()], 1):
+        name, n = box_names.split(x)
+        was = box_names.split(old[k])[0] if k < len(old) else ""
+        name = was if not name.strip(" -") and len(was) > order_form.NAME_CHARS else name
+        names += [box_names.write(name, n)] if name.strip(" -") else []
+    if not names[0].strip(" -") and old:
+        names[0] = box_names.split(old[0])[0]  # a longer saved name, or its box left blank
+    return [capitalize_engraving_name(x) for x in names if x.strip(" -")]
+
+
 async def save_form_items(channel: str, customer: str, order_id: str, text: str) -> Optional[Dict[str, Any]]:
     """Owner (23 Dec 2026): a form for one set, saved as it was filled: each item of a combo gets its own name, charm and
     colour, and an extra name or charm (Rs 20 each) waits on the order for the payment. None when the form is one item
@@ -284,16 +306,19 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
     if not saved:
         return None
     combo = len(items) > 1
-    if not combo and not any(items[0][k] for k in ("xname", "xcharm")) and not any(r["extra_names"] for r in saved):
+    kinds = [(cat.items_in(it["title"]) or [""])[0] for it in items]
+    if not combo and not any(items[0][k] for k in ("xname", "xcharm")) and not any(r["extra_names"] for r in saved) \
+            and not (box_names.pieces_in(kinds[0]) and any(box_names.counted(order_names.piece_names(r)) for r in saved)):
         if items[0]["colour"] and len(saved) == 1:
             await db().execute("UPDATE orders SET colour=$2 WHERE id=$1", saved[0]["id"], items[0]["colour"])
         return None
-    left, done, extra = list(saved), [], False
-    kinds = [(cat.items_in(it["title"]) or [""])[0] for it in items]
+    left, done, extra, note, waiting, fewer = list(saved), [], False, "", [], False
     alike = lambda k: [it for it, x in zip(items, kinds) if k and order_names.same_item(x, k)]  # noqa: E731
     for it, kind in zip(items, kinds):
-        twins = alike(kind)
-        if len(twins) > 1:  # two of the same item: one row, "Asha | Ravi", each with its own charm and colour
+        twins, size = alike(kind), box_names.pieces_in(kind)
+        if size and it is not twins[0]:
+            continue  # two boxes of pencils in a combo: one row, box by box
+        if len(twins) > 1 and not size:  # two of the same item: one row, "Asha | Ravi", each with its own charm and colour
             if it is not twins[0]:
                 continue
             same = [r for r in left if any(order_names.same_item(kind, i) for i in order_names.items_of(r))] or \
@@ -321,6 +346,15 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
         # the form doesn't show extras given before: a blank box keeps them (paid ones are already on the order)
         kept_names, kept_charms = old.get("extra_names") or "", old.get("extra_charms") or ""
         new = bool(x_names and x_names != kept_names or x_charms and x_charms != kept_charms)
+        in_box = []
+        if size and any(t["name"] or t["xname"] for t in twins):  # the form shows every name of the box, also the extra ones
+            before = order_names.piece_names(old)
+            each = [names_of_box(t, before if len(twins) == 1 else []) for t in twins]
+            in_box, owed, fits = box_names.settle([x for b in each for x in b], len(twins), size, before, bool(old.get("extra_paid")))
+            fewer = fewer or bool(kept_names and not owed)
+            x_names, kept_names, new, waiting = " | ".join(owed), "", bool(owed), waiting + owed
+            note = note or ("" if fits else box_names.numbers_note(size))
+            name = box_names.NAMES_EACH.join(in_box) if combo else " | ".join(in_box)
         x_names, x_charms = x_names or kept_names, x_charms or kept_charms
         extra = extra or bool(x_names or x_charms)
         problems = [f"{label} {v}" for label, v in (("charm", "" if old.get("charm") else bad), ("extra charm", x_bad)) if v]
@@ -329,7 +363,7 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
             notes = [f"Item: {item_label(kind)}"] + [x for x in notes if not x.startswith("Item:")]
         if problems:
             notes.append(f"Check charm: {', '.join(problems)}")
-        full = " | ".join(x for x in (name, x_names) if x)
+        full = " | ".join(in_box) or " | ".join(x for x in (name, x_names) if x)
         if target:
             left.remove(target)
             await db().execute(
@@ -345,7 +379,8 @@ async def save_form_items(channel: str, customer: str, order_id: str, text: str)
     if combo:
         await drop_old_rows(left, kinds)
     tag = lambda k: " | ".join(f"{d[0]}: {d[k] or '-'}" if combo else d[k] for d in done)  # noqa: E731
-    return {"product_name": tag(1), "charm": tag(2) if any(d[2] for d in done) else "", "one": True, "extra": extra,
+    return {"product_name": tag(1), "charm": tag(2) if any(d[2] for d in done) else "", "one": True, "extra": extra, "note": note,
+            "waiting": " | ".join(waiting), "fewer": fewer,  # fewer: the extra names that waited for their payment are gone
             "colour": tag(3) if any(d[3] for d in done) else "", "quantity": "",
             "check": "; ".join(f"Check {', '.join(d[4])}" for d in done if d[4])}
 
@@ -369,6 +404,8 @@ async def drop_unpaid(channel: str, customer: str, order_id: str, text: str) -> 
                               "AND order_id=$3 AND NOT extra_paid", channel, customer, order_id):
         drop = [x.strip() for x in (r["extra_names"] or "").split("|") if x.strip()]
         name, charm = drop_names(r["product_name"] or "", r["charm"] or "", drop)
+        if size := box_names.size_for(parts := order_names.piece_names(dict(r))):
+            name = " | ".join(box_names.dropped(parts, drop, size))
         if not name:  # the extra name is now the only one
             name, charm = r["product_name"] or "", r["charm"] or ""
         notes = r["notes"] or ""
@@ -408,8 +445,9 @@ async def save_form_sets(channel: str, customer: str, order_id: str, text: str) 
             left.remove(target)
             await db().execute(
                 "UPDATE orders SET product_name=CASE WHEN $2 <> '' THEN $2 ELSE product_name END, charm=$3, quantity=$4, notes=$5, "
-                "colour=CASE WHEN $6 <> '' THEN $6 ELSE colour END WHERE id=$1",
-                target["id"], row["product_name"], row["charm"], str(qty), notes_text, row["colour"])
+                "colour=CASE WHEN $6 <> '' THEN $6 ELSE colour END, extra_names=CASE WHEN $7 THEN '' ELSE extra_names END WHERE id=$1",
+                target["id"], row["product_name"], row["charm"], str(qty), notes_text, row["colour"],
+                bool(row["product_name"] and box_names.counted(order_names.piece_names(target))))  # 2 or more boxes: a name each
         else:
             await insert_order({"order_id": order_id, "product_name": row["product_name"], "charm": row["charm"], "colour": row["colour"],
                                 "quantity": str(qty), "notes": notes_text, "source": "whatsapp", "channel": channel, "customer_phone": customer})
@@ -441,6 +479,7 @@ async def save_form_quietly(channel: str, customer: str, text: str) -> None:
 def sets_text(shown: Dict[str, Any]) -> str:
     """The saved sets for the customer: "Set 1: Wallet: Asha, charm 12 (Love)", one line per item of each set."""
     if shown.get("one"):
+        shown = {**shown, "product_name": box_names.told(shown["product_name"], shown.get("waiting", ""))}
         return "\n".join(f"{t}: {shown[k]}" for k, t in (("product_name", "Name"), ("charm", "Charm"), ("colour", "Colour")) if shown.get(k))
     names, charm_list, qty = shown["product_name"].split(" | "), shown["charm"].split(" | "), int(shown["quantity"])
     per = max(1, len(names) // qty)

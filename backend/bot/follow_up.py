@@ -4,6 +4,7 @@ from typing import Any, Dict, List
 
 import asyncpg
 
+import box_names
 import catalogue as cat
 import charms
 import order_names
@@ -16,14 +17,14 @@ from pieces import (
     KEEP, KEEP_NOTES, NO_CHARM_REPLY, OFF_CHART_REPLY, capitalize_engraving_name, charms_by_name, clean_caption,
     item_label, keep_emojis, name_parts, off_chart, resolve_charm_text, whole,
 )
-from orders import insert_order
+from orders import insert_order, settle_boxes
 from bot.words import BULK_REPLY, _follow_up_reply, fill_template
 from bot.language import localize_reply
 from bot.team import flag_staff_inquiry
 from bot.charm import (
     CHARM_DOUBT_RE, charm_out_note, charms_out, out_in, send_charm_chart, without_out,
 )
-from bot.product import chat_product, product_context, professional_keychain
+from bot.product import box_size, chat_product, product_context, professional_keychain
 from bot.details import gives_details, pattern_details, send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import save_form_sets, sets_text
@@ -88,11 +89,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
     if shown:  # Owner (20 Dec 2026): the form again, for 2 or more sets: every set is saved as the form says
         head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
         check = shown["check"] and shown["check"] + ". " + await localize_reply(OFF_CHART_REPLY, language)
-        msg = "\n".join(filter(None, (head, sets_text(shown), check)))
+        note = shown.get("note") and "\n" + await localize_reply(shown["note"], language)
+        msg = "\n".join(filter(None, (head, sets_text(shown), check, note)))
         if len(msg) > 1000 or not await send_order_form(cfg, customer, msg, order["order_id"], shown["product_name"], shown["charm"], edit=True):
             await send_wa(cfg, customer, msg)
         if shown.get("extra"):
             await ask_extra_payment(cfg, customer, order["order_id"], language)
+        elif shown.get("fewer"):
+            await nothing_to_pay(order["channel"], customer, order["order_id"], "name")
         rest = said  # what they typed next to the form ("Gift message: Happy Birthday") is read like any other message
         for body in [m["body"] or "" for m in history if m["direction"] == "in"]:
             rest = rest.replace(body.strip(), "") if body.startswith("Order form") else rest
@@ -153,7 +157,7 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         if not any(understood.get(k) for k in ("product_name", "charm", "colour", "quantity", "caption")):
             return
     if understood.get("product_name"):
-        understood["product_name"] = keep_emojis(understood["product_name"], said)
+        understood["product_name"] = box_names.tidy_all(keep_emojis(understood["product_name"], said), bool(box_size(product)))
     on_items: Dict[str, List[str]] = {}  # a combo's new names and charms, row by row
     unclear: Dict[str, str] = {}  # not clear which piece or item it is for: asked, and nothing is written over
     given = understood.get("product_name") or ""
@@ -315,8 +319,14 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         cols = list(changes)
         await db().execute(f"UPDATE orders SET {', '.join(f'{c} = ${i + 2}' for i, c in enumerate(cols))} WHERE id = $1",
                            order["id"], *[changes[c] for c in cols])
+        box = await settle_boxes(order["channel"], customer, order["order_id"], {r["id"]: r["product_name"] for r in rows}) \
+            if "product_name" in changes else {"names": {}, "waiting": "", "note": ""}
+        if order["id"] in box["names"]:  # different names in one box of pencils
+            changes["product_name"] = box["names"][order["id"]]
+        out_note = "\n\n".join(filter(None, (out_note, box["note"] and await localize_reply(box["note"], language))))
+        told = {**changes, "product_name": box_names.told(changes.get("product_name", ""), box["waiting"])}
         head = fill_template(await localize_reply(_follow_up_reply, language), {"order_id": order["order_id"]})
-        lines = "\n".join(f"{_FIELD_TITLES[c]}: {charms_by_name(names_now, changes[c]) if c == 'charm' else changes[c]}" for c in cols)
+        lines = "\n".join(f"{_FIELD_TITLES[c]}: {charms_by_name(names_now, changes[c]) if c == 'charm' else told[c]}" for c in cols)
         lines = "\n".join([lines, *added])
         msg = "\n\n".join(filter(None, (answer, f"{head}\n{lines}", out_note)))
         # Owner: a change made in the form is confirmed with the "Edit details" button again
@@ -324,6 +334,8 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
                 cfg, customer, msg, order["order_id"], changes.get("product_name", current["product_name"]),
                 changes.get("charm", current["charm"]), edit=True)):
             await send_wa(cfg, customer, msg)
+        if box["waiting"]:
+            await ask_extra_payment(cfg, customer, order["order_id"], language)
         return
     if out_note:
         await send_wa(cfg, customer, "\n\n".join(filter(None, (answer, out_note))))

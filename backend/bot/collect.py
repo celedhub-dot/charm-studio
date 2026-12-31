@@ -3,6 +3,7 @@ Each step gets the message and says whether it answered it."""
 import re
 from typing import Dict
 
+import box_names
 import catalogue as cat
 import order_form
 from core import PARTIAL_SOURCES, db, row_dict
@@ -10,6 +11,7 @@ from order_ids import bad_od_id, detect_ids, ids_match, norm_id
 from ai import ai_ready
 from whatsapp import send_wa
 from pieces import KEEP, capitalize_engraving_name, combo_names, keep_emojis, name_parts, piece_charms, whole
+from orders import settle_boxes
 from bot.words import (
     CHANGE_RE, FEWER_FOLLOWUPS, SKIP_WORDS, STEP_KEYS, S_CODE_REPLY, WHICH_ORDER, fill_template,
 )
@@ -18,7 +20,7 @@ from bot.charm import apply_charm, charm_out_note
 from bot.extra_pens import save_extra_pens, settle_pens, with_pen_names
 from bot.product import (
     FULL_ID_RE, ONLY_ITEMS_RE, PRODUCT_NOTE_RE, SET_ONLY_RE, apply_item_answers, apply_product, chat_product, choose_set,
-    item_answer_text, item_answers, not_a_charm, pick_set, product_context, professional_keychain, set_from_words,
+    box_size, item_answer_text, item_answers, not_a_charm, pick_set, product_context, professional_keychain, set_from_words,
 )
 from bot.details import (
     DETAIL_KEYS, UPSERT_CONV_SQL, all_given, fill_late_details, missing_questions, next_step, numbered_reply, pattern_details,
@@ -309,7 +311,7 @@ async def _take_understood(msg: Message) -> None:
     fields, understood = msg.fields, msg.understood
     # (a colour the customer states is kept for any product, e.g. a silver kada; the bot only never asks for one)
     if understood.get("product_name"):
-        understood["product_name"] = keep_emojis(understood["product_name"], msg.said)
+        understood["product_name"] = box_names.tidy_all(keep_emojis(understood["product_name"], msg.said), bool(box_size(fields)))
     if fields.get("_no_charm") and "logo" not in (understood.get("charm") or "").lower():
         understood.pop("charm", None)  # Rule: no charm on keychains, pens, bracelets... ("CA" there is part of the name)
     if understood.get("charm") and not_a_charm(understood["charm"]):
@@ -388,12 +390,17 @@ async def late_details(msg: Message) -> bool:
             late["charm"] = late["_charm_keep"]
     else:
         late = fields
+    before = {r["id"]: r["product_name"] for r in await db().fetch(
+        "SELECT id, product_name FROM orders WHERE channel=$1 AND customer_phone=$2 AND product_name LIKE '% pencil%'", biz, customer)}
     updated = await fill_late_details(biz, customer, late, corrections=(msg.understood or msg.labelled) if msg.ids else ())
     if not updated:
         return False
     shown = await save_form_sets(biz, customer, updated["order_id"], fields.get("_sets") or "")
     if shown:
         out_note = "\n\n".join(filter(None, (sets_text(shown), shown["check"], out_note)))
+    box = {"waiting": "", "note": shown.get("note", "")} if shown else await settle_boxes(biz, customer, updated["order_id"], before)
+    if box["note"]:
+        out_note = "\n\n".join(filter(None, (out_note, await localize_reply(box["note"], language))))
     if conv:
         await db().execute("DELETE FROM wa_conversations WHERE business_number_id=$1 AND customer_phone=$2", biz, customer)
     template = await localize_reply(_updated_order_reply, language)
@@ -401,7 +408,7 @@ async def late_details(msg: Message) -> bool:
     if fields.get("_extra_pens"):
         out_note = "\n\n".join(filter(None, (out_note, await save_extra_pens(row_dict(updated), fields["_extra_pens"], language))))
     await send_wa(cfg, customer, "\n\n".join(filter(None, (msg.answer, confirmation, out_note))))
-    if shown and shown.get("extra"):
+    if shown and shown.get("extra") or box["waiting"]:
         await ask_extra_payment(cfg, customer, updated["order_id"], language)
     return True
 

@@ -89,7 +89,7 @@ both = [row(1, "Asha", "", "Item: Pen"), row(2, "Asha", "31 (Mr)", "Item: Diary"
 check(items(both, D) == [("diary", "Asha", 1)], "a pen saved on a diary order is not printed", items(both, D))
 check("Pen" not in box(both, D) and "Charm - 31 (Mr)" in box(both, D), "the box: the diary with its name and charm", box(both, D))
 check(server.label_missing(both, D, 1, None) == [], "nothing to ask the customer")
-check(not any("PEN" in h for h, _, _ in engraving.grouped(engraving.entries_for_page(1, both, D, 1, ""))), "no pen in the engraving list")
+check(not any("PEN" in h for h, *_ in engraving.grouped(engraving.entries_for_page(1, both, D, 1, ""))), "no pen in the engraving list")
 one = [row(1, "Asha", "lucky charm", "Item: Wallet"), row(2, "Asha", "36 (Fairy)", "Item: Keychain")]
 check(items(one, D) == [("diary", "Asha", 1)] and "Charm - 36 (Fairy)" in box(one, D), "saved for the wrong items, one name: used for the diary", box(one, D))
 two = [row(1, "Asha", "5", "Item: Wallet"), row(2, "Ravi", "", "Item: Keychain")]

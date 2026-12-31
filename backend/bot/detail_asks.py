@@ -4,12 +4,14 @@ import uuid
 from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+import box_names
 import catalogue as cat
 import charms
 import order_names
 from core import ORDER_COLUMNS, ORDER_SELECT, active_numbers, db, log, now_utc, one_line, row_dict
 from whatsapp import bot_stays_out, is_group_chat, send_wa
 from labels import label_details
+from orders import settle_boxes
 from pieces import KEEP, KEEP_PIECE, item_label, whole
 from bot.words import fill_template
 from bot.language import chat_language, localize_reply
@@ -76,6 +78,7 @@ def _masked(entries: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], Dict[s
     """The entries with {v1}, {v2}... for every name and charm, and what they stand for: a reply is translated without the
     customer's own words, so they stay letter by letter as they wrote them."""
     kept: Dict[str, str] = {}
+    entries = [{**e, "name": e.get("in_box") or e["name"]} for e in entries]  # a box of pencils: each name with its number
 
     def keep(value: str) -> str:
         if value and value not in kept.values():
@@ -161,6 +164,10 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
     pieces the message is read as a list of names (bot/names_list.py)."""
     pending = [k for k, e in enumerate(entries) if e["need"]]
     got: Dict[int, Dict[str, str]] = {}
+    if len(pending) == 1 and box_names.pieces_in(entries[pending[0]]["item"]):  # "Asha 5 pencils, Ravi 5 pencils" for one box
+        names = box_names.names_in(box_names.tidy_all(" | ".join(ln for ln in said.splitlines() if ln.strip()), True))
+        if names and all(box_names.split(x)[1] for x in names[1:]) and box_names.counted(names):
+            return {pending[0]: {"name": whole(" | ".join(names), KEEP["product_name"])}}
     labelled: set = set()  # items whose name came with "Name:"
 
     def find(left: str) -> Optional[int]:
@@ -271,7 +278,7 @@ def add_piece(names_value: str, charm_value: str, old: str, name: str, charm: st
     piece number `at` (from 0) of `of`: the pieces still without a name keep their place as "-" ("Asha | - | Ravi")."""
     names = order_names.piece_names({"product_name": names_value})
     each = [x.strip() for x in charm_value.split("|")]
-    here = [i for i, x in enumerate(names) if old and one_line(order_names._WHOSE_RX.sub("", x) or x) == old]
+    here = [i for i, x in enumerate(names) if old and old in (one_line(order_names._WHOSE_RX.sub("", x) or x), box_names.split(x)[0])]
     place = at if at in here else here[0] if here else None
     if place is None and not name:
         return names_value, charm_value  # a charm for a piece without a name: nothing to put it on yet
@@ -286,7 +293,7 @@ def add_piece(names_value: str, charm_value: str, old: str, name: str, charm: st
             each.append("-" if charm else free)
         names[place], each[place] = name, free
     else:
-        names[place], each[place] = name or names[place], charm or each[place]
+        names[place], each[place] = box_names.keep_number(names[place], name) or names[place], charm or each[place]
     return " | ".join(names), ("" if each[0] == "-" else each[0]) if len(set(each)) == 1 else " | ".join(each)
 
 
@@ -331,7 +338,13 @@ async def _save_answer(e: Dict[str, Any], name: str, charm: str, combo: bool) ->
     if not row:
         return
     names, each, notes = row["product_name"] or "", row["charm"] or "", row["notes"] or ""
-    if e["mode"] == "append":
+    size, given = box_names.pieces_in(e["item"]), box_names.names_in(name)
+    if e["mode"] != "append" and size and names and box_names.counted(given):  # the names of one box, each with its pencils
+        old = box_names.names_in(names)
+        in_boxes = [box_names.together(b, given) if e["name"] and box_names.split(b[0])[0] == e["name"] else b
+                    for b in box_names.grouped(old, max(1, len(old)), size)]
+        names = " | ".join([x for b in in_boxes for x in b] + ([] if e["name"] else given))
+    elif e["mode"] == "append":
         if each and charm and not re.match(r"\s*[A-Za-z][A-Za-z ]{1,20}:", each):
             first = re.match(r"\s*([A-Za-z][A-Za-z ]{1,20}):", names)
             each = f"{first.group(1).strip()}: {each}" if first else each
@@ -391,6 +404,8 @@ async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str, quie
     if len(said.splitlines()) > 1:
         await schedule_read(label, customer)  # a colour or quantity in the same message is read from the chat (blanks only)
     combo = len({e["item"] for e in entries}) > 1
+    before = {r["id"]: r["product_name"] for r in await db().fetch(
+        "SELECT id, product_name FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3", label, customer, ask["order_id"])}
     for k, vals in got.items():
         e = entries[k]
         name, charm = vals.get("name", ""), vals.get("charm", "")
@@ -400,10 +415,14 @@ async def answer_details_ask(cfg: Dict[str, Any], customer: str, text: str, quie
         if charm:
             e["charm"] = "" if charm == "-" else charm
         e["need"] = [n for n in e["need"] if not (n == "name" and name) and not (n == "charm" and (charm or name))]
+    box = await settle_boxes(label, customer, ask["order_id"], before)  # more than one name in a box of pencils: Rs 20 each
     entries = await _entries_now({**ask, "entries": entries}, label, customer)
     left = any(e["need"] for e in entries)
     await remember(entries if left else None)
     if quiet:
         return True
-    await send_wa(cfg, customer, await (ask_in_language if left else saved_in_language)(ask["order_id"], entries, language))
+    said_back = await (ask_in_language if left else saved_in_language)(ask["order_id"], entries, language)
+    await send_wa(cfg, customer, "\n\n".join(filter(None, (said_back, box["note"] and await localize_reply(box["note"], language)))))
+    if box["waiting"]:
+        await ask_extra_payment(cfg, customer, ask["order_id"], language)
     return True

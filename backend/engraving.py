@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import html
 import re
+from itertools import groupby
 from typing import Any, Dict, List, Optional, Tuple
 
+import box_names
 import catalogue as cat
 from order_names import front_back, items_of, same_item
 from label_fit import fit_rows, label_pieces
@@ -23,9 +25,29 @@ _SIDE_RE = re.compile(r"(?:other|back|second|another|2nd|dusri|doosri|peeche|pic
 
 def entries_for_page(page_no: int, orders: List[Dict[str, Any]], title: str, qty: int, detected: str,
                      products: Optional[Dict[str, List[str]]] = None) -> List[Tuple[str, str]]:
-    """(section, line) pairs for one label on the list page: the .txt file's names with the label's page number."""
-    return [(sec, f"{' / '.join(x for x in lines if x)}   p.{page_no}")
+    """(section, line) pairs for one label on the list page: the .txt file's names with the label's page number. A box of
+    pencils is one line: "Asha - 3 pencils / Ravi - 7 pencils"."""
+    def each(sec: str, lines: List[str]) -> List[str]:
+        return [_with_number(x, len(list(same))) for x, same in groupby(lines) if x] if is_box(sec) else [x for x in lines if x]
+    return [(sec, f"{' / '.join(each(sec, lines))}   p.{page_no}")
             for sec, lines in txt_blocks_for_page(orders, title, qty, detected, products)]
+
+
+def is_box(sec: str) -> bool:
+    return bool(box_names.pieces_in(sec.split(":")[0].split("#")[0]))
+
+
+def _with_number(line: str, n: int) -> str:
+    name, extra = (line[:-len(" (extra)")], " (extra)") if line.endswith(" (extra)") else (line, "")
+    return f"{name} - {n} {box_names.word(n)}{extra}"
+
+
+def how_many(sec: str, entries: List[Any]) -> int:
+    """The pieces of a section: one an entry; for boxes of pencils, every pencil."""
+    if not is_box(sec):
+        return len(entries)
+    return sum(sum(int(n) for n in re.findall(r" - (\d+) pencils?(?= \(extra\)| /|   p\.)", x)) if isinstance(x, str) else
+               sum(1 for ln in x if ln) for x in entries)
 
 
 def keep_gaps(text: str) -> str:
@@ -34,10 +56,10 @@ def keep_gaps(text: str) -> str:
 
 
 def list_html(entries: List[Tuple[str, str]], pdf_name: str) -> str:
-    pieces = sum(sec != "missing" and not sec.endswith("#back") for sec, _ in entries)
+    pieces = sum(how_many(sec, [x]) for sec, x in entries if sec != "missing" and not sec.endswith("#back"))
     parts = [f"<h1>Engraving list</h1><p class='sub'>{html.escape(pdf_name)} &middot; {pieces} pieces</p>"]
-    for head, note, names in grouped(entries):
-        parts.append(f"<h2>{html.escape(head)} ({len(names)})</h2>" + (f"<p class='hint'>{note}</p>" if note else ""))
+    for head, note, names, count in grouped(entries):
+        parts.append(f"<h2>{html.escape(head)} ({count})</h2>" + (f"<p class='hint'>{note}</p>" if note else ""))
         parts.append("<ol>" + "".join(f"<li>{keep_gaps(html.escape(x))}</li>" for x in names) + "</ol>")
     return "".join(parts)
 
@@ -170,6 +192,10 @@ def txt_blocks_for_page(orders: List[Dict[str, Any]], title: str, qty: int, dete
             out.append(("missing", [(o.get("order_id") or detected or "no order ID")
                                     + (f" ({item})" if has_combo and item else f" ({n} names)" if short else "")]))
             continue
+        if getattr(name, "box", None):  # Rule (owner, 31 Dec 2026): one line for every pencil, an empty line after each box
+            due = [False] + [not (o.get("extra_paid") or box_names.paid(x)) for x in name.extra]
+            out += [(sec, [x + " (extra)" * owed for (x, k), owed in zip(name.box, due) for _ in range(k)] + [""])] * n
+            continue
         caption = [ln.strip() for ln in (o.get("caption") or "").splitlines() if ln.strip()]
         # Rule (Master Prompt): extra names are listed "(extra)" until staff confirm the payment, then without it
         extra = [x if o.get("extra_paid") else f"{x} (extra)" for x in getattr(name, "extra", [])]
@@ -221,8 +247,8 @@ def front_and_back(front: Any, back: Any) -> Any:
     return lines + [""]
 
 
-def grouped(blocks: List[Tuple[str, Any]]) -> List[Tuple[str, str, List[Any]]]:
-    """(heading, note, entries) in the laser's order. Product-named sections sit where their item's section is. In a
+def grouped(blocks: List[Tuple[str, Any]]) -> List[Tuple[str, str, List[Any], int]]:
+    """(heading, note, entries, how many pieces) in the laser's order. Product-named sections sit where their item's section is. In a
     keychain section with back sides every piece says "Front Name" and "Back Name" (two-sided ones first)."""
     by: Dict[str, List[Any]] = {}
     for sec, x in with_leather(blocks):
@@ -233,24 +259,25 @@ def grouped(blocks: List[Tuple[str, Any]]) -> List[Tuple[str, str, List[Any]]]:
             keys.append(sec.split("#")[0])
     place = {k: i for i, (k, _) in enumerate(TXT_SECTIONS)}
     keys.sort(key=lambda k: place.get(k.split(":")[0], len(place)))
-    out: List[Tuple[str, str, List[Any]]] = []
+    out: List[Tuple[str, str, List[Any], int]] = []
     for key in keys:
         head = TXT_HEADINGS.get(key) or key.split(":", 1)[-1]
         note = SECTION_NOTE.get(key, "")
         backs = by.get(key + "#back")
         if backs:
-            out.append((head, note, [front_and_back(f, b) for f, b in zip(by.get(key + "#front", []), backs)]
-                        + [front_and_back(x, None) for x in by.get(key, [])]))
+            both = [front_and_back(f, b) for f, b in zip(by.get(key + "#front", []), backs)] + \
+                [front_and_back(x, None) for x in by.get(key, [])]
+            out.append((head, note, both, len(both)))
         else:
-            out.append((head, note, by.get(key, [])))
+            out.append((head, note, by.get(key, []), how_many(key, by.get(key, []))))
     return out
 
 
 def build_txt(blocks: List[Tuple[str, List[str]]], pdf_name: str = "") -> str:
     """Plain text for the laser software: headings, then the names one per line (CRLF for Windows tools)."""
     parts: List[str] = []
-    for head, note, entries in grouped(out_of_combos(blocks)):
-        parts.append(f"{head} ({len(entries)})" + (f" - {note}" if note else ""))
+    for head, note, entries, count in grouped(out_of_combos(blocks)):
+        parts.append(f"{head} ({count})" + (f" - {note}" if note else ""))
         for lines in entries:
             parts.extend(lines)
         if parts[-1] != "":

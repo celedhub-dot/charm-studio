@@ -8,11 +8,18 @@ import json
 import re
 from typing import Any, Dict, List, Tuple
 
+import box_names
+
 FLOW_NAME = "Order details"
 FLOW_VERSION = "6.3"
 SLOTS = ["a", "b", "c", "d"]  # up to 4 items in a combo
 MAX_PHOTOS = 3
 FIELDS = ["item", "colour", "name", "name_two", "name_three", "back", "charm", "charm_two", "charm_three", "xname", "xcharm", "caption"]
+# Owner (31 Dec 2026): one box of pencils takes one name; more names in it are extra (Rs 20), each with its number of pencils
+WORDS_TH = {2: ("two", "2nd"), 3: ("three", "3rd"), 4: ("four", "4th"), 5: ("five", "5th")}
+MANY = "many"  # how many different names are in the box
+IN_BOX = {n: (f"box_{word}", f"box_{word}_n") for n, (word, _) in WORDS_TH.items()}  # the 2nd name's box and its pencils
+FIELDS += [MANY, *(x for pair in IN_BOX.values() for x in pair)]
 NAME_CHARS = 16  # Owner (20 Dec 2026): a name in the form is at most 16 letters
 MAX_SETS = 10  # Owner (20 Dec 2026): up to this quantity each set has its own name and charm boxes
 MAX_QTY = 50  # Owner (23 Dec 2026): the quantity goes up to 50; above MAX_SETS the further sets are one line each in a box
@@ -52,7 +59,7 @@ def _text_input(name: str, label: str, required: bool, helper: str = "") -> Dict
 # Meta allows only a few routes out of a screen, so each item step has ONE details screen: the category picked in the
 # list passes which boxes to show (visible: true/false) and the labels and note to use.
 BOXES = ["name", "name_two", "name_three", "back", "charm", "charm_two", "charm_three", "xname", "xcharm", "caption"]
-SHOW = [f"show_{b}" for b in BOXES] + ["show_note", "show_colour"]
+SHOW = [f"show_{b}" for b in BOXES] + ["show_note", "show_colour", "show_many"]
 NOT_REQUIRED = "not_required"  # the Colour box's "Not required" choice
 LISTS = ["colour_options"]  # the Colour box's choices, set by the category picked
 TEXTS = ["name_label", "note"]
@@ -87,9 +94,14 @@ def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
     show["xname"] = extras in ("paid", "name") and names > 0
     show["xcharm"] = extras == "paid" and charms > 0
     show["caption"] = extras == "caption"
+    pencils = int(c.get("pieces") or 0)
+    many = pencils > 1 and extras == "name"
+    show["xname"] = show["xname"] and not many
     what = " and ".join(x for x in (f"{names} name" + "s" * (names > 1) if names else "",
                                     f"{charms} charm" + "s" * (charms > 1) if charms else "") if x)
-    if not names and not charms:
+    if pencils:
+        note = f"1 box has {pencils} pencils and takes 1 name." + " Each extra name is Rs 20." * many
+    elif not names and not charms:
         note = "No name or charm is needed for this item."
     elif extras == "caption":
         note = (f"This item takes {what}. Gave 3 names or charms? They are free on a Caption passport cover, "
@@ -102,7 +114,7 @@ def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
         note = "Front side name, and a back side name if you like (free)."
     else:
         note = f"This item takes {what}."
-    return {**{f"show_{b}": v for b, v in show.items()}, "show_note": True,
+    return {**{f"show_{b}": v for b, v in show.items()}, "show_note": True, "show_many": many,
             "name_label": "Front side name" if extras == "sides" else "Name", "note": note,
             "show_colour": bool(c.get("colour")), "colour_options": colour_options(c) if c.get("colour") else NO_COLOURS}
 
@@ -134,6 +146,24 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = F
         out["visible"] = "`${data.show_" + b + "} && (" + wanted + ")`"
         return out
 
+    size = max([int(c.get("pieces") or 0) for c in categories], default=0)
+
+    def in_box(n: int) -> List[Dict[str, Any]]:
+        """The n-th name in one box of pencils and how many pencils it is on: shown once the customer says there are n names."""
+        name, pencils = IN_BOX[n]
+        wanted = " || ".join("(${form." + k(MANY) + "} == '" + str(q) + "')" for q in range(n, box_names.MOST_NAMES + 1))
+        shown = "`${data.show_many} && (${data.qty} == '1') && (" + wanted + ")`"
+        return [{**box(name, f"{WORDS_TH[n][1]} name (Rs 20)", "The 1st name goes on all the pencils left" if n == 2 else ""),
+                 "max-chars": NAME_CHARS, "visible": shown},
+                {"type": "Dropdown", "name": k(pencils), "label": f"Pencils: {WORDS_TH[n][1]} name", "required": False,
+                 "visible": shown, "init-value": "${data." + k(pencils) + "}",
+                 "data-source": [{"id": str(q), "title": str(q)} for q in range(1, size)]}]
+
+    how_many = [{"type": "Dropdown", "name": k(MANY), "label": "Names in this box", "required": False,
+                 "visible": "`${data.show_many} && (${data.qty} == '1')`", "init-value": "${data." + k(MANY) + "}",
+                 "data-source": [{"id": str(q), "title": "1 name (free)" if q == 1 else f"{q} names (+ Rs {20 * (q - 1)})"}
+                                 for q in range(1, box_names.MOST_NAMES + 1)]},
+                *(x for n in IN_BOX for x in in_box(n))] if size > 1 else []
     options = []
     for c in categories:
         opt: Dict[str, Any] = {"id": c["title"], "title": c["title"],
@@ -149,6 +179,7 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = F
         {"type": "TextBody", "text": "${data.note}", "visible": "${data.show_note}"},
         # Owner (23 Dec 2026): the charm chart and its box near the top, to see both without scrolling much
         box("name", "${data.name_label}"),
+        *how_many,
         box("back", "Back side name", "Optional, free"),
         *([{"type": "Image", "src": chart, "width": 455, "height": 360, "scale-type": "contain",
             "alt-text": "Charm chart", "visible": vis("charm")}] if chart else []),
@@ -286,7 +317,8 @@ def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str,
     fill item 1, 2, ... in order. Every key is sent (Meta wants all the data the first screen declares)."""
     data = {k: "" for k in ALL_KEYS}
     data["order_id"] = (order_id or "")[:60]
-    parts = [p.strip() for p in (product_name or "").split(" | ") if p.split(":", 1)[-1].strip()]
+    data.update({_key(s, MANY): "1" for s in SLOTS})
+    parts, in_box = _boxes([p.strip() for p in (product_name or "").split(" | ") if p.split(":", 1)[-1].strip()])
     tagged = [re.match(r"(?!front|back)([A-Za-z &]{2,30}?)\s*:\s*(.+)$", p, re.I) for p in parts]
     charms = [c.split(":", 1)[-1].strip() for c in re.split(r"\s*\|\s*", charm or "")]
     own = [c.split(":", 1)[0].strip().lower() if ":" in c else "" for c in re.split(r"\s*\|\s*", charm or "")]
@@ -322,6 +354,13 @@ def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str,
             more.setdefault(slot, {}).setdefault(n, ["", ""])[0] = name
         elif slot and n <= MAX_SETS and len(name) <= NAME_CHARS:  # a longer saved name is kept unless a new one is typed
             data[put(slot, n, "name")] = name
+    for i, others in in_box.items() if sets == 1 else ():  # a box of pencils with several names
+        slot = places[i][0]
+        for n, x in enumerate(others[:box_names.MOST_NAMES - 1] if slot else (), 2):
+            name, pencils = box_names.split(x)
+            data[_key(slot, MANY)] = str(n)
+            data[_key(slot, IN_BOX[n][0])] = name if len(name) <= NAME_CHARS else ""
+            data[_key(slot, IN_BOX[n][1])] = str(pencils or "")
     for i, c in enumerate(charms):
         slot, n = places[i] if i < len(places) and len(charms) == len(parts) else (
             SLOTS[i] if i < len(SLOTS) and (sets == 1 or len(charms) == 1) else "", 1)  # one charm for all: Set 1's box
@@ -332,6 +371,22 @@ def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str,
     for slot, got in more.items():
         data[_key(slot, MORE)] = "\n".join(", ".join(filter(None, got.get(n, ["", ""]))) for n in range(2, sets + 1))
     return data
+
+
+def _boxes(parts: List[str]) -> Tuple[List[str], Dict[int, List[str]]]:
+    """Names saved with their number of pencils, one place for each box: ["Asha (3 pencils)", "Ravi (7 pencils)"] ->
+    (["Asha"], {0: ["Ravi (7 pencils)"]}). A combo's come as "Pencil: Asha (3 pencils) + Ravi (7 pencils)"."""
+    out, others = [], {}
+    size = box_names.size_for([x for p in parts for x in p.split(box_names.NAMES_EACH)])
+    if not size:
+        return parts, {}
+    if not any(box_names.NAMES_EACH in p or re.match(r"[A-Za-z &]{2,30}?\s*:", p) for p in parts):
+        parts = [box_names.NAMES_EACH.join(b) for b in box_names.grouped(parts, box_names.boxes_for(parts, size), size)]
+    for p in parts:
+        first, *rest = p.split(box_names.NAMES_EACH) if box_names.size_for(p.split(box_names.NAMES_EACH)) else [p]
+        others.update({len(out): rest} if rest else {})
+        out.append(box_names.split(first)[0])
+    return out, others
 
 
 def _more_lines(raw: Any, sets: int, sig: Tuple[int, int, str]) -> Dict[int, Tuple[str, str]]:
@@ -400,6 +455,21 @@ def own_and_extra(own: str, extra: str) -> Tuple[str, str]:
     return own, "" if _plain(extra) == _plain(own) else extra
 
 
+def _in_one_box(g: Any, size: int) -> List[str]:
+    """Several names in one box of pencils: ["Name: Asha (3 pencils)", "Extra name: Ravi (4 pencils), Dev (3 pencils)"]. The
+    first name goes on the pencils that are left; when the others need all of them, it comes without a number and the bot
+    asks. A name box left blank stays as "-"."""
+    names = [g("name")] + [box_names.write(g(IN_BOX[n][0]) or "-", int(g(IN_BOX[n][1])) if g(IN_BOX[n][1]).isdigit() else 0)
+                           for n in IN_BOX if g(MANY).isdigit() and n <= int(g(MANY))]
+    names = [x for k, x in enumerate(names) if x and (k == 0 or x != "-")]
+    names = box_names.without_twins(names)
+    if len(names) < 2 or all(x.startswith("- (") or x == "-" for x in names[1:]) and not names[0].strip(" -"):
+        return [f"Name: {box_names.split(names[0])[0] if names else '-'}"]
+    split, fits = box_names.shares(names, size)
+    first = box_names.write(*split[0]) if fits else split[0][0]
+    return [f"Name: {first}", f"Extra name: {', '.join(box_names.write(*x) for x in split[1:])}"]
+
+
 def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
     """The form's answer as the message the bot reads (and staff see in Chats):
          Order form
@@ -435,6 +505,8 @@ def reply_text(response_json: str, categories: List[Dict[str, Any]]) -> str:
         charms = [x for x in (g("charm"), g("charm_two"), g("charm_three")) if x]
         if not names and not charms and sig[0] == 0 and sig[1] == 0:
             parts.append("no name or charm needed")
+        elif found and item_view(found)["show_many"] and sets == 1 and g(MANY) not in ("", "1"):
+            parts += _in_one_box(g, int(found["pieces"]))
         elif sig[2] == "sides":
             parts.append(f"Front side: {g('name') or '-'}")
             if g("back"):
@@ -518,6 +590,8 @@ def parse_items(text: str) -> List[Dict[str, str]]:
             name, *more = [x.strip() for x in name.split(" / ") if x.strip()] or [""]
             more = [x for x in more if _plain(x) != _plain(name)]
             got["xname"] = " | ".join(more + ([got["xname"]] if got["xname"] else []))
+        if box_names.counted(re.split(r"(?<=\)), ", got["xname"])):  # names in a box of pencils
+            got["xname"] = re.sub(r"(?<=pencil\)), |(?<=pencils\)), ", " | ", got["xname"])
         out.append({"title": m.group(1), **got, "name": "" if name == "-" else name,
                     "side": "" if bool(front) == bool(back) else "Front" if front else "Back"})
     return out

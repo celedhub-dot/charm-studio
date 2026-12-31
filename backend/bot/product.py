@@ -3,6 +3,7 @@ import re
 from typing import Dict, List, Optional
 
 import bot_rule
+import box_names
 import catalogue as cat
 from core import BOT_RULE, chat_catalogue_shop, chat_platform, db
 from order_ids import detect_ids
@@ -310,6 +311,11 @@ def not_a_charm(value: str) -> bool:
 
 
     # otherwise (thanks, ok, emojis, chat): stay quiet
+def box_size(fields: Dict[str, str]) -> int:
+    """The pencils in one box when the chat is about one; else 0."""
+    return next((n for i in cat.items_in(fields.get("_product") or "") if (n := box_names.pieces_in(i))), 0)
+
+
 def product_context(fields: Dict[str, str]) -> str:
     """One line for the AI about the ordered product: only which details it needs (never prices)."""
     if not fields.get("_product"):  # product unknown: the charm chart still helps turn names into numbers
@@ -324,4 +330,6 @@ def product_context(fields: Dict[str, str]) -> str:
                     "when exactly one fits; if several fit (e.g. crown = 2, 3, 4) return the word")
     if fields.get("_no_name"):
         bits.append("No name needed")
+    if size := box_size(fields):
+        bits.append(bot_rule.box_text(size))
     return ". ".join(bits)

@@ -229,6 +229,7 @@ export default function BotRuleTab() {
                 <th className="px-2 py-2">Item names</th>
                 <th className="px-2 py-2">Names</th>
                 <th className="px-2 py-2">Charms</th>
+                <th className="px-2 py-2" title="Only for an item with 1 name and no charm, such as a box of 10 pencils. 0 = not a box.">Pencils in a box</th>
                 <th className="px-2 py-2">Extras</th>
                 <th className="px-2 py-2">Colour in form</th>
                 <th className="px-2 py-2">Colours per item</th>
@@ -251,6 +252,13 @@ export default function BotRuleTab() {
                     <select className="h-10 rounded-lg border border-line bg-white px-2" value={c.charms} aria-label="Charms" onChange={(e) => setList("categories", i, { charms: Number(e.target.value) })}>
                       {NUMS.map((n) => <option key={n} value={n}>{n}</option>)}
                     </select>
+                  </td>
+                  <td className="px-2 py-2">
+                    {c.names === 1 && !c.charms ? (
+                      <Input type="number" min={0} max={100} className="w-20" value={c.pieces || 0} aria-label="Pencils in a box" onChange={(e) => setList("categories", i, { pieces: Number(e.target.value) })} />
+                    ) : (
+                      <span className="text-muted">—</span>
+                    )}
                   </td>
                   <td className="px-2 py-2">
                     <select className="h-10 max-w-[13rem] rounded-lg border border-line bg-white px-2" value={c.extras} aria-label="Extras" onChange={(e) => setList("categories", i, { extras: e.target.value })}>

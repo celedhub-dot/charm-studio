@@ -5,6 +5,7 @@ import re
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
+import box_names
 import catalogue as cat
 import order_names
 from pieces import item_label, name_parts, piece_charms, split_charms
@@ -49,6 +50,9 @@ def for_ai(names_value: str, pieces: int = 0) -> str:
     if _labelled(_parts(names_value)):
         return (f" The items have these names: {names_value}. For a changed or new name or charm return only the items the message "
                 "is about, each with its item ('Pen: Dev').")
+    if box_names.size_for(_parts(names_value)):
+        return (f" It is one box of pencils with these names, each on its own number of pencils: {' | '.join(_parts(names_value))}. For "
+                "a changed or new name or number return only the names the message is about, each with its number of pencils.")
     pieces_now = numbered(names_value, pieces)
     if not pieces_now:
         return ""
@@ -72,7 +76,7 @@ def _by_number(old: List[str], got: List[str], pieces: int) -> Optional[List[str
         full = with_sides(sides_of(name), saved, shared_side(_entries(old), ""))
         if full is None:
             return None
-        out[at - 1] = full
+        out[at - 1] = box_names.keep_number(out[at - 1], full)
     return out
 
 
@@ -138,6 +142,7 @@ def front_or_back(name: str) -> bool:
 
 def _spot(name: str, names: List[str], used: List[int], said: str, given: List[str]) -> Optional[int]:
     """The piece a corrected or added name is for."""
+    names, name = [box_names.split(x)[0] for x in names], box_names.split(name)[0]  # without their number of pencils
     here = [k for k in range(len(names)) if k not in used and names[k] != "-"]
     told = [k for k in here if _plain(names[k]) not in given and len(names[k]) > 2
             and re.search(rf"(?<!\w){re.escape(_plain(names[k]))}(?!\w)", _plain(said))]
@@ -170,6 +175,10 @@ def join_names(saved: str, new: str, said: str = "", pieces: int = 0, more: bool
         return None if out is None else " | ".join(out)
     if not saved or not new or saved == new:
         return new or saved
+    if box_names.size_for(old + got) and not _labelled(old) and not _labelled(got) and not FOR_ALL_RE.search(said):
+        names_there = [box_names.split(x)[0] for x in old if box_names.split(x)[0].casefold() in said.casefold()]
+        if not CHANGING_RE.search(said) or all(any(box_names.same(x, y) for y in got) for x in names_there):
+            return " | ".join(box_names.together(old, got))  # "4 pencils with Ravi" next to "Asha"; not "Ravi ki jagah Kabir"
     if _labelled(old) and _labelled(got):
         out = _by_item(old, got, said)
         return None if out is None else " | ".join(out)
@@ -207,7 +216,7 @@ def join_names(saved: str, new: str, said: str = "", pieces: int = 0, more: bool
         full = with_sides(sides_of(x), "" if out[at] == "-" else out[at], shared)
         if full is None:
             return None
-        out[at] = full
+        out[at] = box_names.keep_number(out[at], full)
         used.append(at)
     while len(out) > len(old) and out[-1] == "-":
         out.pop()
@@ -239,6 +248,9 @@ def grown_list(order: Any, read: str, quantity: str = "") -> str:
     """longer_list for a saved order. One saved name grows only when more pieces were ordered: a second name on one piece is
     an extra (Rs 20), kept in its own place, and an extra name or pen is never counted as another piece."""
     saved = order.get("product_name") or ""
+    new = _parts(box_names.tidy_all(read))
+    if box_names.size_for(new) and saved and not _labelled(new) and not _labelled(_parts(saved)):  # names in a box of pencils
+        return " | ".join(box_names.together(_parts(saved), new))
     full, had = longer_list(saved, read), _parts(saved)
     if had and len(_parts(full)) > len(had) and not _labelled(_parts(full)):
         extras = [_plain(x) for c in ("extra_names", "extra_pens") for x in _parts(order.get(c) or "")]

@@ -21,13 +21,18 @@ def front_back(name: str) -> Optional[Tuple[str, str]]:
 
 class PieceName(str):
     """A piece's name (Master Prompt): .extra holds names given beyond the one the piece takes (Rs 20 each, printed
-    "(extra)" until staff confirm the payment) and .back a metal keychain's back side (free)."""
+    "(extra)" until staff confirm the payment) and .back a metal keychain's back side (free). A box of pencils: .box says
+    how many pencils each of its names is on, .size how many it holds, .fits whether the customer's numbers make a full box."""
     extra: List[str] = []
     back: str = ""
+    box: List[Tuple[str, int]] = []
+    size: int = 0
+    fits: bool = True
 
-    def __new__(cls, name: str, extra: Iterable[str] = (), back: str = "") -> "PieceName":
+    def __new__(cls, name: str, extra: Iterable[str] = (), back: str = "", box: Iterable[Tuple[str, int]] = (),
+                size: int = 0, fits: bool = True) -> "PieceName":
         s = super().__new__(cls, name)
-        s.extra, s.back = [x for x in extra if x], back
+        s.extra, s.back, s.box, s.size, s.fits = [x for x in extra if x], back, list(box), size, fits
         return s
 
 

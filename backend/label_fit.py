@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Tuple
 
+import box_names
 import catalogue as cat
 from order_names import PieceName, _WHOSE_RX, _key, _same_name, caption_cover, front_back, item_names, items_of, piece_names, same_item
 
@@ -40,8 +41,11 @@ def label_takes(title: str, qty: int) -> int:
     """How many names one label takes for a product of one kind: its quantity x the pieces in one pack ("Pack of 2",
     "Passport Cover Duo"). "for Men & Women" is not a pack. A combo of different items takes one name per set."""
     qty = max(1, qty)
-    if len(cat.items_in(title) if title else []) > 1:
+    items = cat.items_in(title) if title else []
+    if len(items) > 1:
         return qty
+    if items and box_names.pieces_in(items[0]):  # "Name Pencils 10 pcs": the pencils are in one box with one name
+        return qty * max(1, sum(cat.set_counts(title).values()))
     plain = re.sub(r"^\s*\[set:[^\]]*\]\s*", "", title or "", flags=re.I)
     m = _PACK_N.search(plain)
     size = next((x for x in m.groups() if x), "1") if m else "2" if _PAIR_WORD.search(plain) else "1"
@@ -263,7 +267,36 @@ def label_pieces(orders: List[Dict[str, Any]], title: str, qty: int) -> List[Tup
         if extra != list(getattr(name, "extra", [])):
             name = PieceName(str(name), extra, getattr(name, "back", ""))
         out.append((item, o, name, n))
-    return _every_piece(out, rows, title, qty)
+    return _in_boxes(_every_piece(out, rows, title, qty), title, qty)
+
+
+def _in_boxes(pieces: List[Tuple[str, Dict[str, Any], str, int]], title: str, qty: int) -> List[Tuple[str, Dict[str, Any], str, int]]:
+    """Rule (owner, 31 Dec 2026): a box of pencils is one piece with one name; the other names in it are extra, each on its
+    own number of pencils (box_names)."""
+    counts = cat.set_counts(title)
+    for item in dict.fromkeys(p[0] for p in pieces):
+        mine = [p for p in pieces if p[0] == item]
+        given = [(x, o) for _, o, name, _ in mine for x in [str(name), *getattr(name, "extra", [])] if x.strip()]
+        names = [x for x, _ in given]
+        size = box_names.pieces_in(item) if item else box_names.size_for(names)
+        if not size:
+            continue
+        given = [(box_names.tidy(x), o) for x, o in given]  # typed by the team: "Ravi 4 pencils"
+        names = [x for x, _ in given]
+        n = max(1, qty) * next((c for i, c in counts.items() if same_item(i, item)), 1)
+        out: List[Tuple[str, Dict[str, Any], str, int]] = []
+        for box in box_names.boxes(names, n, size):
+            o = next((o for x, o in given if box and _same_name(box_names.split(x)[0], box_names.split(box[0])[0])), mine[-1][1])
+            split, fits = box_names.shares(box, size) if box else ([], True)
+            name = PieceName(split[0][0] if box else "", box[1:], box=split, size=size, fits=fits)
+            last = out[-1] if out else None
+            if last and last[1] is o and last[2] == name and last[2].extra == name.extra and last[2].box == name.box:
+                out[-1] = (*last[:3], last[3] + 1)
+            else:
+                out.append((item, o, name, 1))
+        at = pieces.index(mine[0])
+        pieces = pieces[:at] + out + [p for p in pieces[at:] if p[0] != item]
+    return pieces
 
 
 def _every_piece(pieces: List[Tuple[str, Dict[str, Any], str, int]], rows: List[Dict[str, Any]], title: str,

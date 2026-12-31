@@ -188,11 +188,16 @@ def clean(rule: Dict[str, Any]) -> Dict[str, Any]:
             extras = row.get("extras") if row.get("extras") in EXTRAS else "none"
             if extras == "paid" and not charms:
                 extras = "name"  # Owner (31 Dec 2026): an item without a charm (Pencil) never offers an extra one
+            try:  # Owner (31 Dec 2026): a pencil box holds 10 pencils and takes 1 name; other names on some of them are extra
+                pieces = max(0, min(100, int((row.get("pieces") if "pieces" in row else 10 * ("pencil" in title.casefold())) or 0)))
+            except (TypeError, ValueError):
+                raise ValueError(f"'{title}': the pencils in a box must be a number (0: not a box).") from None
+            pieces = pieces if names == 1 and not charms and pieces > 1 else 0
             sheet = next((d for d in DEFAULT["categories"] if d["title"].casefold() == title.casefold()), {})
             colours = row.get("colours") if "colours" in row else sheet.get("colours", "")
             cats.append({"title": title, "description": _one_line(row.get("description"), 20),
                          "items": _one_line(row.get("items"), 600), "names": names, "charms": charms,
-                         "extras": extras,
+                         "extras": extras, "pieces": pieces,
                          "colour": bool(row.get("colour") if "colour" in row else sheet.get("colour", False)),
                          "colours": "\n".join(x for x in (_one_line(ln, 300) for ln in str(colours or "").splitlines()) if x)[:3000],
                          "remarks": _text(row.get("remarks"), 500)})
@@ -220,23 +225,31 @@ def menu_rows(rule: Dict[str, Any], editable: bool, returning: bool) -> List[Dic
 QUERY_REASON = {"missing": "order_problem", "damaged": "complaint", "return": "cancellation_refund"}
 
 
+def box_text(pieces: int) -> str:
+    """How the AI writes different names in one box of pencils (box_names)."""
+    return (f"One box has {pieces} pencils and takes 1 name, which goes on all of them ('{pieces} pencils' is one box, not a quantity of "
+            f"{pieces}). For different names in one box write how many pencils after each name: 'Asha ({pieces // 2} pencils) | Ravi "
+            f"({pieces - pieces // 2} pencils)'; a name for the rest gets no number, and when they don't say how many, write only the names.")
+
+
 def ai_text(rule: Dict[str, Any]) -> str:
     """What the bot's AI is told from the BOT Rule (the app itself sends the menu and the form)."""
     lines = ["Shop's BOT Rule (the app sends the start menu and the order form itself; use this for your replies):"]
     lines += [f"- {t}" for t in rule.get("rule_text") or []]
     lines.append("- Never ask the customer for a screenshot; ask for the Order ID (a screenshot they send is still read).")
     for c in rule.get("categories") or []:
-        lines.append(f"- {c['title']}: {c['names']} name, {c['charms']} charm included. {EXTRAS.get(c['extras'], '')}. "
+        box = box_text(c["pieces"]) + " " if c.get("pieces") else ""
+        lines.append(f"- {c['title']}: {c['names']} name, {c['charms']} charm included. {box}{EXTRAS.get(c['extras'], '')}. "
                      f"{c.get('remarks') or ''}".strip())
     if (rule.get("instructions") or "").strip():
         lines.append("Owner's extra instructions: " + rule["instructions"].strip())
     return "\n".join(lines)
 
 
-def item_rules(rule: Dict[str, Any], items_in) -> Tuple[set, Dict[str, int]]:
-    """(items with no extra option, charms included per item) from the categories. items_in reads item types from a
-    name, e.g. 'MK Keychain' -> [leather keychain]."""
-    no_extra, charms = set(), {}
+def _kinds(rule: Dict[str, Any], items_in) -> List[Tuple[Dict[str, Any], str]]:
+    """Every category with each of its item types. items_in reads item types from a name, e.g. 'MK Keychain' ->
+    [leather keychain]."""
+    out = []
     # an item type belongs to the category named after it: an item moved to another category changes nothing for the rest
     owner = {k: c["title"] for c in reversed(rule.get("categories") or []) for k in items_in(c["title"])}
     for c in rule.get("categories") or []:
@@ -247,13 +260,23 @@ def item_rules(rule: Dict[str, Any], items_in) -> Tuple[set, Dict[str, int]]:
                     kinds.append(k)
         if any(k.endswith("pen") for k in kinds):
             kinds += [k for k in ("pen", "glitter pen", "metal pen") if k not in kinds]
-        for k in kinds:
-            if owner.get(k, c["title"]) != c["title"]:
-                continue
-            charms.setdefault(k, c["charms"])
-            if c["extras"] == "none":
-                no_extra.add(k)
+        out += [(c, k) for k in kinds if owner.get(k, c["title"]) == c["title"]]
+    return out
+
+
+def item_rules(rule: Dict[str, Any], items_in) -> Tuple[set, Dict[str, int]]:
+    """(items with no extra option, charms included per item) from the categories."""
+    no_extra, charms = set(), {}
+    for c, k in _kinds(rule, items_in):
+        charms.setdefault(k, c["charms"])
+        if c["extras"] == "none":
+            no_extra.add(k)
     return no_extra, charms
+
+
+def box_sizes(rule: Dict[str, Any], items_in) -> Dict[str, int]:
+    """The items sold as a box of pieces with one name: {"pencil y1": 10}."""
+    return {k: c["pieces"] for c, k in _kinds(rule, items_in) if c.get("pieces")}
 
 
 # Rule (BOT Rule sheet): each item's colours, e.g. "MK Wallet: Black, Blue, Brown". Categories marked colour: yes show a

@@ -15,6 +15,27 @@ export function PageHeader({ title, subtitle, actions }) {
   );
 }
 
+const PENCILS = /^(.*?)\s*\((\d+) (pencils?)(, paid)?\)$/;
+
+/** The name on the product. A box of pencils with several names: each name on its own line with its number of pencils,
+ *  and (extra) after a name that waits for its Rs 20. */
+export function NameOnProduct({ order }) {
+  const names = (order.product_name || "").split("|").map((x) => x.trim()).filter(Boolean);
+  if (!names.some((x) => PENCILS.test(x))) return order.product_name || <span className="text-muted">—</span>;
+  const waiting = (order.extra_names || "").split("|").map((x) => x.trim());
+  return names.map((x, i) => {
+    const [, name, count, unit] = x.match(PENCILS) || [x, x];
+    return (
+      // eslint-disable-next-line react/no-array-index-key
+      <span key={i} className="block">
+        {name}
+        {count && ` - ${count} ${unit}`}
+        {waiting.includes(x) && <span className="font-semibold text-amber-700"> (extra)</span>}
+      </span>
+    );
+  });
+}
+
 export function StatCard({ label, value, icon: Icon, tone = "forest", hint, testId }) {
   return (
     <div data-testid={testId} className="hover-lift rounded-2xl border border-line bg-white p-5 shadow-card">

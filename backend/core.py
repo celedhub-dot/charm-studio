@@ -18,6 +18,7 @@ from dotenv import load_dotenv
 from fastapi import HTTPException
 
 import bot_rule
+import box_names
 import catalogue as cat
 import employees
 from security import SecretBox
@@ -292,6 +293,8 @@ def apply_bot_rule(rule: Dict[str, Any]) -> None:
     cat.NO_EXTRA.update(no_extra)
     RULE_CHARMS.clear()
     RULE_CHARMS.update(included)
+    box_names.PIECES.clear()
+    box_names.PIECES.update(bot_rule.box_sizes(BOT_RULE, cat.items_in))
 
 
 apply_bot_rule({})

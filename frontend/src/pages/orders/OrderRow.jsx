@@ -1,6 +1,6 @@
 import { Link } from "react-router";
 import { ChatCenteredText, Check, PaperPlaneRight, PencilSimple, SealCheck, Trash, X } from "@phosphor-icons/react";
-import { SourceBadge } from "../../components/common";
+import { NameOnProduct, SourceBadge } from "../../components/common";
 import { Input, TR, TD } from "../../components/ui/primitives";
 import { ConfirmDialog } from "../../components/ui/overlays";
 import { Button } from "../../components/ui/button";
@@ -50,7 +50,7 @@ export function OrderRow({ order: o, owner, can, onEdit, onExtra, onConfirm, onD
         </span>
       </TD>
       <TD className="max-w-[200px]" title={o.product_name}>
-        <span className="line-clamp-3">{o.product_name || <span className="text-muted">—</span>}</span>
+        <span className={/ pencils?(, paid)?\)/.test(o.product_name) ? "" : "line-clamp-3"}><NameOnProduct order={o} /></span>
         {o.caption && <span className="mt-0.5 block whitespace-pre-line text-[11px] text-muted" title="Caption">{o.caption}</span>}
       </TD>
       <TD className="max-w-[90px]">{o.colour || <span className="text-muted">—</span>}</TD>

@@ -7,6 +7,7 @@ import pymupdf as fitz
 from fastapi import HTTPException
 
 import bot_rule
+import box_names
 import catalogue as cat
 import label_fit
 import label_text
@@ -368,7 +369,7 @@ def extra_pen_lines(rows: List[Dict[str, Any]]) -> Tuple[List[str], bool]:
 def piece_extras(item: str, o: Dict[str, Any], name: str, charm: str, n: int) -> Tuple[List[str], List[str]]:
     """Rule (Master Prompt): only the names and charms the SKU's items take are used; the ones beyond are extra
     (Rs 20 each). (extra names, extra charms) of one piece row; charms already paid for are not extra."""
-    names = list(getattr(name, "extra", []))
+    names = [x for x in getattr(name, "extra", []) if not box_names.paid(x)]  # "Ravi (4 pencils, paid)": paid for earlier
     if item in cat.NO_EXTRA:
         return [], []  # Rule (BOT Rule sheet): no extra option on this item: the first name and charm are used
     if not charm or _PAID.strip() in charm or not item or not cat.NEEDS.get(item, (True, True))[1]:
@@ -482,6 +483,9 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         each_charm = split_charms(charm) if len(totals) > 1 and qty > 1 and per_set == 1 and "extra)" not in charm else []
         if len(each_charm) != n or n < 2:
             each_charm = []
+        box = getattr(name, "box", [])  # a box of pencils: which name is on how many of them
+        if box and not name.fits and (note := f"Check pencils: the numbers don't make a box of {name.size}") not in unsure:
+            unsure.append(note)
         for j in range(n):
             if each_charm:
                 charm = each_charm[j]
@@ -493,6 +497,10 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
                 line += f"  Name - {shown}"
                 if charm and charm != "-" and (not item or cat.NEEDS.get(item, (True, True))[1] or "logo" in charm.lower()):
                     line += f"  Charm - {one_line(charm)}"
+                if len(box) == 1:
+                    line = f"{pname}  Name - {one_line(name)} (all {box[0][1]} pencils)"
+                elif box:
+                    line = f"{pname} ({name.size} pencils)"
             shown_colour = bot_rule.label_colour(BOT_RULE, pname, item, colour, cat.items_in) if colour else ""
             if shown_colour == bot_rule.CHECK_COLOUR:
                 shown_colour += f" ({truncate(colour, 40)})"  # what the customer asked for
@@ -500,7 +508,9 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
                 shown_colour = f"{bot_rule.CHECK_COLOUR} ({truncate(colour, 40)}, out of stock)"
             if shown_colour:
                 line += f"  Colour - {shown_colour}"
-            sets[min(k, len(sets) - 1)] += [Big(line)] + caption
+            each_name = [f"{one_line(x)} - {p} {box_names.word(p)}" + ("" if not b else _PAID if paid or box_names.paid(name.extra[b - 1]) else " (extra)")
+                         for b, (x, p) in enumerate(box)] if len(box) > 1 else []
+            sets[min(k, len(sets) - 1)] += [Big(line), *map(Big, each_name)] + caption
     pens, pens_due = extra_pen_lines(rows)
     extra_due = extra_due or pens_due
     lines: List[str] = [PANEL_NOTE]
@@ -513,6 +523,8 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
         lines.append(Alert(NOT_CAPTION_NOTE))
     lines += [Alert(x) for x in unsure]
     saved_qty = [int(o["quantity"]) for o in rows if str(o.get("quantity") or "").strip().isdigit()]
+    if any(getattr(name, "box", []) and int(q) == name.size * max(1, qty) for *_, name, _n in pieces for q in saved_qty):
+        saved_qty = []  # "10" for a box of 10: the pencils, not 10 boxes
     if len(rows) == 1 and saved_qty and saved_qty[0] > qty and len(order_names.piece_names(rows[0])) == 1 and total == qty:
         lines.append(f"Check: order saved as Qty {saved_qty[0]}, label is Qty {qty}")
     elif len(totals) > 1 and saved_qty and max(saved_qty) > qty and any(len(order_names.piece_names(o)) > qty for o in rows):
@@ -530,6 +542,15 @@ def product_stamp(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
     if notes:
         lines.append(f"Notes: {label_note(notes)}")
     return (f"CUSTOMISATION\tQty: {qty}", lines, GREEN)
+
+
+def places_in_row(names: List[str], nth: int, of: int, pieces: List[Any], blanks: bool) -> Dict[str, int]:
+    """Where a piece's name is among the names of its row. A box of pencils can hold several of them, so the name of a box
+    that has none yet comes after all the others."""
+    if any(getattr(x, "box", []) for x in pieces):
+        named = sum(1 for x in pieces if one_line(x))
+        return {"at": nth if nth < named else len(names) + nth - named, "of": len(names) + of - named if blanks else 0}
+    return {"at": nth, "of": of if blanks else 0}
 
 
 def label_details(rows: List[Dict[str, Any]], title: str, qty: int, listing: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -614,7 +635,9 @@ def label_details(rows: List[Dict[str, Any]], title: str, qty: int, listing: Opt
                     "extra_names": [one_line(x) for x in x_names], "extra_charms": x_charms,
                     "not_caption": bool(o.get("_not_caption")) and item == "passport cover",
                     # its place among the names of a shared row ("Asha | - | Ravi"), and how many places there are
-                    **({"at": nth, "of": parts[(key(o), item)] if (key(o), item) in blanks else 0} if shared else {}),
+                    **(places_in_row(names, nth, parts[(key(o), item)], [x for i, r, x, _ in split if r is o and i == item],
+                                     (key(o), item) in blanks) if shared else {}),
+                    **({"in_box": ", ".join(box_names.write(one_line(x), k) for x, k in name.box)} if len(getattr(name, "box", [])) > 1 else {}),
                     **({"set": in_set} if in_set else {}), **({"pieces": _n} if "name" in need and _n > 1 else {})})
     return out
 

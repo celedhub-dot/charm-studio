@@ -92,8 +92,8 @@ async def ask_extra_payment(cfg: Dict[str, Any], customer: str, order_id: str, l
     return True
 
 
-async def nothing_to_pay(biz: str, customer: str, order_id: str) -> None:
-    """The customer doesn't want the extra pen any more: with nothing left to pay on the order, the open payment query says
+async def nothing_to_pay(biz: str, customer: str, order_id: str, what: str = "pen") -> None:
+    """The customer doesn't want the extra pen (or name) any more: with nothing left to pay on the order, the open payment query says
     so and no screenshot is waited for. It stays open for the team (nothing closes on its own); one with a screenshot is
     left as it is."""
     rows = await db().fetch("SELECT extra_names, extra_charms, extra_pens, extra_paid FROM orders WHERE channel=$1 AND customer_phone=$2 "
@@ -103,7 +103,7 @@ async def nothing_to_pay(biz: str, customer: str, order_id: str) -> None:
     if await db().fetchval("SELECT 1 FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2 AND inquiry_status IN ('open','in_progress') "
                            "AND inquiry_topic='payment' AND inquiry_option='extra' AND inquiry_order_id=$3 AND NOT inquiry_photos",
                            biz, customer, order_id):
-        words = "No extra pen wanted any more: nothing to pay"
+        words = f"No extra {what} wanted any more: nothing to pay"
         await flag_query(biz, customer, {"topic": "change", "details": words}, order_id, f"{words} (order {order_id})")
 
 

@@ -1,4 +1,5 @@
 import { ArrowCounterClockwise, CheckCircle, Eye, HandPointing, MinusCircle, PencilSimple, Plus, Trash, WarningCircle } from "@phosphor-icons/react";
+import { NameOnProduct } from "../../components/common";
 import { Badge } from "../../components/ui/primitives";
 import { Button } from "../../components/ui/button";
 import { cn } from "../../lib/utils";
@@ -56,7 +57,7 @@ export default function PageCard({ p, st, order, chat, onOpen, onPreview, onRemo
       {order && <BulkNote page={p} manual={st === "manual"} />}
       {order ? (
         <div className="rounded-xl border border-forest/15 bg-forest-50/60 p-3 text-sm">
-          <div className="break-words"><span className="text-muted">Name:</span> {order.product_name || "—"}</div>
+          <div className="break-words"><span className="text-muted">Name:</span> <NameOnProduct order={order} /></div>
           {order.caption && <div className="whitespace-pre-line text-xs text-muted">{order.caption}</div>}
           <div className="truncate"><span className="text-muted">Charm:</span> {order.charm || "—"}
             {order.colour && <span className="text-muted"> · {order.colour}</span>}

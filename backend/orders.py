@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+import box_names
 import order_names
 import label_orders
 from all_labels import uploaded_labels
@@ -40,7 +41,7 @@ def build_order(data: Dict[str, Any]) -> Dict[str, Any]:
     source = str(data.get("source") or "manual")
     if source not in SOURCES:
         source = "manual"
-    name = str(data.get("product_name") or "").strip()
+    name = box_names.tidy_all(str(data.get("product_name") or "").strip())
     return {
         "id": str(uuid.uuid4()),
         "order_id": clean_order_id(data.get("order_id"), data.get("channel")),  # "#3571 2345..." / "Order#3571..." -> "35712345..."
@@ -119,6 +120,32 @@ async def upsert_learning(kind: str, key: str, question: str, answer: str, examp
         str(uuid.uuid4()), kind, f"{kind}:{key}"[:400], question[:600], answer[:1200], example[:600], max(1, int(times)), replace)
 
 
+async def settle_boxes(channel: str, customer: str, order_id: str, before: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Rule (owner, 31 Dec 2026): names for one box of pencils written in the chat, each with its number of pencils ("Asha - 5
+    pencils, Ravi - 5 pencils"): the first name is the box's own, the others wait on the order for Rs 20 each. before: what a
+    row held until now (id -> names). {"names": {row id: names}, "waiting": the names to pay for, "note": what to ask}."""
+    out: Dict[str, Any] = {"names": {}, "waiting": "", "note": ""}
+    for r in await db().fetch(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 "
+                              "ORDER BY created_at, id", channel, customer, order_id) if box_names.PIECES else []:
+        size = box_names.pieces_in((order_names.items_of(dict(r)) or [""])[0])
+        names = box_names.names_in(box_names.tidy_all(r["product_name"] or "", bool(size)))
+        asked = box_names.names_in(r["extra_names"] or "")
+        size = size or box_names.size_for(names) or box_names.size_for(asked)
+        if not names or not size or not box_names.counted(names) and not box_names.counted(asked):
+            continue  # names without a number: the label's quantity decides which are extra
+        old = box_names.names_in((before or {}).get(r["id"], r["product_name"]) or "")
+        kept, owed, fits = box_names.settle(names, box_names.boxes_for(names, size, r["quantity"] or ""), size, old, r["extra_paid"])
+        full, wait = " | ".join(kept), " | ".join(owed)
+        pens = [x if x.endswith(_PAID) or not (r["extra_paid"] and owed) else x + _PAID for x in pen_names(r["extra_pens"])]
+        if (full, wait) != (r["product_name"], r["extra_names"]):
+            await db().execute("UPDATE orders SET product_name=$2, extra_names=$3, extra_paid=$4, extra_pens=$5 WHERE id=$1",
+                               r["id"], full, wait, r["extra_paid"] and not owed, " | ".join(pens))
+        out["names"][r["id"]] = full
+        out["waiting"] = " | ".join(filter(None, (out["waiting"], wait)))
+        out["note"] = out["note"] or ("" if fits else box_names.numbers_note(size))
+    return out
+
+
 class ExtraCharmsIn(BaseModel):
     confirm: bool  # true: payment confirmed, the extra charms go on the label; false: drop them
 
@@ -144,7 +171,11 @@ async def confirm_extra_charms(oid: str, payload: ExtraCharmsIn):
         charm = ", ".join(filter(None, (" | ".join(parts), "; ".join(rest) + _PAID if rest else "")))
     else:  # dropped: the order is made with the included names only
         drop = [x.strip() for x in row["extra_names"].split("|") if x.strip()]
+        parts = order_names.piece_names(dict(row))
+        size = box_names.size_for(parts)
         name, charm = drop_names(name, charm, drop)
+        if size:  # the box's own name is on all the pencils that are left again
+            name = " | ".join(box_names.dropped(parts, drop, size, row["quantity"] or ""))
         if one_line(row["caption"]) in drop:
             await db().execute("UPDATE orders SET caption='' WHERE id=$1", oid)
         # the same item's other rows (an earlier form) can hold the dropped name too
@@ -163,7 +194,8 @@ async def confirm_extra_charms(oid: str, payload: ExtraCharmsIn):
     updated = await db().fetchrow(
         f"UPDATE orders SET charm = $2, product_name = $3, extra_charms = '', extra_names = '', extra_paid = $4, "
         f"extra_pens = $5 "  # paid pens stay on the label as "(paid for extra)", also when a later one is dropped
-        f"WHERE id = $1 RETURNING {ORDER_SELECT}", oid, charm, name, payload.confirm or bool(paid_pens),
+        f"WHERE id = $1 RETURNING {ORDER_SELECT}", oid, charm, name,
+        payload.confirm or bool(paid_pens) or any(map(box_names.paid, order_names.piece_names({"product_name": name}))),
         " | ".join(x.removesuffix(_PAID) for x in pen_names(row["extra_pens"])) if payload.confirm else paid_pens)
     return row_dict(updated)
 

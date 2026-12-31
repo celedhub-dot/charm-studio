@@ -3,6 +3,7 @@ import re
 import uuid
 from typing import Any, Dict, List, Optional
 
+import box_names
 import catalogue as cat
 import order_names
 from core import BOT_RULE, ORDER_SELECT, SETTINGS, db, row_dict
@@ -12,7 +13,7 @@ from pieces import (
     EXTRA_CHARM_NOTE, KEEP_NOTES, OFF_CHART_REPLY, capitalize_engraving_name, charms_by_name, clean_caption, combo_charms, combo_names,
     item_label, item_takes_charm, limit_charms, name_parts, piece_charms, whole,
 )
-from orders import insert_order
+from orders import insert_order, settle_boxes
 from form_sync import order_form_id
 from bot.words import bot_text, fill_template
 from bot.language import localize_reply
@@ -63,6 +64,13 @@ async def save_order(msg: Message) -> bool:
             order["colour"] = shown["colour"] or order.get("colour") or ""
             if shown["extra"]:
                 waiting.append("form")
+            order.update(_waiting=shown["waiting"], _note=shown["note"])
+    else:  # different names in one box of pencils: the ones beyond the box's own name are Rs 20 each
+        box = await settle_boxes(biz, customer, order["order_id"])
+        waiting += [box["waiting"]] * bool(box["waiting"])
+        order = {**order, "_waiting": box["waiting"], "_note": box["note"]}
+        if not names:
+            order["product_name"] = box["names"].get(order.get("id"), order["product_name"])
     await _confirm(msg, order, await _summary(msg, order, shown, waiting), waiting)
     return True
 
@@ -187,7 +195,7 @@ async def _summary(msg: Message, order: Dict[str, Any], shown: Optional[Dict[str
         {
             "shop_name": (SETTINGS.get("shop") or {}).get("shop_name", ""),
             "order_id": order["order_id"],
-            "name": "\n" + sets_text(shown) if sets else order["product_name"] or "-",
+            "name": "\n" + sets_text(shown) if sets else box_names.told(order["product_name"] or "-", order.get("_waiting") or ""),
             "charm": charms_by_name(order["product_name"], order["charm"]) or "-",
             "notes": order["notes"] or "-",
             "colour": order.get("colour") or "-",
@@ -196,6 +204,8 @@ async def _summary(msg: Message, order: Dict[str, Any], shown: Optional[Dict[str
     )
     if shown and shown["check"]:
         summary += "\n" + shown["check"] + ". " + await localize_reply(OFF_CHART_REPLY, language)
+    if order.get("_note"):
+        summary += "\n\n" + await localize_reply(order["_note"], language)
     if order.get("caption"):
         summary += "\nCaption: " + order["caption"].replace("\n", " / ")
     if fields.get("_extra_pens") and order.get("id"):

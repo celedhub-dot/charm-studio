@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+import box_names
 import catalogue as cat
 import customers
 import label_orders
@@ -372,6 +373,8 @@ async def update_order(oid: str, patch: OrderPatch):
     if "order_id" in changes:
         channel = changes.get("channel") or await db().fetchval("SELECT channel FROM orders WHERE id = $1", oid)
         changes["order_id"] = clean_order_id(changes["order_id"], channel)  # Rule: order IDs are always saved clean
+    if "product_name" in changes:
+        changes["product_name"] = box_names.tidy_all(changes["product_name"])  # "Ravi 4 pencils" -> "Ravi (4 pencils)"
     if "caption" in changes:
         changes["caption"] = clean_caption(changes["caption"])
     if "order_date" in changes:

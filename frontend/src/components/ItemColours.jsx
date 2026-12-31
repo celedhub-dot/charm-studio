@@ -162,6 +162,27 @@ export function CategorySelect({ data, value, onChange, onData, emptyLabel = "Ch
   );
 }
 
+/** An item sold as a box of pencils: how many are in it, and what a second name costs. */
+function BoxOfPieces({ category }) {
+  if (!category?.pieces) return null;
+  const rows = [
+    ["Pieces in one box", `${category.pieces} pencils`],
+    ["Name", "1 name a box"],
+    ["Charm", "No"],
+    ["Extra name", category.extras === "name" ? "Rs 20 each, with number of pencils" : "No"],
+  ];
+  return (
+    <dl className="rounded-lg border border-line px-3 py-2 text-sm" data-testid="box-of-pieces">
+      {rows.map(([what, value]) => (
+        <div key={what} className="flex gap-3 py-0.5">
+          <dt className="w-36 shrink-0 text-muted">{what}</dt>
+          <dd className="font-medium text-ink">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 /** Change an item's main category and colours. `item` is a row of getItemColours().items; null = closed. */
 export function ItemColourDialog({ item, data, onClose, onData }) {
   const [category, setCategory] = useState("");
@@ -199,6 +220,7 @@ export function ItemColourDialog({ item, data, onClose, onData }) {
           <Label>Main category</Label>
           <CategorySelect data={data} value={category} onChange={setCategory} onData={onData} />
         </div>
+        <BoxOfPieces category={data?.categories.find((c) => c.title === category)} />
         <div className="space-y-1.5">
           <Label>Colours available</Label>
           <ColourPicker value={colours} onChange={setColours} palette={data?.colours || []} />
@@ -244,6 +266,8 @@ export default function ItemColours({ data, onData }) {
       return words.every((w) => text.includes(w));
     });
   }, [data, category, q]);
+
+  const boxes = Object.fromEntries((data?.categories || []).map((c) => [c.title, c.pieces]));
 
   return (
     <Card data-testid="item-colours">
@@ -306,6 +330,7 @@ export default function ItemColours({ data, onData }) {
                       <TD className="font-medium">
                         {i.name}
                         {i.also.length > 0 && <span className="block text-xs font-normal text-muted">also {i.also.join(", ")}</span>}
+                        {boxes[i.category] > 0 && <span className="block text-xs font-normal text-muted">1 box = {boxes[i.category]} pencils, 1 name</span>}
                       </TD>
                       <TD className="text-xs">
                         <ColourList item={i} />
