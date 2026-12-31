@@ -1,7 +1,7 @@
 """Put a backup into an EMPTY schema.  python scripts/restore.py <charm-YYYY-MM-DD.zip> <schema> [--files]
 
 Uses DATABASE_URL from backend/.env (point it at the new database after a loss, with schema "public"). It refuses a
-schema that already has orders or messages, so it can't write over live data. --files also puts the team photos back."""
+schema that already has orders or messages, so it can't write over live data. --files also puts the team's and the product photos back."""
 import asyncio
 import json
 import os
@@ -23,6 +23,7 @@ async def main(path: Path, schema: str, files: bool) -> dict:
     load_dotenv(HERE / ".env")
     conn = await asyncpg.connect(os.environ["DATABASE_URL"], statement_cache_size=0, timeout=60, command_timeout=900,
                                  server_settings={"search_path": schema})
+    missing = []
     try:
         await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
         for t in ("orders", "wa_messages", "account"):
@@ -50,6 +51,18 @@ async def main(path: Path, schema: str, files: bool) -> dict:
                             await conn.execute(f'INSERT INTO "{schema}".team_files (id, data, mime, name, size, created_at) '
                                                "VALUES ($1,$2,$3,$4,$5,$6)", f["id"], src.read_bytes(), f["mime"], f["name"],
                                                f["size"], datetime.fromisoformat(f["created_at"]))
+                        else:
+                            missing.append(src.name)
+                    # backups up to 31 Dec 2026 hold the product photos as a table
+                    for f in json.loads(z.read("product_photos.json")) if "product_photos.json" in z.namelist() else []:
+                        src = path.parent / "product photos" / f["name"]
+                        if src.exists():
+                            await conn.execute(f'INSERT INTO "{schema}".product_photo_files (name, data, at) VALUES ($1,$2,$3)',
+                                               f["name"], src.read_bytes(), datetime.fromisoformat(f["at"]))
+                        else:
+                            missing.append(src.name)
+        if missing:
+            print(f"{len(missing)} photos or files are not in the backup folder, for example {missing[0]}")
         return counts
     finally:
         await conn.close()
