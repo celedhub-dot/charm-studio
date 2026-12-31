@@ -20,7 +20,7 @@ load_dotenv(BACKEND / ".env")
 import backup  # noqa: E402
 import restore  # noqa: E402
 
-FROM, TO = (f"charm_test_backup_{x}_{secrets.token_hex(4)}" for x in ("a", "b"))
+FROM, TO, OLD = (f"charm_test_backup_{x}_{secrets.token_hex(4)}" for x in "abc")
 SQL = (BACKEND / "schema.sql").read_text(encoding="utf-8")
 passed = 0
 
@@ -37,7 +37,7 @@ def layouts():
     check(backup.unknown(SQL, known) == [], "today's layout knows its tables, and the columns added later")
     check(backup.unknown(SQL, {"packet_scans": ["code", "weight"], "new_table": ["x"]}) == ["packet_scans.weight", "new_table"], "a new column and a new table are noticed")
     old = SQL[:SQL.index("CREATE TABLE IF NOT EXISTS packet_scans")]
-    check(backup.unknown(old, known) == ["packet_scans"], "an older layout is noticed (backups of 28 to 31 Dec 2026 had one)")
+    check(backup.unknown(old, known) == ["packet_scans"], "an older layout is noticed (some backups of December 2026 had one)")
     check(backup.unknown(backup.live_layout(known), known) == [], "the backup picks a layout that knows them")
 
 
@@ -72,10 +72,18 @@ async def main():
             await do("UPDATE product_photo_files SET data = $2 WHERE name = $1", f"{2:024x}.jpg", b"\xff\xd8better")
             await do("INSERT INTO product_photo_files (name, data) VALUES ($1, $2)", f"{9:024x}.jpg", b"\xff\xd8new")
             check((await backup.main(folder, FROM))["new_photos"] == 2, "a new photo and a changed one are read")
+            old = folder / "old layout.zip"
+            with zipfile.ZipFile(next(folder.glob("charm-*.zip"))) as z, zipfile.ZipFile(old, "w") as new:
+                for n in z.namelist():
+                    new.writestr(n, SQL[:SQL.index("CREATE TABLE IF NOT EXISTS packet_scans")] if n == "schema.sql" else z.read(n))
+            await restore.main(old, OLD, True)
             await restore.main(next(folder.glob("charm-*.zip")), TO, True)
             was, got = await rows(c, FROM), await rows(c, TO)
             was["app_settings"] = got["app_settings"] = []  # the time of the last backup is noted after it
             check(set(was) == set(got) and [t for t in was if was[t] != got[t]] == [], "put back: every table, row, file and photo is the same", [t for t in was if was[t] != got.get(t)])
+            before = await rows(c, OLD)
+            before["app_settings"] = []
+            check(before == got, "a backup whose own layout is too old is put back the same way")
             try:
                 await restore.main(next(folder.glob("charm-*.zip")), FROM, True)
                 refused = False
@@ -90,7 +98,7 @@ async def main():
                 said = str(e)
             check("packet_scans.made_up_column" in said and next(folder.glob("charm-*.zip")).stat().st_size > 0, "a layout that is too old: the data is saved, and the backup says that it failed", said)
         finally:
-            for s in (FROM, TO):
+            for s in (FROM, TO, OLD):
                 await c.execute(f'DROP SCHEMA IF EXISTS "{s}" CASCADE')
             await c.close()
 

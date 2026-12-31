@@ -14,6 +14,8 @@ from pathlib import Path
 import asyncpg
 from dotenv import load_dotenv
 
+from backup import live_layout, unknown
+
 HERE = Path(__file__).resolve().parents[1]
 
 
@@ -32,14 +34,18 @@ async def main(path: Path, schema: str, files: bool) -> dict:
                 raise SystemExit(f"{schema}.{t} already has data. Nothing was changed.")
         with zipfile.ZipFile(path) as z:
             counts = json.loads(z.read("counts.json"))
-            await conn.execute(z.read("schema.sql").decode("utf-8"))
+            layout, columns = z.read("schema.sql").decode("utf-8"), {}
+            for t in counts:
+                with z.open(f"{t}.csv") as raw:
+                    columns[t] = raw.readline().decode("utf-8").strip().replace('"', "").split(",")
+            if unknown(layout, columns):  # the backups of 26, 30 and 31 Dec 2026 hold newer tables than their schema.sql
+                layout = live_layout(columns)
+            await conn.execute(layout)
             async with conn.transaction():
                 for t in counts:
-                    with z.open(f"{t}.csv") as raw:
-                        cols = raw.readline().decode("utf-8").strip().split(",")
                     await conn.execute(f'DELETE FROM "{schema}"."{t}"')  # only rows the schema itself just added
                     with z.open(f"{t}.csv") as raw:
-                        await conn.copy_to_table(t, schema_name=schema, source=raw, columns=[c.strip('"') for c in cols],
+                        await conn.copy_to_table(t, schema_name=schema, source=raw, columns=columns[t],
                                                  format="csv", header=True)
                     got = await conn.fetchval(f'SELECT count(*) FROM "{schema}"."{t}"')
                     if got != counts[t]:
