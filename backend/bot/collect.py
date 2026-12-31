@@ -391,7 +391,7 @@ async def late_details(msg: Message) -> bool:
     else:
         late = fields
     before = {r["id"]: r["product_name"] for r in await db().fetch(
-        "SELECT id, product_name FROM orders WHERE channel=$1 AND customer_phone=$2 AND product_name LIKE '% pencil%'", biz, customer)}
+        "SELECT id, product_name FROM orders WHERE channel=$1 AND customer_phone=$2 AND product_name LIKE '% pencil%'", biz, customer)} if box_names.PIECES else {}
     updated = await fill_late_details(biz, customer, late, corrections=(msg.understood or msg.labelled) if msg.ids else ())
     if not updated:
         return False

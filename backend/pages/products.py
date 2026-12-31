@@ -142,7 +142,7 @@ def item_colour_list() -> Dict[str, Any]:
         for col in r["colours"]:
             palette.setdefault(bot_rule._plain(col), col)
     return {"items": sorted(rows.values(), key=lambda r: (order.get(r["category"], 99), r["name"].lower())),
-            "categories": [{k: c[k] for k in ("title", "names", "charms", "extras", "colour", "pieces")} for c in BOT_RULE["categories"]],
+            "categories": [{**{k: c[k] for k in ("title", "names", "charms", "extras", "colour")}, "pieces": c.get("pieces", 0)} for c in BOT_RULE["categories"]],
             "colours": sorted(palette.values(), key=str.lower), "extras": bot_rule.EXTRAS,
             "form_waiting": bool(ORDER_FORMS) and not all(form_is_current(f) for f in ORDER_FORMS.values())}
 
