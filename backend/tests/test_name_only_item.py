@@ -113,7 +113,8 @@ with shop as c:
               "back to one name: nothing to pay", (dict(r), out, dict(query(3))))
         out = shop.say(P(3), form(3, name="Asha", many="3", box_two="Ravi", box_two_n="6", box_three="Dev", box_three_n="6"), turn=read)
         check("add up to 10" in out, "numbers that don't make 10: the customer is asked", out)
-        check(any("Check pencils" in x for x in label(3)), "and the label says it", (dict(saved(3)), label(3)))
+        check(saved(3)["product_name"] == "Asha | Ravi (6 pencils) | Dev (6 pencils)" and any("Check pencils" in x for x in label(3)),
+              "saved as the form says, and the label says it", (dict(saved(3)), label(3)))
 
     with shop.part("The same in the chat"):
         shop.say(P(4), "", note=f"{NOTE}: Order ID {A(4)} | Product: {TITLE}")

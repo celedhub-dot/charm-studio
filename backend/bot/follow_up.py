@@ -98,7 +98,8 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
         elif shown.get("fewer"):
             await nothing_to_pay(order["channel"], customer, order["order_id"], "name")
         rest = said  # what they typed next to the form ("Gift message: Happy Birthday") is read like any other message
-        for body in [m["body"] or "" for m in history if m["direction"] == "in"]:
+        # the longest first: a form sent before can be the first part of this one ("Name: Asha" of "Name: Asha, Extra name: Ravi")
+        for body in sorted((m["body"] or "" for m in history if m["direction"] == "in"), key=len, reverse=True):
             rest = rest.replace(body.strip(), "") if body.startswith("Order form") else rest
         rest = rest.strip()
         now = await db().fetchrow(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 "
