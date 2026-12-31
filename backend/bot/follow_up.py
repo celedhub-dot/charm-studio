@@ -27,7 +27,7 @@ from bot.charm import (
 from bot.product import box_size, chat_product, product_context, professional_keychain
 from bot.details import gives_details, pattern_details, send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
-from bot.form import save_form_sets, sets_text
+from bot.form import FORM_PHOTOS_RE, save_form_sets, sets_text
 from bot.ask_ai import ai_bot_turn
 from bot.extra_pens import NO_EXTRA_PEN, pens_split, refused_pens, save_extra_pens, set_extra_pens, settle_pens, with_pen_names
 from bot.payment import ask_extra_payment, nothing_to_pay
@@ -99,8 +99,9 @@ async def follow_up(cfg: Dict[str, Any], customer: str, order: asyncpg.Record, t
             await nothing_to_pay(order["channel"], customer, order["order_id"], "name")
         rest = said  # what they typed next to the form ("Gift message: Happy Birthday") is read like any other message
         # the longest first: a form sent before can be the first part of this one ("Name: Asha" of "Name: Asha, Extra name: Ravi")
-        for body in sorted((m["body"] or "" for m in history if m["direction"] == "in"), key=len, reverse=True):
-            rest = rest.replace(body.strip(), "") if body.startswith("Order form") else rest
+        forms = [FORM_PHOTOS_RE.sub("", m["body"]).strip() for m in history if m["direction"] == "in" and (m["body"] or "").startswith("Order form")]
+        for form in sorted(forms, key=len, reverse=True):
+            rest = rest.replace(form, "")
         rest = rest.strip()
         now = await db().fetchrow(f"SELECT {ORDER_SELECT} FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 "
                                   "ORDER BY created_at, id LIMIT 1", order["channel"], customer, order["order_id"])

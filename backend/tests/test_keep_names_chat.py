@@ -102,9 +102,12 @@ with shop as c:
     with shop.part("A form with typed words, a waiting order, a bulk talk"):
         both = "Order form\nQuantity: 2\nOrder ID: {}\nWallet - Name: Asha, Charm: 12\nSet 2: Wallet - Name: Ravi, Charm: 13"
         shop.save(P(10), A(10), product_name="Asha", charm="5 (Infinite love)")
-        shop.run(s.record_message, LABEL, P(10), "in", "text", both.format(A(10)), "wamid.keep-form", "received", "customer")
+        shop.run(s.record_message, LABEL, P(10), "in", "text", both.format(A(10)) + "\nPhotos: 1", "wamid.keep-form", "received", "customer")
         shop.run(s.record_message, LABEL, P(10), "in", "text", "Gift message: Happy Birthday from Meena", "wamid.keep-gift", "received", "customer")
-        out = say(P(10), both.format(A(10)) + "\nGift message: Happy Birthday from Meena", turn=gives(notes="Gift message: Happy Birthday from Meena"))
+        shop.turn = gives(notes="Gift message: Happy Birthday from Meena")  # the two messages, read together as the live bot does
+        shop.sent.clear()
+        shop.run(s.handle_bot_message, shop.cfg, P(10), both.format(A(10)) + "\nGift message: Happy Birthday from Meena")
+        out = shop.said()
         o = order(P(10), A(10))
         check(o["product_name"] == "Asha | Ravi" and "Happy Birthday from Meena" in o["notes"], "what is typed next to the form is kept too", (out, o))
         shop.save(P(13), A(13), product_name="Omkar | Dev", charm="5 (Infinite love)", notes="gift wrap")
