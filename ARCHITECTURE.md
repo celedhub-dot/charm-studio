@@ -12,7 +12,7 @@ How Charm.Studio is built, how data moves through it, and why it is shaped this 
                                        │ HTTPS, JSON / multipart  (axios, REACT_APP_BACKEND_URL)
                                        v
   Meta WhatsApp ──webhook──> ┌────────────────────────────┐ ──> Anthropic API (Claude)
-  Cloud API  <──send msg──── │  Render: FastAPI (uvicorn) │      or Ollama (Anthropic-compatible)
+  Cloud API  <──send msg──── │ Railway: FastAPI (uvicorn) │      or Ollama (Anthropic-compatible)
                              │  backend/ (server.py)      │
                              └─────────────┬──────────────┘
                                            │ asyncpg pool (TLS, Session pooler)
@@ -27,12 +27,12 @@ How Charm.Studio is built, how data moves through it, and why it is shaped this 
 | Part | Tech | Hosted on | Source |
 |---|---|---|---|
 | Frontend | React 18, React Router 7, Tailwind 3, Radix (shadcn-style), Phosphor icons, Sonner, axios, Papa Parse | Vercel (static build + SPA rewrite) | `frontend/` |
-| Backend | Python, FastAPI, asyncpg, PyMuPDF, httpx, Anthropic SDK | Render web service | `backend/` (started from `server.py`) |
+| Backend | Python, FastAPI, asyncpg, PyMuPDF, httpx, Anthropic SDK | Railway service | `backend/` (started from `server.py`) |
 | Database | Postgres | Supabase | `backend/schema.sql` |
 | AI | Claude `claude-sonnet-5-5` (default) or an Ollama model | Anthropic / Ollama Cloud | `claude_text()` in `backend/ai.py` |
 | Messaging | WhatsApp Cloud API (Graph API) | Meta | `backend/whatsapp.py`, webhook `/api/wa/*` |
 
-The backend is a single stateless process. All durable state lives in Postgres, so Render can restart or redeploy it at any time.
+The backend is a single stateless process. All durable state lives in Postgres, so Railway can restart or redeploy it at any time.
 
 ## Backend
 
@@ -375,7 +375,7 @@ Numbers are managed in Settings (`/api/wa/numbers`). Adding a number or changing
 
 ## Configuration
 
-All configuration comes from environment variables: `backend/.env` locally and the Render dashboard in production. Nothing is hard-coded.
+All configuration comes from environment variables: `backend/.env` locally and the Variables page of the Railway service in production. Nothing is hard-coded.
 
 | Variable | Used for |
 |---|---|
@@ -400,15 +400,18 @@ All configuration comes from environment variables: `backend/.env` locally and t
 
 ```
 GitHub (celedhub-dot/charm-studio, branch main)
-   ├──> Render Blueprint (render.yaml, rootDir backend)   pip install; uvicorn server:app --port $PORT
+   ├──> Railway service (Root Directory /backend, start and health check as in backend/railway.json)
+   │      uvicorn server:app --port $PORT
    │      health check: GET /api/health  (runs SELECT 1)
    └──> Vercel project (Root Directory frontend)          CI=false npm run build -> build/
           frontend/vercel.json rewrites /(.*) -> /index.html
 ```
 
-- Render pins `PYTHON_VERSION=3.11.9`. Local development has also been run on Python 3.15, which is why `requirements.txt` uses plain `uvicorn`: the `[standard]` extras had no 3.15 wheels.
-- Supabase's direct connection is IPv6-only, and Render can't reach it. Use the **Session pooler** URI.
-- Render's free plan sleeps after about 15 minutes idle, so the first request after a sleep (including a WhatsApp webhook) takes about 30–60 s.
+- The server moved from Render to Railway on 31 Dec 2026, because Render's free plan stops the app after 5 GB of traffic in a month. `render.yaml` still works for a server there.
+- The screens' address of the server stands in `frontend/vercel.json` (build command) and, for the release check, in `.github/workflows/release.yml`. After a move: change both, then Meta's callback URL.
+- `backend/.python-version` pins Python 3.11. Local development has also been run on Python 3.15, which is why `requirements.txt` uses plain `uvicorn`: the `[standard]` extras had no 3.15 wheels.
+- Supabase's direct connection is IPv6-only, and neither Railway nor Render reaches it by default. Use the **Session pooler** URI.
+- On Render, the free plan sleeps after about 15 minutes idle, so the first request after a sleep (including a WhatsApp webhook) takes about 30–60 s.
 
 ## Security model and known gaps
 

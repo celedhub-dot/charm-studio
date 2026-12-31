@@ -17,16 +17,17 @@ Charm.Studio is for a small seller who takes customised-charm orders on WhatsApp
 
 - **Backend:** FastAPI, asyncpg (Supabase Postgres), PyMuPDF, Anthropic SDK (Claude `claude-sonnet-5-5` by default, or Ollama), Meta WhatsApp Cloud API
 - **Frontend:** React (CRA), React Router v7, Tailwind CSS, shadcn-style components on Radix, Phosphor Icons, Sonner, axios
-- **Hosting:** Vercel (frontend), Render (API) and Supabase (database). Code lives on GitHub.
+- **Hosting:** Vercel (frontend), Railway (API, since 31 Dec 2026; Render before) and Supabase (database). Code lives on GitHub.
 
 ```
 backend/   server.py (start-up), core.py, ..., bot/ (the WhatsApp bot), pages/ (one file per page), schema.sql, requirements.txt, .env.example, tests/
 frontend/  React app (src/lib/api.js is the axios client), vercel.json
-render.yaml  Render Blueprint for the API
+backend/railway.json  start and health check for Railway
+render.yaml  Render Blueprint for the API, if it ever moves back
 ```
 
 ```
-Browser ──> Vercel (React) ──HTTPS──> Render (FastAPI) ──> Supabase (Postgres)
+Browser ──> Vercel (React) ──HTTPS──> Railway (FastAPI) ──> Supabase (Postgres)
 Meta / 360dialog ──webhook───────────┘        └──> Claude / Ollama API
 ```
 
@@ -78,11 +79,17 @@ cd backend
 
 Secrets belong only in `backend/.env`. `frontend/.env` holds just `REACT_APP_BACKEND_URL`: anything prefixed `REACT_APP_` is baked into the public JavaScript bundle. Both `.env` files are git-ignored.
 
-## 3. Deploy (GitHub, then Render, then Vercel)
+## 3. Deploy (GitHub, then the server, then Vercel)
 
-Push the repo to GitHub first; both Render and Vercel deploy from it and redeploy on every push.
+Push the repo to GitHub first; the server and Vercel deploy from it and redeploy on every push.
 
-**Backend on Render**
+**Backend on Railway (in use)**
+
+1. New project → GitHub repo → this repo. In the service's **Settings**: Root Directory `/backend`, branch `main`, start command and health check as in `backend/railway.json`, region Singapore.
+2. **Variables**: the ones listed in `render.yaml`.
+3. **Settings → Networking → Generate Domain** (port 8080). Put this address into `frontend/vercel.json`, `.github/workflows/release.yml` (`LIVE`) and Meta's callback URL.
+
+**Backend on Render (not in use)**
 
 1. In Render, choose **New → Blueprint**, pick the repo, and Render reads `render.yaml`. It creates `charm-studio-api`, a Python web service on the **free** plan (`plan: free`) running `uvicorn server:app --host 0.0.0.0 --port $PORT`.
 
@@ -101,10 +108,10 @@ Push the repo to GitHub first; both Render and Vercel deploy from it and redeplo
 **Frontend on Vercel**
 
 1. In Vercel, choose **Add New → Project**, import the repo, and set **Root Directory** to `frontend`. `frontend/vercel.json` already sets the build and the SPA rewrite, so refreshing `/orders` won't 404.
-2. Add the environment variable `REACT_APP_BACKEND_URL` = your Render API URL (no trailing slash), then deploy. CRA bakes it in at build time, so redeploy after changing it.
+2. The build command in `frontend/vercel.json` holds `REACT_APP_BACKEND_URL`, the server's address (no trailing slash). It counts more than a variable of the same name in Vercel. CRA bakes it in at build time.
 3. Note the Vercel URL (this project's is `https://charm-studio-silk.vercel.app`; plain `charm-studio.vercel.app` belongs to someone else).
 
-**Connect them:** in Render, set `CORS_ORIGINS` and `FRONTEND_URL` to the Vercel URL. To also allow Vercel preview deployments, set `CORS_ORIGIN_REGEX`, e.g. `https://charm-studio-.*\.vercel\.app`. Render redeploys automatically after you save environment changes.
+**Connect them:** on the server, set `CORS_ORIGINS` and `FRONTEND_URL` to the Vercel URL. To also allow Vercel preview deployments, set `CORS_ORIGIN_REGEX`, e.g. `https://charm-studio-.*\.vercel\.app`. The server restarts after you save environment changes.
 
 **Free-plan note:** Render free web services sleep after about 15 minutes idle. The first WhatsApp message after a sleep can take around 30–60 s while the service wakes up. Meta retries webhooks and replies are deduplicated, so nothing is lost, but customers may see a delayed first reply. A paid instance avoids this.
 
@@ -113,7 +120,7 @@ Push the repo to GitHub first; both Render and Vercel deploy from it and redeplo
 1. developers.facebook.com → create a **Business** app → add **WhatsApp**.
 2. Copy the **Phone Number ID** and a permanent **access token** (System User in Business Settings), then add them in the app: **Settings → WhatsApp numbers → Add number**. The app checks them with Meta and stores the token encrypted.
 3. WhatsApp → Configuration → Webhook:
-   - Callback URL: `https://<your-api>.onrender.com/api/wa/webhook` (the WhatsApp Bot page shows it with a copy button)
+   - Callback URL: `https://<your server>/api/wa/webhook` (the WhatsApp Bot page shows it with a copy button)
    - Verify token: the same value as `WA_VERIFY_TOKEN`
 4. Subscribe to the **messages** webhook field.
 
@@ -193,7 +200,7 @@ Reply to this message if you have any questions. Thank you for shopping with Cel
 | GET | `/api/orders/sheet.pdf` | order sheet PDF grouped by order date (`start`/`end` up to 93 days, and/or `phone`, `order_id`; `tz`, `title`) |
 | GET | `/api/wa/status`, `/api/wa/numbers`, `/api/wa/conversations` | bot status |
 | POST | `/api/wa/test-send` | send a test message |
-| GET | `/api/health` | health check (used by Render) |
+| GET | `/api/health` | health check (used by the host) |
 | GET | `/api/auth/config` | what the login screen should show (public) |
 | POST | `/api/auth/login` | email + password -> bearer token (public) |
 | POST | `/api/auth/forgot`, `/api/auth/reset` | email a reset link / set a new password with it (public) |
