@@ -137,7 +137,7 @@ _RX = [
     ("pen", r"\bpens?\b"),
     ("diary", r"\b(?:diary|diaries|note\s*books?|journal)\b"),
     ("bottle", r"\bbottles?\b|sipper|flask|tumbler"),
-    ("rakhi", r"rakhi"),
+    ("rakhi", r"\brakhis?\b"),  # not "rakhiyega" (please keep)
     ("kada", r"\b(?:kad(?:a|aa|e)|kara|kangan|kangna)\b"),
     ("bracelet", r"bracelet|braclet|bracellet|\bbangles?\b"),
     ("chain", r"neck\s*chain|\bchain\b(?!\s*&)|pendant|locket|necklace"),
@@ -237,6 +237,32 @@ def items_in(title: str) -> List[str]:
     if "keychain" in found and ("wallet" in found or "purse" in found):
         found[found.index("keychain")] = "metal keychain"  # combo keychains are metal unless the title says leather
     return found
+
+
+# "Rakhi" is also a person's name, and "kara" also means "get it done" ("print kara do"): in a customer's own words they are the
+# product only next to words that say so
+_RAKHI_ITEM = re.compile(
+    r"\brakhis?\s+(?:bracelets?|bands?|set|combo|pack|order|product|item|gift|chahiye|chaiye|chahie|mangwa\w*|(?:pe|par|pr|on)\b(?!\s*\d))"
+    r"|\b(?:bracelets?|rudraksh\w*|customi[sz]ed|personali[sz]ed|ordered|product|item|on|on\s+the|the|my|a|ek|silver|golden?)\s+rakhis?\b(?!\s*[-:=])", re.I)
+_KARA_DONE = re.compile(
+    r"\bkara(?=\s+(?:do|dena|de|den|diya|dia|dijiye|dijiyega|dijie|lo|lena|liya|lijiye|sakt\w+|ke|kar|na|hai|hain|he|h|tha|hua|rah\w+|raha|dunga|dungi|denge)\b)"
+    r"|(?<=print )kara\b|(?<=change )kara\b|(?<=order )kara\b|(?<=add )kara\b|(?<=cancel )kara\b|(?<=update )kara\b|(?<=payment )kara\b", re.I)
+_FORM_LINE = re.compile(r"^(?:Set \d{1,2}: )?(?!Order ID|Quantity|Photos|Combo of)(.+?) - .+$")
+
+
+def own_words(text: str) -> str:
+    """A customer's message as far as it can name a product: of a filled form only its items, never the names in it ("Diary -
+    Name: Rakhi"), and no "Rakhi" that is a person or "kara" that is a verb."""
+    out, form = [], False
+    for line in (text or "").splitlines():
+        form = form or line.strip() == "Order form"
+        m = _FORM_LINE.match(line) if form else None
+        if m:
+            out.append(m.group(1))
+            continue
+        line = _KARA_DONE.sub(" ", line)
+        out.append(line if _RAKHI_ITEM.search(line) else re.sub(r"\brakhis?\b", " ", line, flags=re.I))
+    return "\n".join(out)
 
 
 def needs_for(title: str) -> Dict[str, object]:

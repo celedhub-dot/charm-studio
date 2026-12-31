@@ -21,6 +21,7 @@ from bot.extra_pens import save_extra_pens
 from bot.details import all_given, form_sent_for, next_to_saved, send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import save_form_sets, sets_text
+from bot.form_charm import open_boxes
 from bot.payment import ask_extra_payment
 from bot.message import Message
 
@@ -29,6 +30,9 @@ async def save_order(msg: Message) -> bool:
     biz, customer, fields = msg.biz, msg.customer, msg.fields
     if not all_given(fields):
         return False
+    form, chat_charm = fields.get("_sets") or "", ""
+    if fields.get("charm") and open_boxes(form):  # the form's charm boxes were left empty: the chat's charm is saved with the form
+        chat_charm, fields["charm"] = fields["charm"], ""
     base = {
         "order_id": fields.get("order_id") or f"wa-{uuid.uuid4().hex[:8]}",
         "product_name": fields.get("product_name", ""),
@@ -57,7 +61,7 @@ async def save_order(msg: Message) -> bool:
     else:
         order = await _save_one(msg, base, pre_id, waiting)
     await db().execute("DELETE FROM wa_conversations WHERE business_number_id = $1 AND customer_phone = $2", biz, customer)
-    shown = await save_form_sets(biz, customer, order["order_id"], fields.get("_sets") or "")
+    shown = await save_form_sets(biz, customer, order["order_id"], form, fields.get("product_name", ""), chat_charm)
     if shown:  # Owner (20 Dec 2026): a form for 2 or more sets: each set's own name and charm
         order = {**order, **{k: shown[k] for k in ("product_name", "charm", "quantity")}}
         if shown.get("one"):  # Owner (23 Dec 2026): one set as the form was filled, each item with its own colour

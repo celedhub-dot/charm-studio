@@ -87,8 +87,11 @@ def item_names(names: List[str]) -> List[Tuple[List[str], str]]:
             out.append((cat.items_in(m.group(1)), m.group(2).strip()))
             continue
         m = re.match(r"(.+?)\s*(?:,|-|\()\s*(?:on |for )?([A-Za-z]+(?: [A-Za-z]+)?)\s*\)?\s*$", text, re.S)
-        if m and cat.items_in(m.group(2)):
-            out.append((cat.items_in(m.group(2)), m.group(1).strip()))
+        kinds = cat.items_in(m.group(2)) if m else []
+        if kinds == ["rakhi"] and not re.search(r"\b(?:on|for)\s+rakhi", text, re.I):
+            kinds = []  # "Raj - Rakhi": two people
+        if kinds:
+            out.append((kinds, m.group(1).strip()))
     return out
 
 

@@ -26,7 +26,7 @@ async def chat_product(biz: str, customer: str) -> Dict[str, str]:
             apply_product(found, m.group(1).strip(), seen=m.group(2) or "")
             return found
     for r in rows:
-        txt = r["body"] or ""
+        txt = cat.own_words(r["body"] or "")
         if txt and len(txt) < 300 and cat.items_in(txt):
             apply_product(found, txt, from_words=True)
             return found
@@ -67,7 +67,7 @@ def pick_set(said: str, fields: Dict[str, str]) -> Optional[List[str]]:
         n = int(m.group(1))
         return sets[n - 1] if n <= len(sets) else None
     norm = lambda items: {"metal keychain" if i == "keychain" else i for i in items}  # noqa: E731
-    named = norm(cat.items_in(said)) if said and len(said) < 300 else set()
+    named = norm(cat.items_in(cat.own_words(said))) if said and len(said) < 300 else set()
     if not named:
         return None
     exact = [s for s in sets if norm(s) == named]
@@ -115,13 +115,13 @@ def _item_lines(said: str) -> List[tuple]:
         two = " ".join(words[:2]).rstrip(" :,-")  # "Passport cover - Ravi": the item has two words
         n = 2 if len(words) > 2 and _ITEM_SECOND_RE.fullmatch(words[1]) and len(cat.items_in(two)) == 1 else 1
         items = cat.items_in(two if n == 2 else words[0])
-        if len(items) != 1:
+        if len(items) != 1 or items[0] not in cat.items_in(cat.own_words(line)):  # "Rakhi Rao - 12": a person's name
             continue
         rest = _ITEM_ON_RE.sub("", " ".join(words[n:])).strip(" .,!")
         if _ITEM_WISH_RE.search(rest) and not re.search(r"[:=]|\s-|-\s|\bna(?:me|am)\b", line, re.I) and not _ITEM_CHARM_RE.fullmatch(rest):
             continue  # "wallet black chahiye" is a wish, not the name on the wallet: the AI reads it
         rest = re.sub(r"^(?:name|naam)\s*[:=\-]?\s*", "", rest, flags=re.I)
-        if not rest or cat.items_in(rest):
+        if not rest or cat.items_in(cat.own_words(rest)):
             continue
         both = _ITEM_BOTH_RE.fullmatch(rest)
         if both:  # "Wallet - Asha, charm 5"

@@ -15,7 +15,7 @@ from orders import settle_boxes
 from pieces import KEEP, KEEP_PIECE, item_label, whole
 from bot.words import fill_template
 from bot.language import chat_language, localize_reply
-from bot.names_list import LABELLED_RE, NAME_PART_RE, OK_RE, OTHER_PART_RE, SAMPLE_NAME_RE, SIDED_RE, read_list, shared_side, sides_of, with_sides
+from bot.names_list import LABELLED_RE, NAME_PART_RE, OK_RE, OTHER_PART_RE, SAMPLE_NAME_RE, SIDED_RE, TALK_RE, read_list, shared_side, sides_of, with_sides
 from bot.details import send_order_form
 from bot.screenshots import SCREENSHOT_NOTE
 from bot.form import form_saved
@@ -253,7 +253,8 @@ def parse_detail_reply(said: str, entries: List[Dict[str, Any]]) -> Dict[int, Di
             last = k
         elif last is not None and LABELLED_RE.match(line):
             put(last, line, got.setdefault(last, {}))  # "Diary: Asha", then "Charm number: 53" on the next line: the same item
-        elif len(pending) == 1 and not OK_RE.fullmatch(line) and "?" not in line and len(line) <= 80:
+        elif len(pending) == 1 and not OK_RE.fullmatch(line) and "?" not in line and len(line) <= 80 \
+                and (LABELLED_RE.match(line) or not TALK_RE.search(line)):
             put(pending[0], line, got.setdefault(pending[0], {}))
     for k, vals in got.items():  # what we already have, sent back to us, isn't a change
         e = entries[k]

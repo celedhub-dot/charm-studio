@@ -177,11 +177,14 @@ async def product_from_words(msg: Message) -> bool:
     # Rule: the product can also come from the customer's own words ("CA keychain", "wallet")
     if not fields.get("_product"):
         for txt in [said] + [m["body"] for m in reversed(msg.history) if m["direction"] == "in"]:
-            if txt and len(txt) < 300 and not txt.startswith(SCREENSHOT_NOTE) and cat.items_in(txt):
-                apply_product(fields, txt, from_words=True)
+            words = cat.own_words(txt or "")
+            if txt is said and fields.get("product_name") and re.fullmatch(r"\W*rakhis?\W*", said, re.I):
+                words = said  # the name is there already: their answer to "Which product did you order?"
+            if words and len(words) < 300 and not words.startswith(SCREENSHOT_NOTE) and cat.items_in(words):
+                apply_product(fields, words, from_words=True)
                 break
     # Rule: "I ordered only key chain" corrects the item list (the bot never keeps asking for an item they didn't buy)
-    said_items = cat.items_in(said) if said and len(said) < 300 else []
+    said_items = cat.items_in(cat.own_words(said)) if said and len(said) < 300 else []
     if said_items and fields.get("_items") and ONLY_ITEMS_RE.search(said):
         kept = [i for i in fields["_items"].split(",") if i in said_items
                 or (i.endswith("keychain") and any(s.endswith("keychain") for s in said_items))]

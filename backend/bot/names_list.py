@@ -9,6 +9,15 @@ import catalogue as cat
 import order_names
 
 OK_RE = re.compile(r"\s*(?:ok+|okay|yes|ha+n?|haa+|ji|done|correct|right|thanks?|thank\s*you|👍)[\s.!🙏👍]*", re.I)
+# Said about the order, never a name: "Sab theek hai", "nothing is missing", "photo bhej diya". The bot reads
+# such a line like any other message, so a name in it ("Asha likhna hai") is still found.
+TALK_RE = re.compile(
+    r"\b(?:hai|hain|nahi+n?|nhi|kya|kyu+n?|kab|kabtak|chahiye|chaiye|chahie|likhna|likhwana|likhdo|banana|banani|already|theek|thik|galat|please|plz|pls)\b"
+    r"|\bmissing\b(?!\s+(?:you|u|my)\b)"
+    r"|\b(?:kar|de|laga|likh|bhej|bana|bata|bhar|daal|dal)\s*(?:dena|do|diya|di|dijiye|dijiyega|de)\b"
+    r"|\b(?:sab|sabhi|all|everything|details?)\s+(?:is\s+|are\s+)?(?:ok|okay|sahi|shi|correct|right|fine|done|same)\b"
+    r"|\bsahi\s+(?:h|he|hi|hei)\b|\b(?:sent|given|filled|shared)\s+(?:above|before|you|it)\b"
+    r"|^\W*(?:no|nope|na|sahi|sab|same|hello|hii*|hey|welcome|sir|madam|mam|bhai|bhaiya|ji|wait)(?:\s+(?:sir|ji|bhai|madam|mam))?\W*$", re.I)
 # "Charm No - 3", "Name: Asha": a line that says itself what it is
 LABELLED_RE = re.compile(r"\s*(?:charm|logo|name|naam)\s*(?:(?:no|number|num)\b\.?|#)?\s*(?:[:=\-–]|\d)", re.I)
 NAME_PART_RE = re.compile(r"^\s*(?:(?:customer|print|printed)\s+)?(?:name|naam)\s*(?:(?:to|for)\s+print\s*)?(?:[:=\-–]+\s*|is\s+)", re.I)
@@ -98,6 +107,7 @@ def _given(said: str, entries: List[Dict[str, Any]]) -> Optional[List[Dict[str, 
     """Each name of the message in order: {"n": 7, "item": "", "set": 0, "text": "Asha", "front": "", "back": ""}.
     None when a line can't be placed (a charm without a name, "2 pieces of Asha")."""
     lines = [ln for ln in _lines(said) if not OTHER_PART_RE.match(ln) and not OK_RE.fullmatch(ln)]
+    lines = [ln for ln in lines if not TALK_RE.search(ln) or LABELLED_RE.match(ln) or SIDED_RE.match(ln) or _NUMBERED_RE.match(ln) or _for_item(ln, entries)]
     counted = [_COUNTED_RE.match(ln) for ln in lines]
     counted = len(lines) > 1 and all(m and int(m.group(1)) == int(counted[0].group(1)) + k for k, m in enumerate(counted))
     fronts = sum(1 for ln in lines if (m := SIDED_RE.match(ln)) and m.group(1).lower() == "front")

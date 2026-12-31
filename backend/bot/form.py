@@ -18,6 +18,7 @@ from orders import insert_order
 from bot.charm import out_in
 from bot.details import menu_from_shop_message
 from bot.extra_pens import pens_kept
+from bot.form_charm import fill
 from bot.screenshots import SCREENSHOT_NOTE, read_new_screenshots, without_buyer
 
 
@@ -417,10 +418,28 @@ async def drop_unpaid(channel: str, customer: str, order_id: str, text: str) -> 
                        "WHERE number_label=$1 AND customer_phone=$2", channel, customer, waiting)
 
 
-async def save_form_sets(channel: str, customer: str, order_id: str, text: str) -> Optional[Dict[str, Any]]:
+async def save_form_sets(channel: str, customer: str, order_id: str, text: str, names: str = "", charm: str = "") -> Optional[Dict[str, Any]]:
     """Save a form's sets on the order (one row per item when there are several). Returns what to show the customer:
-    {"product_name", "charm", "quantity", "check"}; None when nothing more than the bot's own reading is needed."""
+    {"product_name", "charm", "quantity", "check"}; None when nothing more than the bot's own reading is needed.
+    names, charm: what the customer wrote in the chat; its charm goes into the form's empty charm boxes (31 Dec 2026)."""
     await drop_unpaid(channel, customer, order_id, text)
+    given = [(names, charm, [])]
+    if not charm and order_form.quantity(text) < 2 and re.search(r"^Order form$", text or "", re.M):
+        # no charm in the form at all: one that is on the order already came from the chat, and an empty box never takes it away
+        given = [(r["product_name"] or "", r["charm"] or "", order_names.items_of(dict(r))) for r in await db().fetch(
+            "SELECT product_name, charm, notes FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 ORDER BY created_at, id",
+            channel, customer, order_id)]
+    text, unclear = fill(text, given)
+    shown = await _save_sets(channel, customer, order_id, text)
+    if shown and unclear:
+        await db().execute(
+            "UPDATE orders SET notes=CASE WHEN coalesce(notes,'')='' THEN $4 ELSE notes || '; ' || $4 END WHERE id=(SELECT id FROM orders "
+            "WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 ORDER BY created_at, id LIMIT 1)",
+            channel, customer, order_id, f"Check charm: {unclear}")
+    return shown
+
+
+async def _save_sets(channel: str, customer: str, order_id: str, text: str) -> Optional[Dict[str, Any]]:
     qty = order_form.quantity(text)
     if qty < 2:
         return await save_form_items(channel, customer, order_id, text)

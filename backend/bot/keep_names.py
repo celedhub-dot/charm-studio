@@ -121,7 +121,7 @@ def _on_items(old: List[str], got: List[str], said: str, items: List[str] = ()) 
     open_ = [i for i in items if not any(order_names.same_item(i, k) for x in old for k in cat.items_in(x.split(":", 1)[0]))]
     if open_ and len(got) == 1 and not FOR_ALL_RE.search(said) and not CHANGING_RE.search(said):
         said_items = [i for i in open_ if any(order_names.same_item(i, k) for k in cat.items_in(said))]
-        at = said_items if len(said_items) == 1 else open_ if not cat.items_in(said) else []
+        at = said_items if len(said_items) == 1 else open_ if not cat.items_in(cat.own_words(said)) else []
         return " | ".join(old + [f"{item_label(at[0])}: {got[0]}"]) if len(at) == 1 else None  # the item that had none yet
     if 1 < len(got) < len(old):  # "Asha, Ravi" for a combo of three: names we have take nothing away
         return " | ".join(old) if {_plain(x) for x in got} <= {_plain(v) for v in values} else None
