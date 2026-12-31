@@ -40,28 +40,33 @@ def chat(n, lines, names, charm, said, **more):
 with shop as c:
     with shop.part("A form without a charm, then the charm in the chat"):
         SET = ["Wallet - Name: Asha Rao", "Pen - Name: Asha", "Metal keychain - Front side: AR"]
-        first, out, got = chat(1, SET, "Wallet: Asha Rao | Pen: Asha | Metal keychain: AR", "9", "9")
+        first, out, got = chat(1, SET, "Wallet: Asha Rao | Pen: Asha | Metal keychain: AR", "7", "7")
         check("charm" in first.lower(), "the charm is asked for", first)
-        check(("Asha Rao", "9 (Doctor)", "") in got and len(got) == 3 and "9 (Doctor)" in out, "it is saved on the wallet, and the customer sees it", (got, out))
-        first, out, got = chat(2, ["Passport cover - Name: Asha 9", "Passport cover - Name: Ravi 12"],
-                               "Passport cover: Asha 9 | Passport cover: Ravi 12", "9, 12", "9 and 12")
-        check(got == [("Asha | Ravi", "9 (Doctor) | 12 (Love)", "")], "two covers, '9 and 12': one each, and no extra to pay", (got, out))
+        check(("Asha Rao", "7 (Horse with anchor)", "") in got and len(got) == 3 and "7 (Horse with anchor)" in out, "it is saved on the wallet, and the customer sees it", (got, out))
+        first, out, got = chat(2, ["Passport cover - Name: Asha 7", "Passport cover - Name: Ravi 12"],
+                               "Passport cover: Asha 7 | Passport cover: Ravi 12", "7, 12", "7 and 12")
+        check(got == [("Asha | Ravi", "7 (Horse with anchor) | 12 (Love)", "")], "two covers, '7 and 12': one each, and no extra to pay", (got, out))
         four = ("Ravi", "Meena", "Dev", "Tara")
         first, out, got = chat(3, [f"Passport cover - Name: {x}" for x in four], " | ".join(f"Passport cover: {x}" for x in four),
-                               "Dev: 11 | Tara: 14 | Ravi: 9 | Meena: 44", "11 Dev\n14 Tara\n9 Ravi\n44 Meena")
-        check(got == [("Ravi | Meena | Dev | Tara", "9 (Doctor) | 44 (Bow) | 11 (Camera) | 14 (Pirates)", "")], "four covers: every charm on its own person", (got, out))
+                               "Dev: 11 | Tara: 14 | Ravi: 7 | Meena: 44", "11 Dev\n14 Tara\n7 Ravi\n44 Meena")
+        check(got == [("Ravi | Meena | Dev | Tara", "7 (Horse with anchor) | 44 (Bow) | 11 (Small camera) | 14 (Pirates)", "")], "four covers: every charm on its own person", (got, out))
         check("₹" not in out, "nothing extra is asked for", out)
         first, out, got = chat(4, ["Wallet - Name: Asha", "Passport cover - Name: Ravi", "Pen - Name: Dev"],
                                "Wallet: Asha | Passport cover: Ravi | Pen: Dev", "12", "12")
         check({("Asha", "12 (Love)", ""), ("Ravi", "12 (Love)", ""), ("Dev", "", "")} == set(got), "one charm for a wallet and a cover: on both, not on the pen", (got, out))
-        first, out, got = chat(5, ["Wallet - Name: Asha", "Set 2: Wallet - Name: Ravi, Charm: same as Set 1"], "Asha", "5, 9", "5 and 9", qty=2)
-        check(got == [("Asha | Ravi", "5 (Infinite love) | 9 (Doctor)", "")], "two sets: a charm each", (got, out))
+        first, out, got = chat(5, ["Wallet - Name: Asha", "Set 2: Wallet - Name: Ravi, Charm: same as Set 1"], "Asha", "5, 7", "5 and 7", qty=2)
+        check(got == [("Asha | Ravi", "5 (Infinite love) | 7 (Horse with anchor)", "")], "two sets: a charm each", (got, out))
         first, out, got = chat(6, ["Wallet - Name: Asha", "Wallet - Name: Ravi", "Wallet - Name: Dev"],
-                               "Wallet: Asha | Wallet: Ravi | Wallet: Dev", "5, 9", "5 and 9")
+                               "Wallet: Asha | Wallet: Ravi | Wallet: Dev", "5, 7", "5 and 7")
         note = shop.orders(P(6))[0]["notes"]
-        check("Check charm: 5" in note and "9" in note and not any(x[1] or x[2] for x in got), "two charms for three wallets: the team is told, nothing guessed", (got, note))
+        check("Check charm: 5" in note and "7" in note and not any(x[1] or x[2] for x in got), "two charms for three wallets: the team is told, nothing guessed", (got, note))
+        say(P(6), form(6, "Wallet - Name: Asha", "Wallet - Name: Ravi", "Wallet - Name: Dev"))
+        check("Check charm: 5" in (shop.orders(P(6))[0]["notes"] or ""), "the form sent again without a charm: the team's note stays", shop.orders(P(6))[0]["notes"])
+        say(P(6), form(6, "Wallet - Name: Asha, Charm: 5", "Wallet - Name: Ravi, Charm: 7", "Wallet - Name: Dev, Charm: 12"))
+        check(rows(6) == [("Asha | Ravi | Dev", "5 (Infinite love) | 7 (Horse with anchor) | 12 (Love)", "")] and "Check charm" not in (shop.orders(P(6))[0]["notes"] or ""),
+              "the charms given in the form: saved, and the note is gone", (rows(6), shop.orders(P(6))[0]["notes"]))
         say(P(1), form(1, *SET))
-        check(("Asha Rao", "9 (Doctor)", "") in rows(1) and len(rows(1)) == 3, "the same old form sent again: the charm stays", rows(1))
+        check(("Asha Rao", "7 (Horse with anchor)", "") in rows(1) and len(rows(1)) == 3, "the same old form sent again: the charm stays", rows(1))
         say(P(1), form(1, "Wallet - Name: Asha Rao, Charm: 12", *SET[1:]))
         check(("Asha Rao", "12 (Love)", "") in rows(1), "another charm in the form: that one", rows(1))
         say(P(7), f"Order form\nQuantity: 1\nOrder ID: {A(7)}\nWallet - Name: Asha", turn=gives(order_id=A(7), product_name="Asha"))
@@ -71,9 +76,9 @@ with shop as c:
     with shop.part("A customer called Rakhi"):
         say(P(20), f"{A(20)}\n\nRakhi Rao - 12", turn=gives(order_id=A(20), product_name="Rakhi Rao", charm="12"))
         say(P(20), f"Order form\nQuantity: 1\nOrder ID: {A(20)}\nDiary - Name: Rakhi Rao, Charm: 12", turn=gives(order_id=A(20), product_name="Rakhi Rao", charm="12"))
-        out = say(P(20), f"{A(21)}\n\nMeena K - 9", turn=gives(order_id=A(21), product_name="Meena K", charm="9"))
+        out = say(P(20), f"{A(21)}\n\nMeena K - 7", turn=gives(order_id=A(21), product_name="Meena K", charm="7"))
         got = [(o["product_name"], o["charm"], o["notes"] or "") for o in shop.orders(P(20))]
-        check(len(got) == 2 and {x[:2] for x in got} == {("Rakhi Rao", "12 (Love)"), ("Meena K", "9 (Doctor)")} and not any("Rakhi" in x[2] for x in got),
+        check(len(got) == 2 and {x[:2] for x in got} == {("Rakhi Rao", "12 (Love)"), ("Meena K", "7 (Horse with anchor)")} and not any("Rakhi" in x[2] for x in got),
               "their next order gets no Rakhi item, and keeps its charm", (got, out))
 
     with shop.part("Not a name"):

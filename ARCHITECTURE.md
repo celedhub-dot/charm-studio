@@ -74,6 +74,7 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `bot/product.py` | Which product a chat is about, what it needs, and sets of items |
 | `bot/details.py` | What is still missing for an order, asking for it, reading a typed answer without AI |
 | `bot/screenshots.py` | Reading order screenshots |
+| `bot/form_charm.py` | A charm written in the chat after a form without one: put on its own item, or left for the team when it isn't clear |
 | `bot/form.py` | A filled order form becomes saved orders |
 | `bot/which_order.py` | Which order a message is about |
 | `bot/reading.py` | Reading the order details out of a whole chat with AI |

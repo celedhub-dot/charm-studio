@@ -18,7 +18,7 @@ from orders import insert_order
 from bot.charm import out_in
 from bot.details import menu_from_shop_message
 from bot.extra_pens import pens_kept
-from bot.form_charm import fill
+from bot.form_charm import fill, open_boxes
 from bot.screenshots import SCREENSHOT_NOTE, read_new_screenshots, without_buyer
 
 
@@ -423,13 +423,19 @@ async def save_form_sets(channel: str, customer: str, order_id: str, text: str, 
     {"product_name", "charm", "quantity", "check"}; None when nothing more than the bot's own reading is needed.
     names, charm: what the customer wrote in the chat; its charm goes into the form's empty charm boxes (31 Dec 2026)."""
     await drop_unpaid(channel, customer, order_id, text)
-    given = [(names, charm, [])]
-    if not charm and order_form.quantity(text) < 2 and re.search(r"^Order form$", text or "", re.M):
-        # no charm in the form at all: one that is on the order already came from the chat, and an empty box never takes it away
-        given = [(r["product_name"] or "", r["charm"] or "", order_names.items_of(dict(r))) for r in await db().fetch(
+    given, asked = [(names, charm, [])], ""
+    if not charm and open_boxes(text):
+        rows = await db().fetch(
             "SELECT product_name, charm, notes FROM orders WHERE channel=$1 AND customer_phone=$2 AND order_id=$3 ORDER BY created_at, id",
-            channel, customer, order_id)]
+            channel, customer, order_id)
+        # still not clear: the team's note stays until a charm is given
+        asked = next((m.group(1).strip() for r in rows for m in [re.search(r"Check charm: ([^;]+)", r["notes"] or "")] if m), "")
+        if order_form.quantity(text) < 2:
+            # no charm in the form at all: one that is on the order already came from the chat, and an empty box never takes it away
+            given = [(r["product_name"] or "", r["charm"] or "", order_names.items_of(dict(r))) for r in rows]
     text, unclear = fill(text, given)
+    if asked and not unclear and open_boxes(text):
+        unclear = asked
     shown = await _save_sets(channel, customer, order_id, text)
     if shown and unclear:
         await db().execute(
