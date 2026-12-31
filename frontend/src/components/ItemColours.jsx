@@ -110,7 +110,7 @@ function CategoryDialog({ open, onOpenChange, extras, onSaved }) {
         <div className="space-y-1.5">
           <Label htmlFor="category-extras">Extra name or charm</Label>
           <select id="category-extras" className={selectClass} value={form.extras} onChange={(e) => setForm({ ...form, extras: e.target.value })}>
-            {["none", "paid", "sides"].map((k) => (
+            {["none", "name", "paid", "sides"].map((k) => (
               <option key={k} value={k}>
                 {extras?.[k] || k}
               </option>

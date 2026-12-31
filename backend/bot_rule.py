@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Tuple
 
 EXTRAS = {
     "paid": "Extra name and charm, Rs 20 each",
+    "name": "Extra name, Rs 20 (no extra charm)",
     "none": "No extra name or charm",
     "sides": "Front and back name (back free)",
     "caption": "3 names and charms free on a Caption cover, else Rs 20 each",
@@ -185,6 +186,8 @@ def clean(rule: Dict[str, Any]) -> Dict[str, Any]:
             except (TypeError, ValueError):
                 raise ValueError(f"'{title}': names and charms must be numbers (0 to 3).") from None
             extras = row.get("extras") if row.get("extras") in EXTRAS else "none"
+            if extras == "paid" and not charms:
+                extras = "name"  # Owner (31 Dec 2026): an item without a charm (Pencil) never offers an extra one
             sheet = next((d for d in DEFAULT["categories"] if d["title"].casefold() == title.casefold()), {})
             colours = row.get("colours") if "colours" in row else sheet.get("colours", "")
             cats.append({"title": title, "description": _one_line(row.get("description"), 20),

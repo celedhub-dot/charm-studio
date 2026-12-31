@@ -191,6 +191,7 @@ def set_counts(title: str) -> Dict[str, int]:
 
 
 KNOWN_NAMES: Dict[str, str] = {}  # names no pattern above reads: items and main categories the team added -> item type
+BUILT_IN = frozenset(NEEDS)  # the item types above; the others are the team's own
 
 
 def items_in(title: str) -> List[str]:
@@ -214,6 +215,8 @@ def items_in(title: str) -> List[str]:
             continue  # "ladies clutch purse" is one item
         if item in ("pen", "metal pen") and ("glitter pen" in found or "metal pen" in found):
             continue
+        if item == "pen" and re.search(r"\bpencils?\b", t) and not re.search(r"\bpens?\b(?!\s*(?:\.\.|…))", t):
+            continue  # "10 pencil Personalised Name Pen...": the word Pencils, cut off
         if item == "bracelet" and ("kada" in found or "rakhi" in found):
             continue
         if item == "wallet" and ("purse" in found or "clutch" in found) and not re.search(
@@ -227,6 +230,10 @@ def items_in(title: str) -> List[str]:
         found.append(item)
     if not found and t.strip() in KNOWN_NAMES:
         return [KNOWN_NAMES[t.strip()]]
+    if not found:  # "Customized Name Pencils 10 pcs": an item of the team's own, named in a longer title
+        for name in sorted(KNOWN_NAMES, key=len, reverse=True):
+            if KNOWN_NAMES[name] not in BUILT_IN and re.search(rf"\b{re.escape(name)}(?:e?s)?\b", t):
+                return [KNOWN_NAMES[name]]
     if "keychain" in found and ("wallet" in found or "purse" in found):
         found[found.index("keychain")] = "metal keychain"  # combo keychains are metal unless the title says leather
     return found

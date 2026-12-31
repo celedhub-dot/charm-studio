@@ -84,7 +84,7 @@ def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
     for i, b in enumerate(["charm", "charm_two", "charm_three"][:shown_c]):
         show[b] = True
     show["back"] = extras == "sides" and names > 0
-    show["xname"] = extras == "paid" and names > 0
+    show["xname"] = extras in ("paid", "name") and names > 0
     show["xcharm"] = extras == "paid" and charms > 0
     show["caption"] = extras == "caption"
     what = " and ".join(x for x in (f"{names} name" + "s" * (names > 1) if names else "",
@@ -96,6 +96,8 @@ def item_view(c: Dict[str, Any]) -> Dict[str, Any]:
                 "otherwise Rs 20 each for the extra name and charm.")
     elif extras == "paid":
         note = f"This item takes {what}. An extra name or charm is Rs 20 each."
+    elif extras == "name":
+        note = f"This item takes {what}. An extra name is Rs 20."
     elif extras == "sides":
         note = "Front side name, and a back side name if you like (free)."
     else:

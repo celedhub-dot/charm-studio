@@ -89,7 +89,7 @@ try:
               "the sheet's 16 categories, in its order")
         check(len(got["rule"]["rule_text"]) == 7 and "Delivery time" in [m["title"] for m in got["rule"]["menu"]],
               "the rule text and the start menu are there")
-        check(set(got["extras"]) == {"paid", "none", "sides", "caption"} and "numbers" in got["form"], "extras choices and the form's state")
+        check(set(got["extras"]) == {"paid", "name", "none", "sides", "caption"} and "numbers" in got["form"], "extras choices and the form's state")
         rule = got["rule"]
         bad = {**rule, "categories": rule["categories"] + [{"title": "wallet"}]}
         r = c.put("/api/settings/bot-rule", headers=H, json={"rule": bad})

@@ -195,7 +195,7 @@ class MainCategoryIn(BaseModel):
     title: str = Field(..., min_length=2, max_length=30)
     names: int = Field(1, ge=0, le=3)
     charms: int = Field(0, ge=0, le=3)
-    extras: Literal["none", "paid", "sides"] = "none"
+    extras: Literal["none", "name", "paid", "sides"] = "none"
     colour: bool = True  # ask the colour in the order form
 
 
