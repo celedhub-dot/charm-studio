@@ -109,7 +109,7 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `pages/webhook.py` | The addresses WhatsApp calls |
 | `server.py` | Start-up (`server:app`): connects the database, loads what is held in memory, starts the workers, takes in every page |
 
-Files with rules only, used by many of these: `charms.py`, `catalogue.py`, `label_text.py` (what a marketplace label says), `order_names.py` (the names in an order), `label_fit.py` (which name goes on which piece), `box_names.py` (several names in one box of pencils), `engraving.py` (the laser's lists), `order_form.py`, `query_form.py`, `bot_rule.py`, `label_pdf.py`, `label_orders.py`, `customers.py`, `employees.py`, `direct_price.py`, `product_search.py`, `emojis.py`, `label_sync.py`, `watch.py`.
+Files with rules only, used by many of these: `charms.py`, `catalogue.py`, `label_text.py` (what a marketplace label says), `order_names.py` (the names in an order), `label_fit.py` (which name goes on which piece), `box_names.py` (several names in one box of pencils), `engraving.py` (the laser's lists), `order_form.py`, `query_form.py`, `bot_rule.py`, `label_pdf.py`, `label_orders.py`, `customers.py`, `employees.py`, `direct_price.py`, `product_search.py`, `emojis.py`, `label_sync.py`, `watch.py`, `less_data.py` (answers go out compressed, and empty when the browser already has the same one).
 
 Tests use the app through `tests/whole_app.py`, which finds a function in whichever file it lives and replaces it everywhere at once.
 

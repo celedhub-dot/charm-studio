@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 import watch
+from less_data import LessData
 from core import (
     AUTH_SECRET, CORS_ORIGINS, CORS_ORIGIN_REGEX, RESET_PASSWORD, WA_ALL, active_numbers, close_database, db,
     import_env_wa_numbers, load_account, load_settings, load_wa_numbers, log, open_database,
@@ -127,6 +128,7 @@ class CrashAnswer:
 
 app.add_middleware(watch.Watch)
 app.add_middleware(CrashAnswer)
+app.add_middleware(LessData)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=CORS_ORIGINS,

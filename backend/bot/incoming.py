@@ -1,13 +1,14 @@
 """What WhatsApp sends us: every notification is saved, then handled, and handled again after a crash. Each customer message goes
 to the bot, or waits to be read, from here."""
 import asyncio
+import time
 from datetime import datetime
 from typing import Any, Dict, Optional
 
 from core import WA_ALL, WA_NUMBERS, active_numbers, db, log, now_utc
 from whatsapp import STATUS_ORDER, bot_stays_out, message_media, record_message
 from bot.form import FORM_PHOTO_NOTE, bot_input, message_content, order_form_photos, query_photos
-from bot.reading import BOT_WAIT_S, READ_POLL_S, run_due_reads, schedule_read, staff_handling
+from bot.reading import BOT_WAIT_S, LOOK_S, READ_POLL_S, _look, look_in, next_due, run_due_reads, schedule_read, staff_handling
 from bot.ask_ai import _msg_time
 from bot.payment import payment_proof
 from bot.unanswered import UNHEARD, mark_unanswered, mark_unheard
@@ -21,6 +22,7 @@ async def schedule_bot_reply(label: str, customer: str, at: datetime) -> None:
         "bot_since = LEAST(COALESCE(bot_since, $4), $4) WHERE number_label = $1 AND customer_phone = $2",
         label, customer, BOT_WAIT_S, at,
     )
+    look_in(BOT_WAIT_S)
 
 
 async def run_due_bot_replies() -> int:
@@ -60,15 +62,25 @@ async def run_due_bot_replies() -> int:
 
 
 async def read_worker() -> None:
-    """Runs for the life of the app; also catches up on reads that were waiting before a restart."""
+    """Runs for the life of the app; also catches up on reads that were waiting before a restart. It asks the database when
+    something is due, not every 2 seconds, and every LOOK_S for what it wasn't told (left by the server before a restart)."""
+    _look["at"] = 0.0
     while True:
-        try:
-            await run_due_reads()
-            await run_due_bot_replies()
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001
-            log.exception("Read worker error")
+        if time.monotonic() >= _look["at"]:
+            _look["at"] = time.monotonic() + LOOK_S  # first: what is scheduled from here on brings it forward again
+            try:
+                wait = await next_due()
+                if wait is not None and wait <= 0:
+                    await run_due_reads()
+                    await run_due_bot_replies()
+                    wait = 0
+                if wait is not None:
+                    look_in(wait)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                log.exception("Read worker error")
+                look_in(0)
         await asyncio.sleep(READ_POLL_S)
 
 

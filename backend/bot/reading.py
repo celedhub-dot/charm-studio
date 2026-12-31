@@ -2,8 +2,9 @@
 import json
 import os
 import re
+import time
 from datetime import timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import box_names
 from core import active_numbers, db, log, now_utc
@@ -41,6 +42,8 @@ READ_DEBOUNCE_S = float(os.environ.get("READ_DEBOUNCE_SECONDS", "20"))
 # each message straight away.
 BOT_WAIT_S = float(os.environ.get("BOT_REPLY_WAIT_SECONDS", "10"))
 READ_POLL_S = min(2.0, max(0.25, min(READ_DEBOUNCE_S, BOT_WAIT_S or READ_DEBOUNCE_S) / 2))  # how often the worker checks
+LOOK_S = 15.0  # with nothing waiting, the database is asked only this often: each question is data that Render counts
+_look = {"at": 0.0}  # when the worker asks the database next (time.monotonic)
 READ_MAX_ATTEMPTS = 3
 READ_RETRY_S = 120
 
@@ -164,6 +167,18 @@ async def schedule_read(label: str, customer: str) -> None:
         "WHERE number_label = $1 AND customer_phone = $2",
         label, customer, READ_DEBOUNCE_S,
     )
+    look_in(READ_DEBOUNCE_S)
+
+
+def look_in(seconds: float) -> None:
+    """Something is due then: the worker asks the database no later than that."""
+    _look["at"] = min(_look["at"], time.monotonic() + seconds)
+
+
+async def next_due() -> Optional[float]:
+    """Seconds until the next read or bot reply is due (0 or less: now), None when nothing waits."""
+    return await db().fetchval(
+        "SELECT extract(epoch FROM LEAST((SELECT min(bot_due_at) FROM wa_contacts), (SELECT min(read_due_at) FROM wa_contacts)) - now())::float8")
 
 
 async def run_due_reads() -> int:
@@ -194,4 +209,5 @@ async def run_due_reads() -> int:
                     "WHERE number_label = $1 AND customer_phone = $2 AND read_due_at IS NULL",
                     r["number_label"], r["customer_phone"], READ_RETRY_S, attempts,
                 )
+                look_in(READ_RETRY_S)
     return done

@@ -36,7 +36,7 @@ async def inbox_media(message_id: str):
     return Response(
         content=data,
         media_type=row["media_mime"] or mime,
-        headers={"Cache-Control": "private, max-age=3600", "Content-Disposition": f'inline; filename="{name}"'},
+        headers={"Cache-Control": "private, max-age=86400", "Content-Disposition": f'inline; filename="{name}"'},
     )
 
 
