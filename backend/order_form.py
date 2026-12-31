@@ -157,7 +157,7 @@ def _item_fields(slot: str, categories: List[Dict[str, Any]], optional: bool = F
                  "max-chars": NAME_CHARS, "visible": shown},
                 {"type": "Dropdown", "name": k(pencils), "label": f"Pencils: {WORDS_TH[n][1]} name", "required": False,
                  "visible": shown, "init-value": "${data." + k(pencils) + "}",
-                 "data-source": [{"id": str(q), "title": str(q)} for q in range(1, size)]}]
+                 "data-source": [{"id": "0", "title": "Share equally"}] + [{"id": str(q), "title": str(q)} for q in range(1, size)]}]
 
     how_many = [{"type": "Dropdown", "name": k(MANY), "label": "Names in this box", "required": False,
                  "visible": "`${data.show_many} && (${data.qty} == '1')`", "init-value": "${data." + k(MANY) + "}",
@@ -317,7 +317,7 @@ def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str,
     fill item 1, 2, ... in order. Every key is sent (Meta wants all the data the first screen declares)."""
     data = {k: "" for k in ALL_KEYS}
     data["order_id"] = (order_id or "")[:60]
-    data.update({_key(s, MANY): "1" for s in SLOTS})
+    data.update({_key(s, MANY): "1" for s in SLOTS} | {_key(s, pencils): "0" for s in SLOTS for _, pencils in IN_BOX.values()})
     parts, in_box = _boxes([p.strip() for p in (product_name or "").split(" | ") if p.split(":", 1)[-1].strip()])
     tagged = [re.match(r"(?!front|back)([A-Za-z &]{2,30}?)\s*:\s*(.+)$", p, re.I) for p in parts]
     charms = [c.split(":", 1)[-1].strip() for c in re.split(r"\s*\|\s*", charm or "")]
@@ -360,7 +360,7 @@ def prefill(order_id: str, product_name: str = "", charm: str = "") -> Dict[str,
             name, pencils = box_names.split(x)
             data[_key(slot, MANY)] = str(n)
             data[_key(slot, IN_BOX[n][0])] = name if len(name) <= NAME_CHARS else ""
-            data[_key(slot, IN_BOX[n][1])] = str(pencils or "")
+            data[_key(slot, IN_BOX[n][1])] = str(pencils)
     for i, c in enumerate(charms):
         slot, n = places[i] if i < len(places) and len(charms) == len(parts) else (
             SLOTS[i] if i < len(SLOTS) and (sets == 1 or len(charms) == 1) else "", 1)  # one charm for all: Set 1's box

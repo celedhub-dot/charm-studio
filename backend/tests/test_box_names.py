@@ -79,7 +79,9 @@ for screen in flow["screens"]:
     kids = screen["layout"]["children"]
     check(len(kids) <= 50, f"{screen['id']}: at most 50 parts", len(kids))
     for part in kids:
-        label = part.get("label", "")
+        label, first = part.get("label", ""), str(part.get("init-value", ""))
+        if part["type"] == "Dropdown" and first:  # what is chosen at first is one of its choices
+            check(F.prefill("1", "")[first[len("${data."):-1]] in [x["id"] for x in part["data-source"]], f"{screen['id']}: {label}")
         if isinstance(label, str) and not label.startswith("${"):
             check(len(label) <= 30 and (part["type"] not in ("TextInput", "Dropdown") or len(label) <= 20), f"{screen['id']}: {label}") if len(label) > 20 else None
 
@@ -98,6 +100,7 @@ check("Name: Asha" in answer(name="Asha", many="1", box_two="Ravi", box_two_n="4
       "1 name chosen: a name typed before isn't sent")
 view = F.prefill("360000000000000001", f"{A} | {R4} | {D3}")
 check((view["a_name"], view["a_many"], view["a_box_two"], view["a_box_two_n"], view["a_box_three"]) == ("Asha", "3", "Ravi", "4", "Dev"), "opened again: filled in", view)
+check("Name: Asha (5 pencils)" in answer(name="Asha", many="2", box_two="Ravi", box_two_n="0"), "Share equally")
 check(F.prefill("1", "Asha")["a_many"] == "1" and set(F.prefill("1", "Asha")) == set(F.ALL_KEYS), "one name: 1 name")
 
 print("The label and the .txt file")

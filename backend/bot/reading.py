@@ -5,6 +5,7 @@ import re
 from datetime import timedelta
 from typing import Any, Dict, List
 
+import box_names
 from core import active_numbers, db, log, now_utc
 from order_ids import bad_od_id, detect_ids, id_core, ids_match, norm_id, shop_today
 from ai import ai_ready, claude_text, parse_orders, whole_answer
@@ -29,7 +30,8 @@ CHAT_EXTRACT_SYSTEM = (
     "A combo of different items is ONE order: give each item its own name and charm, labelled by item: product_name "
     "'Wallet: Asha | Keychain: Ravi', charm 'Wallet: 5 | Keychain: 3' ('Wallet pe Asha' then '5' = the wallet's charm; "
     "'billa' means the keychain). One name for 'all products' goes on every item. Keep digits that are part of a name "
-    "('100NU Arti' is a name, not a charm)."
+    "('100NU Arti' is a name, not a charm). Different names in one box of pencils: the number of pencils after each name, "
+    "'Asha (5 pencils) | Ravi (5 pencils)'; '10 pencils' alone is one box, never the quantity."
 )
 STAFF_ACTIVE_HOURS = 6  # a staff reply this recent means staff are handling the chat
 STAFF_HOLD_MIN = int(os.environ.get("BOT_STAFF_HOLD_MINUTES", "15"))  # the bot stays quiet this long after a staff reply
@@ -127,7 +129,7 @@ async def read_order_details(label: str, customer: str, days: int = 3, limit: in
             found[0]["order_id"] = updated["order_id"]
     for row in found:
         if row.get("product_name"):
-            row["product_name"] = capitalize_engraving_name(row["product_name"])
+            row["product_name"] = capitalize_engraving_name(box_names.tidy_all(row["product_name"]))
         if len(id_core(row.get("order_id") or "")) > 20:
             row["order_id"] = ""  # a typing slip: the details wait for the right ID
         if row.get("order_id") and not bad_od_id(row["order_id"]):

@@ -27,7 +27,7 @@ export function NameOnProduct({ order }) {
     const [, name, count, unit] = x.match(PENCILS) || [x, x];
     return (
       // eslint-disable-next-line react/no-array-index-key
-      <span key={i} className="block">
+      <span key={i} className="block whitespace-nowrap">
         {name}
         {count && ` - ${count} ${unit}`}
         {waiting.includes(x) && <span className="font-semibold text-amber-700"> (extra)</span>}
