@@ -107,14 +107,15 @@ async def nothing_to_pay(biz: str, customer: str, order_id: str) -> None:
         await flag_query(biz, customer, {"topic": "change", "details": words}, order_id, f"{words} (order {order_id})")
 
 
+PAYMENT_WAITS = ("inquiry_status IN ('open','in_progress') AND (inquiry_topic='payment' OR (inquiry_topic='gift' AND inquiry_option='wrap'))")
+
+
 async def payment_proof(cfg: Dict[str, Any], customer: str, message_id: str, reply: bool) -> bool:
     """Owner (19 Dec 2026): a photo sent while an extra or gift wrap payment is waiting is the payment screenshot:
     it goes with the query (moved to the top) for the team to confirm, and the bot doesn't read it as an order."""
     biz = cfg["logical_id"]
     had = await db().fetchval(
-        """SELECT inquiry_photos FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2
-             AND inquiry_status IN ('open','in_progress')
-             AND (inquiry_topic='payment' OR (inquiry_topic='gift' AND inquiry_option='wrap'))""", biz, customer)
+        f"SELECT inquiry_photos FROM wa_contacts WHERE number_label=$1 AND customer_phone=$2 AND {PAYMENT_WAITS}", biz, customer)
     if had is None:
         return False
     await db().execute(

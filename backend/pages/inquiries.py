@@ -19,6 +19,37 @@ class StaffInquiryUpdate(BaseModel):
     status: Literal["open", "in_progress", "resolved", "dismissed"]
 
 
+# A chat the bot only marked by itself (bot/unanswered.py): it stands among the open ones, under Something else
+_ASKED = "coalesce(inquiry_status, '') IN ('open','in_progress')"
+_MARKED = f"(unanswered <> '' AND NOT {_ASKED})"
+
+
+def _list_sql() -> str:
+    own = lambda column, else_: f"CASE WHEN {_MARKED} THEN {else_} ELSE {column} END AS {column}"  # noqa: E731
+    return f"""SELECT number_label, customer_phone, name, {own("inquiry_reason", "'unanswered'")}, {own("inquiry_status", "'open'")},
+        {own("inquiry_order_id", "''")}, {own("inquiry_option", "''")}, {own("inquiry_need_by", "''")},
+        {own("inquiry_photos", "false")}, {own("inquiry_proof", "''")},
+        CASE WHEN {_MARKED} THEN 'other' ELSE {_topic_sql()} END AS inquiry_topic,
+        CASE WHEN {_MARKED} THEN unanswered ELSE concat_ws(E'\\n', NULLIF(inquiry_message, ''), NULLIF(unanswered, '')) END AS inquiry_message,
+        CASE WHEN {_MARKED} THEN unanswered_at ELSE GREATEST(inquiry_updated_at, unanswered_at) END AS inquiry_updated_at
+        FROM wa_contacts WHERE inquiry_status=$1 OR unanswered <> ''"""
+
+
+async def _take_marks(chats: List[tuple], closing: bool = True) -> None:
+    """The team takes these chats in hand: what the bot marked by itself becomes their query, or a part of it, and closes with it.
+    Not closing (Mark in progress): the note stays as it is, and on the label, until they are done."""
+    kept = lambda column, else_="''": f"{column} = CASE WHEN {_ASKED} THEN {column} ELSE {else_} END"  # noqa: E731
+    note = "left(concat_ws(E'\\n', NULLIF(inquiry_message, ''), unanswered), 1600)"
+    await db().execute(
+        f"""UPDATE wa_contacts c SET {kept("inquiry_reason", "'unanswered'")}, {kept("inquiry_topic", "'other'")},
+               {kept("inquiry_order_id")}, {kept("inquiry_option")}, {kept("inquiry_need_by")}, {kept("inquiry_details")},
+               {kept("inquiry_proof")}, {kept("inquiry_photos", "false")}, {kept("inquiry_reassured", "false")}, {kept("inquiry_status", "'open'")},
+               inquiry_message = CASE WHEN {_ASKED} THEN {note if closing else "inquiry_message"} ELSE {"unanswered" if closing else "''"} END,
+               inquiry_updated_at = now(){", unanswered = '', unanswered_at = NULL" if closing else ""}
+            FROM unnest($1::text[], $2::text[]) AS p(label, phone)
+            WHERE c.number_label=p.label AND c.customer_phone=p.phone AND c.unanswered <> ''""", [c[0] for c in chats], [c[1] for c in chats])
+
+
 def _topic_sql() -> str:
     cases = " ".join(f"WHEN '{r}' THEN '{t}'" for r, t in query_form.REASON_TOPIC.items())
     return f"COALESCE(NULLIF(inquiry_topic, ''), CASE inquiry_reason {cases} ELSE 'other' END)"
@@ -39,13 +70,10 @@ async def staff_inquiries(status: Literal["open", "in_progress", "resolved"] = "
             conds.append(f"(inquiry_updated_at AT TIME ZONE 'Asia/Kolkata')::date {op} ${len(args)}::date{extra}")
     if topic and topic != "all":
         args.append(topic)
-        conds.append(f"{_topic_sql()} = ${len(args)}")
+        conds.append(f"inquiry_topic = ${len(args)}")
     args.append(max(0, offset))
     rows = await db().fetch(
-        f"""SELECT number_label, customer_phone, name, inquiry_reason, inquiry_message, inquiry_order_id,
-                   inquiry_updated_at, inquiry_status, {_topic_sql()} AS inquiry_topic, inquiry_option, inquiry_need_by,
-                   inquiry_photos, inquiry_proof
-            FROM wa_contacts WHERE {' AND '.join(conds)}
+        f"""SELECT * FROM ({_list_sql()}) c WHERE {' AND '.join(conds)}
             ORDER BY inquiry_updated_at DESC, number_label, customer_phone LIMIT 201 OFFSET ${len(args)}""", *args)
     return [row_dict(row) for row in rows]
 
@@ -60,6 +88,7 @@ async def clear_team_inquiries(payload: TeamInquiryClear):
     chats = [(c.get("number_label") or "", c.get("customer_phone") or "") for c in payload.chats[:1000]]
     if not chats:
         return {"cleared": 0}
+    await _take_marks(chats)
     rows = await db().fetch(
         """UPDATE wa_contacts c SET inquiry_status='resolved', inquiry_updated_at=now(), inquiry_clarified=false
            FROM unnest($1::text[], $2::text[]) AS p(label, phone)
@@ -108,7 +137,9 @@ async def update_staff_inquiry(label: str, phone: str, payload: StaffInquiryUpda
         ):
             raise HTTPException(404, "Customer chat not found")
         await flag_staff_inquiry(label, phone, "manual")
-    elif not await db().fetchval(
+        return {"ok": True}
+    await _take_marks([(label, phone)], closing=payload.status != "in_progress")
+    if not await db().fetchval(
         """UPDATE wa_contacts SET inquiry_status=$3, inquiry_updated_at=now(), inquiry_clarified=false
            WHERE number_label=$1 AND customer_phone=$2 AND inquiry_status IN ('open','in_progress')
            RETURNING true""", label, phone, payload.status,

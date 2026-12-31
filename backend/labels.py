@@ -247,10 +247,12 @@ async def query_alerts(rows: List[Dict[str, Any]]) -> List[str]:
     if not ids and not chats:
         return out
     found = await db().fetch(
-        """SELECT inquiry_topic, inquiry_reason, inquiry_option, inquiry_need_by, inquiry_photos, inquiry_details,
-                  inquiry_message FROM wa_contacts WHERE inquiry_status IN ('open','in_progress')
-             AND (inquiry_order_id = ANY($1::text[])
-                  OR (inquiry_order_id = '' AND number_label = ANY($2::text[]) AND customer_phone = ANY($3::text[])))""",
+        """SELECT * FROM (SELECT inquiry_topic, inquiry_reason, inquiry_option, inquiry_need_by, inquiry_photos, inquiry_details,
+                  inquiry_message, unanswered,
+                  coalesce(inquiry_status, '') IN ('open','in_progress') AND (inquiry_order_id = ANY($1::text[])
+                    OR (inquiry_order_id = '' AND number_label = ANY($2::text[]) AND customer_phone = ANY($3::text[]))) AS asked,
+                  unanswered <> '' AND number_label = ANY($2::text[]) AND customer_phone = ANY($3::text[]) AS left_open
+                FROM wa_contacts) c WHERE asked OR left_open""",
         ids, [c[0] for c in chats], [c[1] for c in chats])
     wanted = {norm_id(i) for i in ids}
     if chats and any(wanted & {norm_id(i) for i in re.findall(r"^Order ID: (.+)$", b["body"], re.M)} for b in await db().fetch(
@@ -259,7 +261,13 @@ async def query_alerts(rows: List[Dict[str, Any]]) -> List[str]:
             [c[0] for c in chats], [c[1] for c in chats])):
         out.append("CUSTOMER PHOTO IN CHAT, CHECK THE CHAT")  # sent with the order form
     for f in found:
+        if f["left_open"]:  # Owner (31 Dec 2026): a photo, voice note or link that the bot left for the team
+            out.append(f"QUERY: {' '.join(f['unanswered'].split())[:80]}")
+        if not f["asked"]:
+            continue
         topic = f["inquiry_topic"] or query_form.topic_of_reason(f["inquiry_reason"])
+        if f["inquiry_reason"] == "unanswered" and not f["inquiry_message"]:
+            continue  # only such a note, in progress: printed above
         if topic == "gift" and f["inquiry_option"] == "wrap":
             continue  # printed from the order's notes
         for line in query_form.label_alerts(topic, f["inquiry_option"], f["inquiry_need_by"], f["inquiry_photos"],

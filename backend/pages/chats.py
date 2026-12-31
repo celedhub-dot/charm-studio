@@ -121,7 +121,7 @@ async def inbox_unread(number: str = "", archived: bool = False, important: bool
         "WHERE (c.chat_kind = 'group' OR c.important_at IS NOT NULL) AND NOT c.muted) t) extra, "
         "(SELECT COALESCE(sum(unread) FILTER (WHERE NOT muted), 0) AS unread, "  # muted chats don't add to the count
         "count(*) FILTER (WHERE archived) AS archived, count(*) FILTER (WHERE booking_at IS NOT NULL) AS booking, "
-        "COALESCE(sum(unread) FILTER (WHERE NOT muted AND inquiry_status IN ('open','in_progress')), 0) AS staff_unread, "
+        "COALESCE(sum(unread) FILTER (WHERE NOT muted AND (inquiry_status IN ('open','in_progress') OR unanswered <> '')), 0) AS staff_unread, "
         "COALESCE(sum(unread) FILTER (WHERE archived AND NOT muted), 0) AS archived_unread FROM wa_contacts) totals",
         current_user.get(), archived, number, important, booking)
     return {"unread": int(row["unread"]), "archived": int(row["archived"]), "archived_unread": int(row["archived_unread"]),

@@ -50,3 +50,14 @@ async def flag_query(label: str, customer: str, q: Dict[str, Any], order_id: str
         label, customer, TOPIC_REASON.get(q["topic"], "human_request"), message, order_id or "", q["topic"],
         q.get("option") or "", q.get("need_by") or "", (q.get("details") or "")[:600], bool(q.get("photos")),
     )
+
+
+async def mark_for_team(label: str, customer: str, note: str) -> None:
+    """Something in this chat needs a person ("Photo in the chat"). The customer isn't told, and the bot goes on answering. It stands
+    in Team Inquiry Chat and on the labels of the customer's orders until the team clears it; a second one adds a line."""
+    await db().execute(
+        """UPDATE wa_contacts SET unanswered = CASE WHEN unanswered = '' THEN $3::text
+                      WHEN right(E'\\n' || unanswered, length($3::text) + 1) = E'\\n' || $3::text THEN unanswered
+                      ELSE left(unanswered || E'\\n' || $3::text, 1600) END,
+                  unanswered_at = now()
+           WHERE number_label=$1 AND customer_phone=$2 AND chat_kind='direct'""", label, customer, note)

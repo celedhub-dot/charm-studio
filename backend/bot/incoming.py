@@ -10,6 +10,7 @@ from bot.form import FORM_PHOTO_NOTE, bot_input, message_content, order_form_pho
 from bot.reading import BOT_WAIT_S, READ_POLL_S, run_due_reads, schedule_read, staff_handling
 from bot.ask_ai import _msg_time
 from bot.payment import payment_proof
+from bot.unanswered import UNHEARD, mark_unanswered, mark_unheard
 from bot.reply import handle_bot_message
 
 
@@ -47,12 +48,14 @@ async def run_due_bot_replies() -> int:
             continue
         if not combined:
             continue
+        started = now_utc()
         try:
             await handle_bot_message(cfg, r["customer_phone"], combined)
             done += 1
         except Exception:  # noqa: BLE001  (no retry: a half-sent reply must not be sent twice)
             log.exception("Bot reply failed for %s", r["customer_phone"])
             await schedule_read(r["number_label"], r["customer_phone"])  # nothing they sent is lost
+        await mark_unanswered(r["number_label"], r["customer_phone"], r["bot_since"] or started, started, combined)
     return done
 
 
@@ -102,6 +105,9 @@ async def process_message(cfg: Dict[str, Any], names: Dict[str, str], msg: Dict[
     if mode == "read" and kind in ("image", "video", "document") and text.strip():
         await schedule_read(label, customer)  # a photo's caption can carry the order details
         return
+    sent = msg.get(kind) or {}
+    if mode == "ask" and kind in UNHEARD and (sent.get("caption") or "") in ("", sent.get("filename")):  # a file's name isn't words
+        await mark_unheard(label, customer, kind)
     if kind not in ("text", "image", "video", "document") or not text.strip():
         return
     if mode == "ask" and await staff_handling(label, customer):
@@ -112,7 +118,9 @@ async def process_message(cfg: Dict[str, Any], names: Dict[str, str], msg: Dict[
         if mode == "ask" and BOT_WAIT_S > 0:
             await schedule_bot_reply(label, customer, _msg_time(msg))  # replies once the customer pauses
         elif mode == "ask":
-            await handle_bot_message(cfg, customer, await bot_input(cfg, label, customer, _msg_time(msg)) or text)
+            started, said = now_utc(), await bot_input(cfg, label, customer, _msg_time(msg)) or text
+            await handle_bot_message(cfg, customer, said)
+            await mark_unanswered(label, customer, _msg_time(msg), started, said)
         elif mode == "read":
             await schedule_read(label, customer)
     except Exception:  # noqa: BLE001

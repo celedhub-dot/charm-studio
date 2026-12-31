@@ -428,6 +428,10 @@ ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_details text NOT NULL D
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_photos boolean NOT NULL DEFAULT false;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_reassured boolean NOT NULL DEFAULT false;
 ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS inquiry_proof text NOT NULL DEFAULT '';  -- the payment screenshot's message id
+-- Owner (31 Dec 2026): what the bot can't read or left without an answer (a voice note, a photo, a link), for the team only.
+-- Apart from the customer's own query (inquiry_...), so it never changes what the bot answers and no query takes its place.
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS unanswered text NOT NULL DEFAULT '';
+ALTER TABLE wa_contacts ADD COLUMN IF NOT EXISTS unanswered_at timestamptz;
 
 -- Labels on their way to the CELED Business OS (owner, 26 Dec 2026). The PDF is dropped as soon as it has arrived there.
 CREATE TABLE IF NOT EXISTS label_outbox (
