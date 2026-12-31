@@ -97,7 +97,8 @@ async def root():
 @public.get("/health")
 async def health():
     await db().fetchval("SELECT 1")
-    return {"ok": True, "version": os.environ.get("RENDER_GIT_COMMIT", "")[:12]}  # which update is running
+    running = os.environ.get("RENDER_GIT_COMMIT") or os.environ.get("RAILWAY_GIT_COMMIT_SHA") or ""
+    return {"ok": True, "version": running[:12]}  # which update is running
 
 
 app.include_router(public)

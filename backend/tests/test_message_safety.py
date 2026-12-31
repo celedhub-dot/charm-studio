@@ -141,6 +141,17 @@ try:
             run(server.db().execute, "INSERT INTO login_events (ip, method, success) VALUES ($1, 'password', false)", f"192.0.2.{n}")
         check(login("198.51.100.99") == 429, "many addresses together are stopped too")
         check(login("203.0.113.9", "legacy-pass-123") == 200, "an address that logged in before is never locked out by them")
+        import login_guard
+        from starlette.requests import Request
+        call = Request({"type": "http", "client": None, "headers": [(b"x-real-ip", b"198.51.100.5"), (b"cf-connecting-ip", b"203.0.113.1"),
+                                                                    (b"x-forwarded-for", b"10.9.9.9, 192.0.2.77")]})
+        host = {k: os.environ.pop(k, None) for k in ("RENDER", "RAILWAY_ENVIRONMENT_ID")}
+        check(login_guard.client_ip(call) == "192.0.2.77", "on an unknown host only the nearest proxy's address counts")
+        for key, want in (("RENDER", "203.0.113.1"), ("RAILWAY_ENVIRONMENT_ID", "198.51.100.5")):
+            os.environ[key] = "made-up"
+            check(login_guard.client_ip(call) == want, f"{key}: the address that the host itself sets counts")
+            del os.environ[key]
+        os.environ.update({k: v for k, v in host.items() if v is not None})
         print(f"\nALL {passed} CHECKS PASSED")
 finally:
     asyncio.run(drop())

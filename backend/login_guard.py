@@ -22,9 +22,10 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def client_ip(request: Request) -> str:
-    """The caller's address. x-forwarded-for can start with anything the caller typed, so on Render the address its
-    edge (Cloudflare) sets itself is used, else the last one, which the nearest proxy added."""
-    edge = request.headers.get("cf-connecting-ip", "").strip() if os.environ.get("RENDER") else ""
+    """The caller's address. x-forwarded-for can start with anything the caller typed, so the address that the host's own
+    edge sets is used (Render: Cloudflare's, Railway: x-real-ip), else the last one, which the nearest proxy added."""
+    own = "cf-connecting-ip" if os.environ.get("RENDER") else "x-real-ip" if os.environ.get("RAILWAY_ENVIRONMENT_ID") else ""
+    edge = request.headers.get(own, "").strip() if own else ""
     fwd = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
     return (edge or fwd or (request.client.host if request.client else "unknown"))[:64]
 
