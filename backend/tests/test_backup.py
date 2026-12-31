@@ -58,7 +58,7 @@ async def main():
             await c.execute(f'CREATE SCHEMA "{FROM}"')
             await do(SQL)
             for i in range(5):
-                await do("INSERT INTO orders (order_id, product_name) VALUES ($1, $2)", f"MADE-UP-{i}", "Asha")
+                await do("INSERT INTO orders (id, order_id, product_name) VALUES ($1, $2, $3)", f"o{i}", f"MADE-UP-{i}", "Asha")
                 await do("INSERT INTO wa_contacts (number_label, customer_phone, name) VALUES ('shop', $1, $2)", f"91900000000{i}", f'Asha "{i}",\nनाम')
                 await do("INSERT INTO team_files (id, data, mime, name, size) VALUES ($1, $2, 'image/png', 'a.png', 9)", f"file{i}", b"\x00\xffphoto-%d" % i)
                 await do("INSERT INTO product_photo_files (name, data) VALUES ($1, $2)", f"{i:024x}.jpg", b"\xff\xd8pic,\n\"%d" % i)
