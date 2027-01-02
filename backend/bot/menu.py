@@ -91,7 +91,7 @@ async def send_follow_buttons(cfg: Dict[str, Any], customer: str, order_id: str,
         body = {"messaging_product": "whatsapp", "recipient_type": "individual", "to": customer, "type": "interactive",
                 "interactive": {"type": "cta_url", "body": {"text": (text if i == 0 else f"Also follow us on {site}")[:1000]},
                                 "action": {"name": "cta_url", "parameters": {"display_text": f"Follow on {site}"[:20], "url": url}}}}
-        shown = (text if i == 0 else site) + f"\n\n{FOLLOW_MARK} · {site} · Order ID {order_id}"
+        shown = (text if i == 0 else site) + f"\n\n{FOLLOW_MARK} · {site} · Order ID {order_id}\n{url}"  # the team sees the link too
         resp = await send_payload(cfg, customer, body, kind="text", text=shown, source="bot")
         sent += resp.status_code < 300
     return sent

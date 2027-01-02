@@ -282,14 +282,20 @@ async def read_new_screenshots(cfg: Dict[str, Any], label: str, customer: str, s
         "AND kind='image' AND media_id<>'' AND ai_note='' AND created_at >= $3 ORDER BY created_at, seq LIMIT 10",
         label, customer, since)
     for r in rows:  # every photo: several screenshots at once can be several orders
-        got = await read_screenshot(cfg, r["media_id"])
-        note = screenshot_note(got)
-        await db().execute("UPDATE wa_messages SET ai_note=$2, name_read=true WHERE id=$1", r["id"], note[:400])
-        if got and got.get("order_id") and not await bot_stays_out(customer):
-            # saved now (ID only); the name/charm are filled in when they arrive
-            await save_extracted_order(label, customer, {"order_id": got["order_id"], "quantity": got.get("quantity", ""),
-                                                        "source": "screenshot", "buyer_name": got.get("customer_name", "")})
-            await save_buyer_name(customer, got["order_id"], got.get("customer_name", ""))
+        await read_photo(cfg, label, customer, r)
+
+
+async def read_photo(cfg: Dict[str, Any], label: str, customer: str, row: Any) -> str:
+    """Read one photo (its message's id and media_id): the order on it is saved, and what was read is kept with the message."""
+    got = await read_screenshot(cfg, row["media_id"])
+    note = screenshot_note(got)[:400]
+    await db().execute("UPDATE wa_messages SET ai_note=$2, name_read=true WHERE id=$1", row["id"], note)
+    if got and got.get("order_id") and not await bot_stays_out(customer):
+        # saved now (ID only); the name/charm are filled in when they arrive
+        await save_extracted_order(label, customer, {"order_id": got["order_id"], "quantity": got.get("quantity", ""),
+                                                    "source": "screenshot", "buyer_name": got.get("customer_name", "")})
+        await save_buyer_name(customer, got["order_id"], got.get("customer_name", ""))
+    return note
 
 
 async def read_next_name() -> bool:

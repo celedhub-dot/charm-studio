@@ -74,7 +74,8 @@ def saved(n):
                  "", "", datetime.fromtimestamp(START - 100, timezone.utc))
 
 
-with shop, shop.instead(read_screenshot=read, READ_POLL_S=9999):
+# (the made-up messages are dated an hour back, which doesn't count as late here: that is tests/test_late.py)
+with shop, shop.instead(read_screenshot=read, READ_POLL_S=9999, LATE_S=10 ** 9):
     time.sleep(2.5)  # the app's own worker sleeps from here on: the test says when the customer has paused
     with shop.part("Marked, and nothing sent"):
         saved(1)

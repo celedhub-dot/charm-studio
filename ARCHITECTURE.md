@@ -91,6 +91,7 @@ Until December 2026 almost everything was in `server.py` (12,671 lines). Now a f
 | `bot/save_order.py` | Saving the order the bot collected, and telling the customer |
 | `bot/reply.py` | `handle_bot_message()`: every message goes through the list `STEPS`, one step per rule, until one answers it |
 | `bot/unanswered.py` | What the bot can't read or leaves without an answer (a voice note, a photo, a link): marked for the team |
+| `bot/late.py` | A message that arrives long after it was sent (our server was off): no second answer, nothing newer changed, what is new goes to the team |
 | `bot/incoming.py` | What WhatsApp sends us: saved first, then handled, and handled again after a crash |
 | `pages/account.py` | Login, first-time setup, Settings > Account: profile, password, how long a login lasts, login history |
 | `pages/two_step.py` | The phone code: the second step of a login, connecting a phone, opening the sensitive settings, backup codes |

@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 import httpx
 from fastapi import HTTPException, Request
 
-from core import WA_ALL, WA_GRAPH_VERSION, WA_VERIFY_TOKEN, db, log, now_utc, one_platform, row_dict
+from core import WA_ALL, WA_GRAPH_VERSION, WA_VERIFY_TOKEN, db, log, now_utc, one_platform, row_dict, said_before
 from ai import ocr_text
 
 
@@ -183,6 +183,8 @@ async def send_payload(
     media: Optional[Dict[str, str]] = None,
 ) -> httpx.Response:
     """Send one message and record it in Chats (as sent or failed)."""
+    if source == "bot" and text and text[:4096] in said_before.get():
+        return httpx.Response(200, json={})  # the customer has this answer already
     resp = await wa_post(cfg, "messages", body)
     wamid, error = None, ""
     if resp.status_code < 300:
