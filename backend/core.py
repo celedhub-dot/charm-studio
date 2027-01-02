@@ -393,7 +393,7 @@ chat_catalogue_shop = ContextVar("chat_catalogue_shop", default="")
 # Rule (BOT Rule sheet): the number has a live order form, so the chat follows the BOT Rule (start menu for every new
 # chat, the Order ID only (no screenshot request or example picture), the form after every Order ID)
 chat_rule_mode = ContextVar("chat_rule_mode", default=False)
-# texts the bot doesn't send again while it answers messages that arrived late (bot/late.py)
+# lines the customer has had already: the bot doesn't send them again while it answers messages that arrived late (bot/late.py)
 said_before = ContextVar("said_before", default=frozenset())
 
 

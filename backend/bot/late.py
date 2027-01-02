@@ -98,7 +98,7 @@ async def late_message(cfg: Dict[str, Any], label: str, customer: str, message_i
 
 
 async def _answers_since(label: str, customer: str, since: datetime) -> FrozenSet[str]:
-    """What the bot has said since, when it looks at late messages only. Empty when the customer wrote after our last message: then
+    """The lines the bot has sent since, when it looks at late messages only. Empty when the customer wrote after our last message: then
     an answer is an answer, also when it is the same one."""
     if (now_utc() - since).total_seconds() <= LATE_S:
         return frozenset()
@@ -107,12 +107,13 @@ async def _answers_since(label: str, customer: str, since: datetime) -> FrozenSe
         "AND created_at > $3 AND NOT EXISTS (SELECT 1 FROM wa_messages n WHERE n.number_label=$1 AND n.customer_phone=$2 "
         "AND n.direction='in' AND n.created_at > (SELECT max(o.created_at) FROM wa_messages o WHERE o.number_label=$1 "
         "AND o.customer_phone=$2 AND o.direction='out'))", label, customer, since)
-    return frozenset(r["body"] for r in rows if r["source"] == "bot" and r["body"])
+    return frozenset(x.strip() for r in rows if r["source"] == "bot" for x in (r["body"] or "").splitlines() if x.strip())
 
 
 @asynccontextmanager
 async def no_repeats(label: str, customer: str, since: datetime):
-    """While the bot answers late messages it doesn't send a text again that the customer has had since."""
+    """While the bot answers late messages it doesn't send a text again that the customer has had since, on its own or as
+    a part of a longer one."""
     token = said_before.set(await _answers_since(label, customer, since))
     try:
         yield

@@ -183,7 +183,8 @@ async def send_payload(
     media: Optional[Dict[str, str]] = None,
 ) -> httpx.Response:
     """Send one message and record it in Chats (as sent or failed)."""
-    if source == "bot" and text and text[:4096] in said_before.get():
+    lines = {x.strip() for x in text[:4096].splitlines() if x.strip()}
+    if source == "bot" and lines and lines <= said_before.get():
         return httpx.Response(200, json={})  # the customer has this answer already
     resp = await wa_post(cfg, "messages", body)
     wamid, error = None, ""

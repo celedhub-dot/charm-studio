@@ -104,10 +104,19 @@ with shop, shop.instead(read_screenshot=read, READ_POLL_S=9999):
     with shop.part("No order is saved yet"):
         ours(P(20), "Please share your Order ID.", HOUR)
         check(not arrives(P(20), "Hi", 2 * HOUR), "Hi was answered long ago")
-        out = arrives(P(20), A(20), 2 * HOUR)
+        out = arrives(P(20), A(20), 2 * HOUR - 30)
         check(out, "an Order ID still gets its answer", out)
         again = arrives(P(20), A(20), 2 * HOUR - 60)
-        check(not set(again.splitlines()) & set(x for x in out.splitlines() if x), "and not the same words a second time", (out, again))
+        check(out not in again, "and not the same words a second time", (out, again))
+        ours(P(22), "Hi! Please share your Order ID.\nWhat name should we print?", HOUR)
+
+        async def bot_says(*texts):
+            async with s.no_repeats(LABEL, P(22), s.now_utc() - timedelta(hours=2)):
+                for t in texts:
+                    await s.send_wa(shop.cfg, P(22), t)
+        shop.sent.clear()
+        shop.run(bot_says, "What name should we print?", "Which charm would you like?\nWhat name should we print?")
+        check(shop.said() == "Which charm would you like?\nWhat name should we print?", "nor a question they had as a part of a longer text", shop.said())
         ours(P(21), "Please share your Order ID.", HOUR)
         answer = {"action": "answer", "reply": "Yes, it is a 2027 diary."}
         out = arrives(P(21), "Is the diary for 2027?", 2 * HOUR, turn=answer)
