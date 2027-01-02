@@ -104,6 +104,14 @@ try:
         check("919000000403" in chats("357612349999999999"), "an ID typed with spaces in a message is found by its first 8 digits")
         check("919000000401" in chats("357444449999999999"), "a chat is found by its saved order's first 8 digits")
         check("919000000403" not in chats("357612000000000000"), "7 shared digits: not found")
+        c.portal.call(server.record_message, "Shop", "919000000404", "in", "text", "12 pens for 3581, then 4463 more, xq", None, "received", "customer")
+        check("919000000404" not in chats("35814463"), "numbers that only make the ID when put together: not found")
+        check("919000000404" in chats("pens") and "919000000404" in chats("xq") and "919000000401" in chats("AA"),
+              "words in messages; two letters: the newest message and the names on orders")
+        c.portal.call(server.record_message, "Shop", "919000000404", "in", "text", "thanks", None, "received", "customer")
+        check("919000000404" in chats("pens") and "919000000404" not in chats("xq"), "older messages are searched from three letters on")
+        found = [r["indexname"] for r in c.portal.call(server.db().fetch, "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()")]
+        check("wa_messages_created_idx" in found and ("wa_messages_digits_trgm" in found) == ("wa_messages_body_trgm" in found), "the search indexes are there", found)
 
         print("Customer Data search")
         cd = c.get("/api/customer-data", headers=H(tok), params={"order_id": "357444449999999999"}).json()

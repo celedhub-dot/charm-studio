@@ -68,8 +68,11 @@ async def inbox_conversations(
             args.append(id_prefix(query) + "%")
             orders_with.append(f"regexp_replace(o.order_id, '[^0-9]', '', 'g') LIKE ${len(args)}")
             args.append(id_text_regex(id_prefix(query)))
-            body_with.append(f"m.body ~ ${len(args)}")
             note_with.append(f"m.ai_note ~ ${len(args)}")
+            # The index on every message's digits finds the few that can hold it; the one on the text alone gave 16,000
+            # messages to read for one ID (2 Jan 2027).
+            args.append(f"%{id_prefix(query)}%")
+            body_with.append(f"(m.body ~ '[0-9]' AND regexp_replace(m.body, '[^0-9]', '', 'g') LIKE ${len(args)} AND m.body ~ ${len(args) - 1})")
         if fuzzy_text(query):  # Rule: a name with a typo finds the chat (profile name, or the name / buyer on its orders)
             args.append(fuzzy_text(query))
             f = f"${len(args)}"
@@ -79,7 +82,8 @@ async def inbox_conversations(
             ranking = (f"(c.name ILIKE ${i} OR c.last_preview ILIKE ${i} OR c.customer_phone ILIKE ${i}) DESC, "
                        f"round({fuzzy_order}::numeric, 1) DESC, ")
         cond += f" OR c.customer_phone IN (SELECT o.customer_phone FROM orders o WHERE o.customer_phone <> '' AND ({' OR '.join(orders_with)}))"
-        for found in (" OR ".join(body_with), f"m.ai_note <> '' AND ({' OR '.join(note_with)})"):
+        in_messages = (" OR ".join(body_with), f"m.ai_note <> '' AND ({' OR '.join(note_with)})")
+        for found in in_messages if len(query) > 2 else ():  # 1 or 2 letters are in nearly every message, and no index finds them
             cond += f" OR (c.number_label, c.customer_phone) IN (SELECT m.number_label, m.customer_phone FROM wa_messages m WHERE {found})"
         conds.append(cond + ")")
     args.append(current_user.get())

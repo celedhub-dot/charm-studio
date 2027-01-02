@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS wa_messages (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS wa_messages_wamid_idx ON wa_messages (wa_message_id) WHERE wa_message_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS wa_messages_thread_idx ON wa_messages (number_label, customer_phone, created_at DESC);
+CREATE INDEX IF NOT EXISTS wa_messages_created_idx ON wa_messages (created_at);  -- the newest messages of all chats together
 -- Photos, voice notes, videos and files: WhatsApp keeps the file; we keep its id and fetch it when shown.
 ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS media_id   text NOT NULL DEFAULT '';
 ALTER TABLE wa_messages ADD COLUMN IF NOT EXISTS media_mime text NOT NULL DEFAULT '';
@@ -276,6 +277,8 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM pg_opclass WHERE opcname = 'gin_trgm_ops') THEN  -- the bot's notes: few messages have one
         EXECUTE 'CREATE INDEX IF NOT EXISTS wa_messages_note_trgm ON wa_messages USING gin (ai_note gin_trgm_ops) WHERE ai_note <> ''''';
+        -- order IDs in messages, also typed with spaces
+        EXECUTE 'CREATE INDEX IF NOT EXISTS wa_messages_digits_trgm ON wa_messages USING gin (regexp_replace(body, ''[^0-9]'', '''', ''g'') gin_trgm_ops) WHERE body ~ ''[0-9]''';
     END IF;
 EXCEPTION WHEN OTHERS THEN
     RAISE NOTICE 'search index skipped: %', SQLERRM;
